@@ -115,7 +115,7 @@ jobs:
       matrix:
         include:
           - { id: aarch64, os: macos-latest, target: aarch64-apple-darwin, bundles: app }
-          - { id: x64, os: macos-latest, target: x86_64-apple-darwin, bundles: app }
+          - { id: x64, os: macos-26-intel, target: x86_64-apple-darwin, bundles: app }
           - { id: windows, os: windows-latest, target: x86_64-pc-windows-msvc, bundles: 'msi,nsis' }
           - { id: linux, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, bundles: 'appimage,deb,rpm' }
     env:
@@ -161,13 +161,16 @@ jobs:
           set -euo pipefail
           if [[ "$ARCH" == windows ]]; then
             suites=(codex_session_rollout_reader::tests:: desk_update::tests::)
-            required=sqlite_verbatim_head_matches_compressed_rollout
+            required=(sqlite_verbatim_head_matches_compressed_rollout bind_signature_metadata_to_version_origin_and_platform)
+            pwsh -NoProfile -File scripts/run-windows-lib-tests.ps1 -Release -Target "$TARGET" "${suites[@]}" | tee platform-tests.log
           else
             suites=(desk_update::macos::tests:: desk_versions::mac::tests::)
-            required=atomic_swap_preserves_the_previous_bundle_and_failed_swap_leaves_it_intact
+            required=(atomic_swap_preserves_the_previous_bundle_and_failed_swap_leaves_it_intact desk_version_rollback_only_recognizes_the_local_distribution)
+            cargo test --locked --release --target "$TARGET" -p codex-desk --lib -- "${suites[@]}" --color never --test-threads=1 | tee platform-tests.log
           fi
-          cargo test --locked --release --target "$TARGET" -p codex-desk --lib -- "${suites[@]}" --color never --test-threads=1 | tee platform-tests.log
-          grep -Fq "::$required ... ok" platform-tests.log
+          for test_name in "${required[@]}"; do
+            grep -Fq "::$test_name ... ok" platform-tests.log
+          done
       - if: runner.os == 'Windows'
         name: 验证 Windows 可执行文件加载内嵌前端
         shell: pwsh
@@ -208,7 +211,7 @@ jobs:
   universal:
     needs: [prepare, build]
     if: inputs.source_run == ''
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:

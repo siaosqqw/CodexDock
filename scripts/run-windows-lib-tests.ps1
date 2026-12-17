@@ -8,7 +8,14 @@
 # manifest into the freshly linked test binary, then executes it.
 #
 # Usage (from repo root):  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-windows-lib-tests.ps1 [test filter...]
-# Example:                 powershell ... -File scripts/run-windows-lib-tests.ps1 codebuddy_terminal_follow
+# Example:                 pwsh -File scripts/run-windows-lib-tests.ps1 -Release -Target x86_64-pc-windows-msvc desk_update::tests::
+
+param(
+    [switch]$Release,
+    [string]$Target,
+    [Parameter(Position = 0, ValueFromRemainingArguments = $true)]
+    [string[]]$TestFilters
+)
 
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Join-Path $PSScriptRoot '..\src-tauri')
@@ -24,21 +31,33 @@ $manifestContent = @'
 </assembly>
 '@
 
-# Build (or reuse) the lib test binary without running it.
-cargo test --locked --package cockpit-tools --lib --no-run
+# Use Cargo's exact output. The test executable can live outside deps/, and a
+# previous build of the same crate may still be present in the target directory.
+$cargoArgs = @('test', '--locked', '-p', 'codex-desk', '--lib', '--no-run', '--message-format=json-render-diagnostics')
+if ($Release) { $cargoArgs += '--release' }
+if ($Target) { $cargoArgs += @('--target', $Target) }
+$executables = @(cargo @cargoArgs | ForEach-Object {
+    $message = $_ | ConvertFrom-Json
+    if ($message.reason -eq 'compiler-artifact' -and $message.profile.test -and
+        $message.target.name -eq 'antigravity_cockpit_tools_lib' -and $message.executable) {
+        $message.executable
+    }
+})
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-$testExe = Get-ChildItem '..\target\debug\deps\antigravity_cockpit_tools_lib-*.exe' |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if (-not $testExe) { Write-Error 'lib test executable not found' }
+if ($executables.Count -ne 1) { throw "Expected one codex-desk lib test executable, got $($executables.Count)" }
+$testExe = Get-Item -LiteralPath $executables[0]
 
 $mt = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\mt.exe' |
     Sort-Object FullName -Descending | Select-Object -First 1
 if ($mt) {
-    $manifestPath = Join-Path $env:TEMP 'cockpit-test-comctl6.manifest'
-    Set-Content -LiteralPath $manifestPath -Value $manifestContent -Encoding UTF8
-    & $mt.FullName -nologo -manifest $manifestPath -outputresource:"$($testExe.FullName);#1"
-    if ($LASTEXITCODE -ne 0) { Write-Error 'mt.exe manifest embedding failed' }
+    $manifestPath = [IO.Path]::GetTempFileName()
+    try {
+        Set-Content -LiteralPath $manifestPath -Value $manifestContent -Encoding UTF8
+        & $mt.FullName -nologo -manifest $manifestPath "-outputresource:$($testExe.FullName);#1"
+        if ($LASTEXITCODE -ne 0) { throw 'mt.exe manifest embedding failed' }
+    } finally {
+        Remove-Item -LiteralPath $manifestPath
+    }
     Write-Host "Embedded Common-Controls v6 manifest into $($testExe.Name)"
 } else {
     Write-Warning 'mt.exe (Windows SDK) not found; trying external manifest next to the test binary'
@@ -47,5 +66,5 @@ if ($mt) {
 
 # Invoke the harness directly with any positional test filters (cargo would
 # re-link and discard the embedded manifest; the binary is already built).
-& $testExe.FullName @args --test-threads=1
+& $testExe.FullName @TestFilters --color never --test-threads=1
 exit $LASTEXITCODE
