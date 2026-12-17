@@ -103,6 +103,11 @@ pub(super) fn current_heads(root: &Path) -> Result<HashMap<String, PathBuf>, Str
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
         .map_err(|error| error.to_string())?;
+    // Profile copy stores the canonical destination, while directory enumeration
+    // keeps the caller's spelling (including Windows short directory names).
+    // Resolve only the trusted root, never paths supplied by the database.
+    #[cfg(windows)]
+    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
     let mut heads = HashMap::new();
     for row in rows {
         let (id, path) = row.map_err(|error| error.to_string())?;
@@ -110,16 +115,36 @@ pub(super) fn current_heads(root: &Path) -> Result<HashMap<String, PathBuf>, Str
             return Err("rollout head catalogue exceeds bounded scan".into());
         }
         let path = PathBuf::from(path);
-        heads.insert(
-            id,
-            if path.is_absolute() {
-                path
-            } else {
-                root.join(path)
-            },
-        );
+        let head = if path.is_absolute() {
+            #[cfg(windows)]
+            let path = head_at_scan_root(root, &canonical_root, path);
+            path
+        } else {
+            root.join(path)
+        };
+        heads.insert(id, head);
     }
     Ok(heads)
+}
+
+#[cfg(windows)]
+fn head_at_scan_root(root: &Path, canonical_root: &Path, path: PathBuf) -> PathBuf {
+    let Ok(relative) = path.strip_prefix(canonical_root) else {
+        return path;
+    };
+    // Only rebase ordinary components. In the verbatim namespace trailing
+    // dots/spaces and forward slashes can have different meanings.
+    let ordinary = relative.components().all(|component| match component {
+        std::path::Component::Normal(name) => {
+            !matches!(name.as_encoded_bytes().last(), Some(b'.' | b' '))
+        }
+        _ => false,
+    });
+    if ordinary && !relative.as_os_str().as_encoded_bytes().contains(&b'/') {
+        root.join(relative)
+    } else {
+        path
+    }
 }
 
 pub(super) fn same_storage_path(left: &Path, right: &Path) -> bool {
@@ -248,7 +273,39 @@ mod tests {
         drop(db);
 
         let heads = current_heads(temp.path()).unwrap();
-        assert!(same_storage_path(&heads["shared"], &compressed));
+        assert!(
+            same_storage_path(&heads["shared"], &compressed),
+            "stored={stored:?}, head={:?}, scanned={compressed:?}",
+            heads["shared"]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_rebase_the_verified_profile_root() {
+        let scan = Path::new(r"C:\Users\RUNNER~1\profile");
+        let canonical = Path::new(r"\\?\C:\Users\runneradmin\profile");
+        let head = head_at_scan_root(scan, canonical, canonical.join(r"sessions\A.jsonl"));
+        assert!(same_storage_path(
+            &head,
+            &scan.join(r"sessions\A.jsonl.zst")
+        ));
+        assert!(!same_storage_path(&head, &scan.join(r"sessions\a.jsonl")));
+        assert!(!same_storage_path(
+            &head,
+            &scan.join(r"archived_sessions\A.jsonl")
+        ));
+        for other in [
+            r"\\?\C:\Users\runneradmin\profile2\sessions\A.jsonl",
+            r"\\?\C:\Users\runneradmin\profile\..\sessions\A.jsonl",
+            r"\\?\C:\Users\runneradmin\profile\sessions.\A.jsonl",
+            r"\\?\C:\Users\runneradmin\profile\sessions \A.jsonl",
+        ] {
+            assert_eq!(
+                head_at_scan_root(scan, canonical, other.into()),
+                Path::new(other)
+            );
+        }
     }
 
     #[test]
