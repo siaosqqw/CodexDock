@@ -18,6 +18,9 @@ import { isCodexLaunchUnconfirmed } from '../utils/codexLaunchConfirmation';
 import { prepareCodexServiceJoins } from '../utils/codexServiceJoin';
 import { canChooseCodexServiceAuthorization } from '../utils/codexAccountServiceNavigation';
 import { accountServiceSourceId, defaultServiceRemovalIds } from './codexAccountServiceStatus';
+import { isSameHttpBaseUrl, resolveSavedProviderKeyId } from './codexAccountsControllerModel';
+import { resolveCodexModelProviderForApiKey } from '../utils/codexModelProviderKeyConfig';
+import { contextWindowDraftsFromRecord } from '../utils/codexModelContextWindows';
 import { poolImpact } from '../components/codex/codexPoolInsightsModel';
 import { parseCodexSwitchAuthFailure } from '../utils/codexSwitchAuthFailure';
 
@@ -113,6 +116,49 @@ test('local import reads the official default directly and prompts only for actu
   await openImport();
   assert.deepEqual(imported, ['__default__']);
   assert.deepEqual(selected, ['__default__', 'other']);
+});
+
+test('a saved key entered before its URL selects its own configuration and never substitutes a different key', () => {
+  const keys = [{ id: 'first', apiKey: 'first-value' }, { id: 'second', apiKey: 'second-value' }];
+  assert.equal(resolveSavedProviderKeyId(keys, ' second-value '), 'second');
+  assert.equal(resolveSavedProviderKeyId(keys, 'typed-key'), '');
+  assert.equal(resolveSavedProviderKeyId(keys, ''), 'first');
+  assert.equal(resolveSavedProviderKeyId([], ''), '');
+  assert.equal(isSameHttpBaseUrl('https://A.example/Tenant/v1/', 'https://a.example/Tenant/v1'), true);
+  assert.equal(isSameHttpBaseUrl('https://a.example/Tenant/v1', 'https://a.example/tenant/v1'), false);
+});
+
+test('switching custom endpoints drops saved credentials while preserving manual input', async () => {
+  const file = './useCodexAccountsAccessController.tsx';
+  const key = { id: 'key-a', apiKey: 'saved-key' };
+  const provider = { id: 'a', name: 'A', baseUrl: 'https://a.example/v1', apiKeys: [key], modelCatalog: ['model-a'] };
+  const other = { id: 'b', name: 'B', baseUrl: 'https://b.example/v1', apiKeys: [], modelCatalog: ['model-b'] };
+  const draft = { key: key.apiKey, name: provider.name, models: 'model-a', visible: true };
+  const context = {
+    selectedManagedProvider: provider, selectedManagedProviderApiKey: key, managedProviders: [provider, other],
+    CODEX_API_PROVIDER_CUSTOM_ID: 'custom', isSameHttpBaseUrl, resolveCodexModelProviderForApiKey, contextWindowDraftsFromRecord,
+    setApiBaseUrlInput() {}, setManagedProviderId() {}, setManagedProviderApiKeyId() {}, setApiProviderPresetId() {},
+    setApiModelCatalogError() {}, setApiModelContextWindowsInput() {},
+    setApiKeyInput(value: string) { draft.key = value; },
+    setApiKeyInputVisible(value: boolean) { draft.visible = value; },
+    setNewManagedProviderNameInput(value: string | ((old: string) => string)) {
+      draft.name = typeof value === 'string' ? value : value(draft.name);
+    },
+    setApiModelCatalogInput(value: string | ((old: string) => string)) {
+      draft.models = typeof value === 'string' ? value : value(draft.models);
+    },
+  };
+  const changeUrl = handler(file, 'handleApiBaseUrlInputChange', context);
+  await changeUrl(provider.baseUrl + '/');
+  assert.equal(draft.key, key.apiKey);
+  await changeUrl('https://manual.example/v1');
+  assert.deepEqual(draft, { key: '', name: '', models: '', visible: false });
+  draft.key = key.apiKey;
+  await handler(file, 'handleSelectManagedProvider', context)(other.id);
+  assert.deepEqual(draft, { key: '', name: 'B', models: 'model-b', visible: false });
+  Object.assign(draft, { key: 'typed-key', name: 'Typed', models: 'typed-model' });
+  await handler(file, 'handleApiBaseUrlInputChange', { ...context, selectedManagedProviderApiKey: null })(other.baseUrl);
+  assert.deepEqual(draft, { key: 'typed-key', name: 'Typed', models: 'typed-model', visible: false });
 });
 
 test('Codex imports skip unrelated provider storage and continue API sync on provider errors', async (test) => {

@@ -9,7 +9,7 @@ import { useCodexAddGrokController } from "./useCodexAddGrokController";
 import { useCodexAccountsLocalAccessController } from "./useCodexAccountsLocalAccessController";
 import { useCodexAccountsOverviewController } from "./useCodexAccountsOverviewController";
 import { useCodexAccountsRenderers } from "./useCodexAccountsRenderers";
-import { CODEX_TOKEN_SINGLE_EXAMPLE, CODEX_TOKEN_SESSION_EXAMPLE, CODEX_TOKEN_BATCH_EXAMPLE, OPENAI_OFFICIAL_PRESET_ID, formatCodexAccountNoteMailPreviewTime, formatMfaRecordOption, formatMfaSecretPreview, formatCodexManagedApiKeyOptionLabel } from "./codexAccountsControllerModel";
+import { CODEX_TOKEN_SINGLE_EXAMPLE, CODEX_TOKEN_SESSION_EXAMPLE, CODEX_TOKEN_BATCH_EXAMPLE, formatCodexAccountNoteMailPreviewTime, formatMfaRecordOption, formatMfaSecretPreview, formatCodexManagedApiKeyOptionLabel } from "./codexAccountsControllerModel";
 
 
 
@@ -255,7 +255,6 @@ export function useCodexAccountsPageController(props: CodexAccountsPageProps) {
     apiModelCatalogInput,
     apiModelCatalogSyncAvailable,
     apiModelContextWindowsInput,
-    apiProviderPresetId,
     apiSyncModelCatalogToCodex,
     boundLocalAccessOAuthAccount,
     customSortDropTargetId,
@@ -331,12 +330,10 @@ export function useCodexAccountsPageController(props: CodexAccountsPageProps) {
     quickSwitchError,
     quickSwitchProviderId,
     quickSwitchSubmitting,
-    selectedApiProviderPreset,
     selectedManagedProvider,
     selectedOAuthBindingAccount,
     selectedQuickSwitchApiKey,
     selectedQuickSwitchProvider,
-    selectedSponsorApiProviderTemplate,
     setApiKeyInputVisible,
     setApiModelCatalogError,
     setApiModelCatalogInput,
@@ -352,7 +349,6 @@ export function useCodexAccountsPageController(props: CodexAccountsPageProps) {
     setOauthCallbackInput,
     setShowCustomSortModal,
     showCustomSortModal,
-    sponsorApiProviderTemplates,
   } = oauthController;
 
   // ─── Codex-specific: Switch / Import ─────────────────────────────────
@@ -398,9 +394,8 @@ export function useCodexAccountsPageController(props: CodexAccountsPageProps) {
     handleImportFromFiles,
     handleImportFromLocal,
     handleOAuthBindingQuotaReserveToggle,
-    handleOpenProviderLink,
     handleResumeBatchImport,
-    handleSelectApiProviderPreset,
+    handleSelectCustomProvider,
     handleSelectLocalImportInstance,
     handleSelectManagedProvider,
     handleSelectManagedProviderApiKey,
@@ -586,7 +581,6 @@ export function useCodexAccountsPageController(props: CodexAccountsPageProps) {
     apiModelCatalogInput,
     apiModelCatalogSyncAvailable,
     apiModelContextWindowsInput,
-    apiProviderPresetId,
     apiSyncModelCatalogToCodex,
     availableTags,
     batchDeleteBusy,
@@ -752,7 +746,6 @@ export function useCodexAccountsPageController(props: CodexAccountsPageProps) {
     handleOauthProxyToggle,
     handleOauthProxyInputChange,
     handleOauthProxyStart,
-    handleOpenProviderLink,
     handlePauseBatchDelete,
     handlePendingOAuthEmailInputChange,
     handleQuickAddAccountsToGroup,
@@ -768,7 +761,7 @@ export function useCodexAccountsPageController(props: CodexAccountsPageProps) {
     handleSavePendingOAuthAccount,
     handleSaveTags,
     handleSelectAllFilteredAccounts,
-    handleSelectApiProviderPreset,
+    handleSelectCustomProvider,
     handleSelectLocalImportInstance,
     handleSelectManagedProvider,
     handleSelectManagedProviderApiKey,
@@ -868,7 +861,6 @@ export function useCodexAccountsPageController(props: CodexAccountsPageProps) {
     oauthTimeoutInfo,
     oauthUrl,
     oauthUrlCopied,
-    OPENAI_OFFICIAL_PRESET_ID,
     openCodexAddModal,
     defaultPoolActions,
     openFormattedExportSavedDirectory,
@@ -938,12 +930,10 @@ export function useCodexAccountsPageController(props: CodexAccountsPageProps) {
     searchQuery,
     selectAllBatchImportAccounts,
     selected,
-    selectedApiProviderPreset,
     selectedManagedProvider,
     selectedOAuthBindingAccount,
     selectedQuickSwitchApiKey,
     selectedQuickSwitchProvider,
-    selectedSponsorApiProviderTemplate,
     selectedTerminal,
     selectReadyBatchImportAccounts,
     setAccountNoteMfaPickerOpen,
@@ -1005,7 +995,6 @@ export function useCodexAccountsPageController(props: CodexAccountsPageProps) {
     sortBy,
     sortDirection,
     sortedAccountsForInstances,
-    sponsorApiProviderTemplates,
     stopCustomSortDragging,
     store,
     syncImportedToApiService,

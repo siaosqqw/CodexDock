@@ -8,17 +8,17 @@ import { useEffect, useRef, useState } from 'react';
 import { useModalScrollLock } from '../../hooks/useModalScrollLock';
 import { CodexAnthropicProviderFields } from "./CodexAnthropicProviderFields";
 import { ModalErrorMessage, useModalErrorState } from "../ModalErrorMessage";
-import { Check, Copy, Eye, EyeOff, ExternalLink, HelpCircle, KeyRound, Pencil, Star, Trash2, X, Search } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, HelpCircle, KeyRound, Pencil, Trash2, X, Search } from "lucide-react";
 import { CodexModelContextWindowTable } from "./CodexModelContextWindowTable";
-import { CODEX_API_PROVIDER_CUSTOM_ID, CODEX_API_PROVIDER_PRESETS, DEEPSEEK_API_PROVIDER_ID, resolveOllamaLocalPlaceholderKey } from "../../utils/codexProviderPresets";
+import { DEEPSEEK_API_PROVIDER_ID, resolveCodexApiProviderPresetId, resolveOllamaLocalPlaceholderKey } from "../../utils/codexProviderPresets";
 import { canConfigureCodexProviderVision } from "../../utils/codexProviderGateway";
 import type { useCodexModelProviderManagerController } from './CodexModelProviderManager';
 
 type Props = Pick<ReturnType<typeof useCodexModelProviderManagerController>,
-  'accountEditor' | 'setAccountEditor' | 'accounts' | 'providers' | 'editorModelKeyId' | 'selectEditorModelKey' | 'selectAccountEditorProvider' | 'maskAccountText' | 'closeModal' | 'currentEditingProvider' | 'editingApiKey' | 'existingApiKeySearchQuery' | 'form' | 'formError' | 'handleDeleteApiKey' | 'handleSaveApiKeyEdit' | 'handleSaveProvider' | 'handleSelectPresetEndpoint' | 'handleSelectProviderPreset' | 'handleSelectSponsorTemplate' | 'maskApiKey' | 'mutateForm' | 'parseModelCatalogText' | 'previewPaths' | 'resolveEnableModePreferenceForWireApi' | 'saving' | 'selectedPreset' | 'selectedPresetId' | 'selectedSponsorTemplate' | 'selectedSponsorTemplateId' | 'setEditingApiKey' | 'setExistingApiKeySearchQuery' | 'showModal' | 'sponsorProviderTemplates' | 't'>;
+  'accountEditor' | 'setAccountEditor' | 'accounts' | 'providers' | 'editorModelKeyId' | 'selectEditorModelKey' | 'selectAccountEditorProvider' | 'maskAccountText' | 'closeModal' | 'currentEditingProvider' | 'editingApiKey' | 'existingApiKeySearchQuery' | 'form' | 'formError' | 'handleDeleteApiKey' | 'handleSaveApiKeyEdit' | 'handleSaveProvider' | 'maskApiKey' | 'mutateForm' | 'parseModelCatalogText' | 'previewPaths' | 'resolveEnableModePreferenceForWireApi' | 'saving' | 'setEditingApiKey' | 'setExistingApiKeySearchQuery' | 'showModal' | 't'>;
 
 export function CodexModelProviderEditor(props: Props) {
-  const { accountEditor, setAccountEditor, accounts, providers, editorModelKeyId, selectEditorModelKey, selectAccountEditorProvider, maskAccountText, closeModal, currentEditingProvider, editingApiKey, existingApiKeySearchQuery, form, formError, handleDeleteApiKey, handleSaveApiKeyEdit, handleSaveProvider, handleSelectPresetEndpoint, handleSelectProviderPreset, handleSelectSponsorTemplate, maskApiKey, mutateForm, parseModelCatalogText, previewPaths, resolveEnableModePreferenceForWireApi, saving, selectedPreset, selectedPresetId, selectedSponsorTemplate, selectedSponsorTemplateId, setEditingApiKey, setExistingApiKeySearchQuery, showModal, sponsorProviderTemplates, t } = props;
+  const { accountEditor, setAccountEditor, accounts, providers, editorModelKeyId, selectEditorModelKey, selectAccountEditorProvider, maskAccountText, closeModal, currentEditingProvider, editingApiKey, existingApiKeySearchQuery, form, formError, handleDeleteApiKey, handleSaveApiKeyEdit, handleSaveProvider, maskApiKey, mutateForm, parseModelCatalogText, previewPaths, resolveEnableModePreferenceForWireApi, saving, setEditingApiKey, setExistingApiKeySearchQuery, showModal, t } = props;
   useModalScrollLock(showModal);
   const [apiKeyVisible, setApiKeyVisible] = useState(false);
   const [apiKeyCopied, setApiKeyCopied] = useState(false);
@@ -45,6 +45,7 @@ export function CodexModelProviderEditor(props: Props) {
     }
   };
   const selectedKey = currentEditingProvider?.apiKeys.find(key => key.id === (editorModelKeyId ?? accountEditor?.apiKeyId));
+  const selectedPresetId = resolveCodexApiProviderPresetId(form.baseUrl);
   const localPlaceholderKey = resolveOllamaLocalPlaceholderKey(form.baseUrl);
   const queryKey = form.newApiKey.trim() || selectedKey?.apiKey || currentEditingProvider?.apiKeys[0]?.apiKey || localPlaceholderKey;
   const boundAccount = accounts.find(account => account.id === accountEditor?.accountId);
@@ -92,142 +93,10 @@ export function CodexModelProviderEditor(props: Props) {
                   onChange={selectEditorModelKey} disabled={saving} />
                 <p className="api-provider-hint">{t("codex.modelProviders.editor.sharedSettings")}</p>
               </div>}
-              <div className="form-group">
-                <label>{t("codex.api.provider.label", "供应商")}</label>
-                <div className="api-provider-chip-list">
-                  <button
-                    className={`api-provider-chip ${selectedPresetId === CODEX_API_PROVIDER_CUSTOM_ID && !selectedSponsorTemplateId ? "active" : ""}`}
-                    onClick={() =>
-                      handleSelectProviderPreset(CODEX_API_PROVIDER_CUSTOM_ID)
-                    }
-                    type="button"
-                    disabled={saving}
-                  >
-                    <span>{t("codex.api.provider.custom", "自定义")}</span>
-                  </button>
-                  {sponsorProviderTemplates.map((template) => (
-                    <button
-                      key={template.id}
-                      className={`api-provider-chip sponsor ${selectedSponsorTemplateId === template.id ? "active" : ""}`}
-                      onClick={() => handleSelectSponsorTemplate(template)}
-                      type="button"
-                      disabled={saving}
-                    >
-                      <span>{template.name}</span>
-                      <Star size={12} className="api-provider-chip-badge" />
-                    </button>
-                  ))}
-                  {CODEX_API_PROVIDER_PRESETS.filter(
-                    (preset) => !preset.isService,
-                  ).map((preset) => (
-                    <button
-                      key={preset.id}
-                      className={`api-provider-chip ${selectedPresetId === preset.id ? "active" : ""}`}
-                      onClick={() => handleSelectProviderPreset(preset.id)}
-                      type="button"
-                      disabled={saving}
-                    >
-                      <span>
-                        {t(
-                          `codex.api.providers.${preset.id}.name`,
-                          preset.name,
-                        )}
-                      </span>
-                      {preset.isPartner && (
-                        <Star size={12} className="api-provider-chip-badge" />
-                      )}
-                    </button>
-                  ))}
-                </div>
+              <div className="codex-provider-choice">
+                <span>{t("codex.api.provider.label", "供应商")}</span>
+                <span className="codex-custom-provider">{t("codex.api.provider.custom", "自定义")}</span>
               </div>
-              {selectedPreset && selectedPreset.baseUrls.length > 1 && (
-                <div className="form-group">
-                  <label>
-                    {t("codex.api.provider.endpoint", "供应商端点")}
-                  </label>
-                  <div className="api-provider-endpoint-list">
-                    {selectedPreset.baseUrls.map((baseUrl) => (
-                      <button
-                        key={baseUrl}
-                        className={`api-provider-endpoint-chip ${form.baseUrl === baseUrl ? "active" : ""}`}
-                        onClick={() => handleSelectPresetEndpoint(baseUrl)}
-                        type="button"
-                        disabled={saving}
-                      >
-                        {baseUrl}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {selectedPreset && (
-                <div className="api-provider-hint-block">
-                  <p className="api-provider-hint">
-                    {t(
-                      "codex.api.provider.hint",
-                      "已自动填写兼容 Base URL，可继续手动调整。",
-                    )}
-                  </p>
-                  <div className="api-provider-links">
-                    {selectedPreset.website && (
-                      <a
-                        className="btn btn-secondary"
-                        href={selectedPreset.website}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <ExternalLink size={14} />
-                        {t("codex.api.provider.website", "官网")}
-                      </a>
-                    )}
-                    {selectedPreset.apiKeyUrl && (
-                      <a
-                        className="btn btn-secondary"
-                        href={selectedPreset.apiKeyUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <KeyRound size={14} />
-                        {t("codex.api.provider.apiKeyPage", "API Key 页面")}
-                      </a>
-                    )}
-                  </div>
-                </div>
-              )}
-              {selectedSponsorTemplate && (
-                <div className="api-provider-hint-block sponsor">
-                  <p className="api-provider-hint">
-                    {t(
-                      "codex.modelProviders.sponsorHint",
-                      "已按专属中转站配置自动填写兼容服务地址。输入 API Key 后，卡片会自动查询余额和用量。",
-                    )}
-                  </p>
-                  <div className="api-provider-links">
-                    {selectedSponsorTemplate.website && (
-                      <a
-                        className="btn btn-secondary"
-                        href={selectedSponsorTemplate.website}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <ExternalLink size={14} />
-                        {t("codex.api.provider.website", "官网")}
-                      </a>
-                    )}
-                    {selectedSponsorTemplate.apiKeyUrl && (
-                      <a
-                        className="btn btn-secondary"
-                        href={selectedSponsorTemplate.apiKeyUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <KeyRound size={14} />
-                        {t("codex.api.provider.apiKeyPage", "API Key 页面")}
-                      </a>
-                    )}
-                  </div>
-                </div>
-              )}
               <div className="form-group">
                 <label>
                   {t("codex.modelProviders.fields.name", "供应商名称")}

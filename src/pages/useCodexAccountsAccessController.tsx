@@ -22,7 +22,6 @@ import { mergeCodexBatchImportDefaultSelection, recoverCodexBatchImportStartFrom
 import { CodexSwitchAccountError } from "../utils/codexSwitchAuthFailure";
 import { requestCodexOpenAddAccount } from "../utils/codexAddAccountRequest";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { openUrl } from "@tauri-apps/plugin-opener";
  import {
    DEFAULT_CODEX_INSTANCE_ID,
    type CodexLaunchPreviewLaunchOptions,
@@ -74,7 +73,6 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
     apiKeyUsageMap,
     apiModelCatalogDraft,
     apiModelContextWindowsInput,
-    apiProviderPresetExplicitlySelectedRef,
     apiProviderPresetId,
     apiSyncModelCatalogToCodex,
     assignCodexAccountsToTargetGroup,
@@ -101,7 +99,6 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
     codexCliInstanceDefaultsRef,
     codexInstanceStore,
     deepSeekUsageRetryIdsRef,
-    defaultApiProviderPresetId,
     editingApiKeyNameId,
     editingApiKeyNameValue,
     fetchAccounts,
@@ -202,7 +199,6 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
     setTokenImportProgress,
     setVisibleApiKeyAccountIds,
     showAddModal,
-    skipManagedProviderApiKeyAutofillRef,
     sponsorApiProviderTemplates,
     switchAccount,
     syncImportedAccountsToApiService,
@@ -2021,49 +2017,22 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
       }
     };
 
-    const handleSelectApiProviderPreset = useCallback(
-      (providerId: string) => {
-        apiProviderPresetExplicitlySelectedRef.current = true;
-        setApiProviderPresetId(providerId);
-        setManagedProviderId("");
-        setManagedProviderApiKeyId("");
-        setApiModelCatalogError(null);
-        if (selectedManagedProviderApiKey) {
-          setApiKeyInput("");
-        }
-        if (providerId === CODEX_API_PROVIDER_CUSTOM_ID) {
-          setApiBaseUrlInput("");
-          setNewManagedProviderNameInput("");
-          setApiModelCatalogInput("");
-          setApiModelContextWindowsInput({});
-          return;
-        }
-        const sponsorTemplate = sponsorApiProviderTemplates.find(
-          (template) => template.id === providerId,
-        );
-        if (sponsorTemplate) {
-          setApiBaseUrlInput(sponsorTemplate.baseUrl);
-          setNewManagedProviderNameInput(sponsorTemplate.name);
-          setApiModelCatalogInput(sponsorTemplate.modelCatalog.join("\n"));
-          setApiModelContextWindowsInput({});
-          return;
-        }
-        const preset = findCodexApiProviderPresetById(providerId);
-        if (!preset || preset.baseUrls.length === 0) return;
-        setApiBaseUrlInput(preset.baseUrls[0]);
-        setNewManagedProviderNameInput("");
-        setApiModelCatalogInput((preset.modelCatalog ?? []).join("\n"));
-        setApiModelContextWindowsInput({});
-        if (providerId === OPENAI_OFFICIAL_PRESET_ID) {
-          setApiSyncModelCatalogToCodex(false);
-        }
-      },
-      [selectedManagedProviderApiKey, sponsorApiProviderTemplates],
-    );
+    const handleSelectCustomProvider = () => {
+      setManagedProviderId("");
+      setManagedProviderApiKeyId("");
+      setApiProviderPresetId(CODEX_API_PROVIDER_CUSTOM_ID);
+      setApiKeyInput("");
+      setApiKeyInputVisible(false);
+      setApiBaseUrlInput("");
+      setNewManagedProviderNameInput("");
+      setApiModelCatalogInput("");
+      setApiModelContextWindowsInput({});
+      setApiSyncModelCatalogToCodex(false);
+      setApiModelCatalogError(null);
+    };
 
     const handleSelectManagedProvider = useCallback(
       (providerId: string) => {
-        apiProviderPresetExplicitlySelectedRef.current = true;
         setApiProviderPresetId(CODEX_API_PROVIDER_CUSTOM_ID);
         setManagedProviderId(providerId);
         const provider = managedProviders.find((item) => item.id === providerId);
@@ -2079,16 +2048,14 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         );
         setApiModelCatalogError(null);
         const firstKey = provider.apiKeys[0];
-        if (firstKey) {
-          setManagedProviderApiKeyId(firstKey.id);
-          setApiKeyInput(firstKey.apiKey);
+        setManagedProviderApiKeyId(firstKey?.id ?? "");
+        if (firstKey || selectedManagedProviderApiKey) {
+          setApiKeyInput(firstKey?.apiKey ?? "");
           setApiKeyInputVisible(false);
-        } else {
-          setManagedProviderApiKeyId("");
         }
         setNewManagedProviderNameInput(provider.name);
       },
-      [managedProviders],
+      [managedProviders, selectedManagedProviderApiKey],
     );
 
     const handleSelectManagedProviderApiKey = useCallback(
@@ -2145,14 +2112,21 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         ) {
           setManagedProviderId("");
           setManagedProviderApiKeyId("");
+          if (selectedManagedProviderApiKey) {
+            setApiKeyInput("");
+            setApiKeyInputVisible(false);
+          }
+          const previous = resolveCodexModelProviderForApiKey(selectedManagedProvider, selectedManagedProviderApiKey?.apiKey);
+          setNewManagedProviderNameInput((name) => name === previous.name ? "" : name);
+          setApiModelCatalogInput((models) => models === (previous.modelCatalog ?? []).join("\n") ? "" : models);
+          setApiModelContextWindowsInput({});
         }
       },
-      [selectedManagedProvider],
+      [selectedManagedProvider, selectedManagedProviderApiKey],
     );
 
     const effectiveApiKeyInput = apiKeyInput.trim() || resolveOllamaLocalPlaceholderKey(apiBaseUrlInput);
     const apiModelFetchWireApi = resolveCodexProviderCapabilityProfile({
-      presetId: apiProviderPresetId,
       baseUrl: apiBaseUrlInput,
       wireApi: selectedManagedProvider?.wireApi ?? sponsorApiProviderTemplates.find(template => template.id === apiProviderPresetId)?.wireApi,
     }).wireApi;
@@ -2254,8 +2228,6 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           );
         }) ?? null;
 
-      skipManagedProviderApiKeyAutofillRef.current = true;
-      apiProviderPresetExplicitlySelectedRef.current = true;
       apiKeyFunPrefillModelCatalogRef.current = request.modelCatalog ?? null;
       setApiKeyInput(apiKey);
       setApiKeyInputVisible(false);
@@ -2411,14 +2383,6 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
       updateApiKeyCredentials,
     ]);
 
-    const handleOpenProviderLink = useCallback(async (url: string) => {
-      try {
-        await openUrl(url);
-      } catch {
-        await navigator.clipboard.writeText(url).catch(() => {});
-      }
-    }, []);
-
     const handleApiKeyLogin = async (usageApiKey?: string) => {
       const validation = validateApiKeyCredentialInputs(
         effectiveApiKeyInput,
@@ -2569,7 +2533,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         );
         setApiKeyInput("");
         setApiBaseUrlInput("");
-        setApiProviderPresetId(defaultApiProviderPresetId);
+        setApiProviderPresetId(CODEX_API_PROVIDER_CUSTOM_ID);
         setManagedProviderId("");
         setManagedProviderApiKeyId("");
         setNewManagedProviderNameInput("");
@@ -3269,10 +3233,9 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
     handleLaunchCodexCli,
     handleLaunchLocalAccessCli,
     handleOAuthBindingQuotaReserveToggle,
-    handleOpenProviderLink,
     handleReauthorizeOAuthBinding,
     handleResumeBatchImport,
-    handleSelectApiProviderPreset,
+    handleSelectCustomProvider,
     handleSelectLocalImportInstance,
     handleSelectManagedProvider,
     handleSelectManagedProviderApiKey,

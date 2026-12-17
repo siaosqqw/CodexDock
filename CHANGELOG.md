@@ -10,6 +10,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-17
+
+### Providers and API keys
+
+- Custom is now the only preset when adding an API key account or creating and editing model providers. Your saved providers and keys remain available.
+- Switching endpoints or selecting a provider without keys clears the previous provider’s autofilled key. URL paths are case-sensitive.
+- Entering a key before the URL preserves the key you typed. Matching a saved key restores its models and context window settings.
+
+### Installation and updates
+
+- Choose an Apple silicon, Intel or universal DMG for macOS 12 or later, an EXE, MSI or portable ZIP for Windows x64, or an AppImage, DEB or RPM for Linux x86_64.
+- If you use an earlier local build, back up your data and quit the old app before installing manually. Portable builds require manual updates.
+
 ## [0.12.0] - 2026-12-17
 
 ### Installation and updates

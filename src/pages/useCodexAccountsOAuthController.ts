@@ -22,7 +22,7 @@ import { CODEX_CUSTOM_SORT_RESTORED_EVENT, readCodexCustomSortActive, readCodexC
 import { shouldDefaultReauthProxy, oauthProxyUseAfterStart, oauthStartProxyArgs } from "../utils/codexOAuthReauthProxy";
 import { useAuthorizationBrowserPreference } from "../hooks/useAuthorizationBrowserPreference";
 import { usePlatformRuntimeSupport } from "../hooks/usePlatformRuntimeSupport";
-import { CODEX_API_PROVIDER_CUSTOM_ID, COCKPIT_API_PROVIDER_ID, COCKPIT_API_PROVIDER_NAME, DEEPSEEK_API_PROVIDER_ID, codexApiProviderPresetVisionSupport, findCodexApiProviderPresetById, isCockpitApiProviderBaseUrl } from "../utils/codexProviderPresets";
+import { CODEX_API_PROVIDER_CUSTOM_ID, COCKPIT_API_PROVIDER_ID, COCKPIT_API_PROVIDER_NAME, isCockpitApiProviderBaseUrl } from "../utils/codexProviderPresets";
 import { isApiKeyFunProviderBaseUrl } from "../utils/apikeyFunLinks";
 import { type ApiKeyFunPrefillPayload } from "../utils/apiKeyFunPrefill";
 import { resolveCodexProviderCapabilityProfile } from "../utils/codexProviderGateway";
@@ -33,7 +33,7 @@ import { readCodexApiKeyUsageCache, type CodexApiKeyUsageState } from "../servic
 import { parseMfaCredentialInput } from "../utils/mfaVault";
 import { upsertSavedMfaRecord } from "../services/mfaRecoveryService";
 import { parseWindowsOperationError } from "../utils/windowsOperationError";
-import { DEFAULT_CODEX_API_BASE_URL, DEFAULT_CODEX_API_PROVIDER_ID, getDefaultApiProviderPresetId, isSameHttpBaseUrl, normalizeHttpBaseUrl, normalizeSponsorApiProviderTemplates, OPENAI_OFFICIAL_PRESET_ID, parseApiModelCatalogText, resolveApiProviderPresetDefaults, type OAuthBindingQuotaReserveFieldErrors, type OAuthBindingTargetKind, type SponsorApiProviderTemplate } from "./codexAccountsControllerModel";
+import { isSameHttpBaseUrl, normalizeHttpBaseUrl, normalizeSponsorApiProviderTemplates, parseApiModelCatalogText, resolveSavedProviderKeyId, type OAuthBindingQuotaReserveFieldErrors, type OAuthBindingTargetKind, type SponsorApiProviderTemplate } from "./codexAccountsControllerModel";
 import type { useCodexAccountsBaseController } from "./useCodexAccountsBaseController";
 
 /** 封装 useCodexAccountsPageController 的 useCodexAccountsOAuthController 业务域状态与动作。 */
@@ -298,16 +298,10 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
     const oauthEventSeqRef = useRef(0);
     const oauthAttemptSeqRef = useRef(0);
     const inlineRenameDiscardRef = useRef(false);
-    const skipManagedProviderApiKeyAutofillRef = useRef(false);
-    const apiProviderPresetExplicitlySelectedRef = useRef(false);
     const apiKeyFunPrefillModelCatalogRef = useRef<string[] | null>(null);
     const pendingApiKeyFunCodexPrefillRef =
       useRef<ApiKeyFunPrefillPayload | null>(null);
   
-    const selectedApiProviderPreset = useMemo(
-      () => findCodexApiProviderPresetById(apiProviderPresetId),
-      [apiProviderPresetId],
-    );
     const sponsorApiProviderTemplates = useMemo(
       () => normalizeSponsorApiProviderTemplates(sponsorModule?.sponsors),
       [sponsorModule?.sponsors],
@@ -318,10 +312,6 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
           (template) => template.id === apiProviderPresetId,
         ) ?? null,
       [apiProviderPresetId, sponsorApiProviderTemplates],
-    );
-    const defaultApiProviderPresetId = useMemo(
-      () => getDefaultApiProviderPresetId(sponsorApiProviderTemplates),
-      [sponsorApiProviderTemplates],
     );
     const selectedManagedProvider = useMemo(
       () =>
@@ -351,9 +341,7 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
     );
     const apiModelCatalogSyncAvailable = useMemo(
       () =>
-        apiProviderPresetId !== OPENAI_OFFICIAL_PRESET_ID &&
         resolveCodexProviderCapabilityProfile({
-          presetId: apiProviderPresetId,
           baseUrl: apiBaseUrlInput,
           wireApi:
             selectedManagedProvider?.wireApi ??
@@ -362,7 +350,6 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
         }).wireApi === "responses",
       [
         apiBaseUrlInput,
-        apiProviderPresetId,
         selectedManagedProvider?.wireApi,
         selectedSponsorApiProviderTemplate?.wireApi,
       ],
@@ -548,19 +535,6 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
             apiProviderName: COCKPIT_API_PROVIDER_NAME,
           };
         }
-        const selectedPreset = findCodexApiProviderPresetById(providerPresetId);
-        const selectedPresetBaseUrlMatches = Boolean(
-          selectedPreset?.baseUrls.some((baseUrl) =>
-            isSameHttpBaseUrl(baseUrl, normalizedBaseUrl),
-          ),
-        );
-        if (
-          providerPresetId === OPENAI_OFFICIAL_PRESET_ID &&
-          selectedPresetBaseUrlMatches
-        ) {
-          return { apiProviderMode: "openai_builtin" };
-        }
-  
         const sponsorTemplate = sponsorApiProviderTemplates.find(
           (template) => template.id === providerPresetId,
         );
@@ -608,33 +582,6 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
               managedProvider.name,
               managedProviderApiKeyName,
             ),
-          };
-        }
-  
-        const preset = selectedPreset;
-        // 官方预设的身份必须和官方端点绑定：DeepSeek 预设遇上第三方 Base URL 时
-        // 不能落成 provider id = deepseek，否则后端会把地址强制改写回官方域名。
-        const presetRequiresEndpointMatch =
-          preset?.id === DEEPSEEK_API_PROVIDER_ID ||
-          preset?.id === OPENAI_OFFICIAL_PRESET_ID;
-        if (
-          preset &&
-          providerPresetId !== CODEX_API_PROVIDER_CUSTOM_ID &&
-          (selectedPresetBaseUrlMatches || !presetRequiresEndpointMatch)
-        ) {
-          const name = trimmedName || preset.name;
-          return {
-            apiProviderMode: "custom",
-            apiProviderId: preset.id,
-            apiProviderName: name,
-            apiModelCatalog: preset.modelCatalog,
-            apiWireApi: resolveCodexProviderCapabilityProfile({
-              presetId: preset.id,
-              baseUrl: normalizedBaseUrl,
-              wireApi: null,
-            }).wireApi,
-            apiModelVisionSupport: codexApiProviderPresetVisionSupport(preset),
-            accountName: name,
           };
         }
   
@@ -729,35 +676,23 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
   
     useEffect(() => {
       if (!showAddModal) {
-        apiProviderPresetExplicitlySelectedRef.current = false;
         if (!pendingApiKeyFunCodexPrefillRef.current) {
           apiKeyFunPrefillModelCatalogRef.current = null;
         }
-        const defaultProvider = resolveApiProviderPresetDefaults(
-          defaultApiProviderPresetId,
-          sponsorApiProviderTemplates,
-        );
         setApiKeyInput("");
         setApiKeyInputVisible(false);
-        setApiBaseUrlInput(defaultProvider.baseUrl);
-        setApiProviderPresetId(defaultApiProviderPresetId);
+        setApiBaseUrlInput("");
+        setApiProviderPresetId(CODEX_API_PROVIDER_CUSTOM_ID);
         setManagedProviderId("");
         setManagedProviderApiKeyId("");
-        setNewManagedProviderNameInput(defaultProvider.providerName);
-        const defaultModels =
-          sponsorApiProviderTemplates.find(
-            (template) => template.id === defaultApiProviderPresetId,
-          )?.modelCatalog ??
-          findCodexApiProviderPresetById(defaultApiProviderPresetId)
-            ?.modelCatalog ??
-          [];
-        setApiModelCatalogInput(defaultModels.join("\n"));
+        setNewManagedProviderNameInput("");
+        setApiModelCatalogInput("");
         setApiModelContextWindowsInput({});
         setApiSyncModelCatalogToCodex(false);
         setApiModelCatalogFetching(false);
         setApiModelCatalogError(null);
       }
-    }, [defaultApiProviderPresetId, showAddModal, sponsorApiProviderTemplates]);
+    }, [showAddModal]);
   
     useEffect(() => {
       if (showAddModal && addTab === "apikey") {
@@ -766,110 +701,31 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
     }, [addTab, showAddModal]);
   
     useEffect(() => {
-      if (!showAddModal || addTab !== "apikey") {
-        return;
-      }
-      if (sponsorApiProviderTemplates.length === 0) {
-        return;
-      }
-      if (apiProviderPresetExplicitlySelectedRef.current) {
-        return;
-      }
-      const shouldUseDefaultProvider =
-        apiProviderPresetId === DEFAULT_CODEX_API_PROVIDER_ID ||
-        !apiProviderPresetId.trim();
-      const nextProviderPresetId = shouldUseDefaultProvider
-        ? defaultApiProviderPresetId
-        : apiProviderPresetId;
-      const shouldSyncSponsorDefaults =
-        shouldUseDefaultProvider ||
-        (sponsorApiProviderTemplates.some(
-          (template) => template.id === nextProviderPresetId,
-        ) &&
-          normalizeHttpBaseUrl(apiBaseUrlInput) ===
-            normalizeHttpBaseUrl(DEFAULT_CODEX_API_BASE_URL));
-      if (apiProviderPresetId !== nextProviderPresetId) {
-        setApiProviderPresetId(nextProviderPresetId);
-      }
-      if (shouldSyncSponsorDefaults) {
-        const defaultProvider = resolveApiProviderPresetDefaults(
-          nextProviderPresetId,
-          sponsorApiProviderTemplates,
-        );
-        setApiBaseUrlInput(defaultProvider.baseUrl);
-        setNewManagedProviderNameInput(defaultProvider.providerName);
-        const defaultModels =
-          sponsorApiProviderTemplates.find(
-            (template) => template.id === nextProviderPresetId,
-          )?.modelCatalog ??
-          findCodexApiProviderPresetById(nextProviderPresetId)?.modelCatalog ??
-          [];
-        setApiModelCatalogInput(defaultModels.join("\n"));
-      }
-    }, [
-      addTab,
-      apiBaseUrlInput,
-      apiProviderPresetId,
-      defaultApiProviderPresetId,
-      showAddModal,
-      sponsorApiProviderTemplates,
-    ]);
-  
-    useEffect(() => {
-      if (apiProviderPresetId === OPENAI_OFFICIAL_PRESET_ID) {
-        skipManagedProviderApiKeyAutofillRef.current = false;
-        setManagedProviderId("");
-        setManagedProviderApiKeyId("");
-        return;
-      }
-  
       // Prefer the explicitly selected provider when its base URL still matches;
-      // otherwise auto-link by Base URL so multi-key pickers appear after preset/URL selection.
+      // otherwise auto-link by Base URL so multi-key pickers appear after URL entry.
       const matchedById = managedProviderId
         ? findCodexModelProviderById(managedProviders, managedProviderId)
         : null;
       const matchedByUrl = apiBaseUrlInput.trim()
-        ? findCodexModelProviderByBaseUrl(managedProviders, apiBaseUrlInput)
+        ? findCodexModelProviderByBaseUrl(managedProviders, apiBaseUrlInput, apiKeyInput)
         : null;
       const matched =
         matchedById && isSameHttpBaseUrl(matchedById.baseUrl, apiBaseUrlInput)
           ? matchedById
           : matchedByUrl;
   
-      if (matched) {
-        if (managedProviderId !== matched.id) {
-          setManagedProviderId(matched.id);
-        }
-      } else if (managedProviderId) {
-        skipManagedProviderApiKeyAutofillRef.current = false;
+      if (!matched) {
         setManagedProviderId("");
         setManagedProviderApiKeyId("");
         return;
-      } else {
-        skipManagedProviderApiKeyAutofillRef.current = false;
-        setManagedProviderApiKeyId("");
-        return;
       }
-  
-      if (
-        matched.apiKeys.length === 0 ||
-        skipManagedProviderApiKeyAutofillRef.current
-      ) {
-        skipManagedProviderApiKeyAutofillRef.current = false;
-        setManagedProviderApiKeyId("");
-        return;
+      // Only default to the first key on a new endpoint, never during manual entry.
+      if (managedProviderId !== matched.id || apiKeyInput.trim()) {
+        setManagedProviderId(matched.id);
+        setManagedProviderApiKeyId(resolveSavedProviderKeyId(matched.apiKeys, apiKeyInput));
       }
-      setManagedProviderApiKeyId((prev) => {
-        if (matched.apiKeys.some((item) => item.id === prev)) return prev;
-        return matched.apiKeys[0]?.id ?? "";
-      });
-    }, [
-      apiBaseUrlInput,
-      apiProviderPresetId,
-      managedProviderId,
-      managedProviders,
-    ]);
-  
+    }, [apiBaseUrlInput, apiKeyInput, managedProviderId, managedProviders]);
+
     useEffect(() => {
       if (!selectedManagedProviderApiKey) return;
       setApiKeyInput(selectedManagedProviderApiKey.apiKey);
@@ -2191,7 +2047,6 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
     apiModelCatalogInput,
     apiModelCatalogSyncAvailable,
     apiModelContextWindowsInput,
-    apiProviderPresetExplicitlySelectedRef,
     apiProviderPresetId,
     apiSyncModelCatalogToCodex,
     boundLocalAccessOAuthAccount,
@@ -2200,7 +2055,6 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
     customSortDropTargetId,
     customSortOrder,
     deepSeekUsageRetryIdsRef,
-    defaultApiProviderPresetId,
     deviceAuthError,
     deviceAuthInfo,
     deviceAuthStarting,
@@ -2282,13 +2136,11 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
     reloadManagedProviders,
     resolveManagedProviderIdForAccount,
     savingApiKeyNameId,
-    selectedApiProviderPreset,
     selectedManagedProvider,
     selectedManagedProviderApiKey,
     selectedOAuthBindingAccount,
     selectedQuickSwitchApiKey,
     selectedQuickSwitchProvider,
-    selectedSponsorApiProviderTemplate,
     setAddMessage,
     setAddStatus,
     setApiBaseUrlInput,
@@ -2335,7 +2187,6 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
     showAdditionalQuota,
     showCodeReviewQuota,
     showCustomSortModal,
-    skipManagedProviderApiKeyAutofillRef,
     sponsorApiProviderTemplates,
     switching,
     visibleApiKeyAccountIds,

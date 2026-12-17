@@ -3,9 +3,8 @@ import { isCodexPendingOAuthAccount, type CodexApiProviderMode, type CodexBatchD
 import type { CodexAccount } from "../types/codex";
 import type { CodexLocalAccessAddressKind, CodexLocalAccessAccountHealth, CodexLocalAccessCollection, CodexLocalAccessOAuthQuotaReserve } from "../types/codexLocalAccess";
 import { CODEX_OVERVIEW_FILTER_FIELDS, CODEX_OVERVIEW_FILTER_SCOPE } from "../utils/codexAccountOverview";
-import { CODEX_API_PROVIDER_CUSTOM_ID, findCodexApiProviderPresetById } from "../utils/codexProviderPresets";
 import { normalizeApiKeyFunOfficialUrl, resolveApiKeyFunWireApi } from "../utils/apikeyFunLinks";
-import { type CodexModelProvider, type CodexModelProviderUsageSummary } from "../services/codexModelProviderService";
+import { normalizeCodexModelProviderBaseUrl, type CodexModelProvider, type CodexModelProviderApiKey, type CodexModelProviderUsageSummary } from "../services/codexModelProviderService";
 import type { Sponsor } from "../types/sponsor";
 import { type MfaRecord } from "../utils/mfaVault";
 import { type MailVerificationCodePreview } from "../utils/mailVerificationCode";
@@ -113,7 +112,6 @@ export const CODEX_LOCAL_ACCESS_EXPANDED_KEY =
   "agtools.codex.local_access_entry_expanded.v1";
 export const CODEX_LOCAL_ACCESS_ADDRESS_KIND_KEY =
   "agtools.codex.local_access_address_kind.v1";
-export const DEFAULT_CODEX_API_PROVIDER_ID = OPENAI_OFFICIAL_PRESET_ID;
 export const DEFAULT_CODEX_API_BASE_URL = OPENAI_OFFICIAL_BASE_URL;
 export const CODEX_LOCAL_ACCESS_FALLBACK_PORT = 54140;
 export const CODEX_LOCAL_ACCESS_FALLBACK_BASE_URL = `http://127.0.0.1:${CODEX_LOCAL_ACCESS_FALLBACK_PORT}/v1`;
@@ -450,11 +448,17 @@ export function normalizeHttpBaseUrl(value: string): string | null {
 }
 
 export function isSameHttpBaseUrl(left: string, right: string): boolean {
-  const normalizedLeft = normalizeHttpBaseUrl(left)?.toLowerCase();
-  const normalizedRight = normalizeHttpBaseUrl(right)?.toLowerCase();
-  return Boolean(
-    normalizedLeft && normalizedRight && normalizedLeft === normalizedRight,
-  );
+  const normalized = normalizeCodexModelProviderBaseUrl(left);
+  return normalized !== null && normalized === normalizeCodexModelProviderBaseUrl(right);
+}
+
+export function resolveSavedProviderKeyId(
+  keys: readonly Pick<CodexModelProviderApiKey, "id" | "apiKey">[],
+  input: string,
+): string {
+  const value = input.trim();
+  const selected = value ? keys.find((key) => key.apiKey.trim() === value) : keys[0];
+  return selected?.id ?? "";
 }
 
 export function buildExportFileName(baseName: string): string {
@@ -640,33 +644,4 @@ export function normalizeSponsorApiProviderTemplates(
 
 export function isRelayApiProviderTemplateId(value?: string | null): boolean {
   return Boolean(value?.startsWith("relay:"));
-}
-
-export function getDefaultApiProviderPresetId(
-  _sponsorTemplates: SponsorApiProviderTemplate[],
-): string {
-  return CODEX_API_PROVIDER_CUSTOM_ID;
-}
-
-export function resolveApiProviderPresetDefaults(
-  providerId: string,
-  sponsorTemplates: SponsorApiProviderTemplate[],
-): { baseUrl: string; providerName: string } {
-  if (providerId === CODEX_API_PROVIDER_CUSTOM_ID) {
-    return { baseUrl: "", providerName: "" };
-  }
-  const sponsorTemplate = sponsorTemplates.find(
-    (template) => template.id === providerId,
-  );
-  if (sponsorTemplate) {
-    return {
-      baseUrl: sponsorTemplate.baseUrl,
-      providerName: sponsorTemplate.name,
-    };
-  }
-  const preset = findCodexApiProviderPresetById(providerId);
-  return {
-    baseUrl: preset?.baseUrls[0] ?? DEFAULT_CODEX_API_BASE_URL,
-    providerName: "",
-  };
 }

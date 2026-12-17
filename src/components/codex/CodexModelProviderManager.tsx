@@ -103,8 +103,6 @@ import { useSponsorStore } from "../../stores/useSponsorStore";
 import { useCodexAccountStore } from "../../stores/useCodexAccountStore";
 import type { Sponsor } from "../../types/sponsor";
 import {
-  CODEX_API_PROVIDER_CUSTOM_ID,
-  findCodexApiProviderPresetById,
   resolveCodexApiProviderPresetId,
   resolveOllamaLocalPlaceholderKey,
 } from "../../utils/codexProviderPresets";
@@ -471,19 +469,6 @@ const DEFAULT_PROVIDER_PREVIEW_PATHS: ProviderPreviewPaths = {
   codexAuthPath: "auth.json",
 };
 
-function resolveDefaultProviderWireApi(
-  presetId?: string | null,
-  templateWireApi?: CodexProviderWireApi | null,
-): CodexProviderWireApi {
-  if (templateWireApi === "chat_completions" || templateWireApi === "responses") {
-    return templateWireApi;
-  }
-  if (presetId && resolveCodexProviderCapabilityProfile({ presetId, baseUrl: "", wireApi: null }).wireApi === "chat_completions") {
-    return "chat_completions";
-  }
-  return "responses";
-}
-
 function resolveEnableModePreferenceForWireApi(
   wireApi: CodexProviderWireApi,
   _presetId?: string | null,
@@ -598,10 +583,6 @@ export function useCodexModelProviderManagerController({
   const [previewPaths, setPreviewPaths] = useState<ProviderPreviewPaths>(
     DEFAULT_PROVIDER_PREVIEW_PATHS,
   );
-  const [selectedPresetId, setSelectedPresetId] = useState<string>(
-    CODEX_API_PROVIDER_CUSTOM_ID,
-  );
-  const [selectedSponsorTemplateId, setSelectedSponsorTemplateId] = useState<string | null>(null);
   const [providerUsageMap, setProviderUsageMap] = useState<
     Record<string, ProviderUsageState>
   >(() => readProviderUsageCache());
@@ -1584,16 +1565,6 @@ export function useCodexModelProviderManagerController({
         : null,
     [form.providerId, providers],
   );
-  const selectedPreset = useMemo(
-    () => findCodexApiProviderPresetById(selectedPresetId),
-    [selectedPresetId],
-  );
-  const selectedSponsorTemplate = useMemo(
-    () =>
-      sponsorProviderTemplates.find((template) => template.id === selectedSponsorTemplateId) ??
-      null,
-    [selectedSponsorTemplateId, sponsorProviderTemplates],
-  );
   const openCreateModal = useCallback(() => {
     setAccountEditor(null);
     setEditorModelKeyId(null);
@@ -1601,15 +1572,7 @@ export function useCodexModelProviderManagerController({
     setFormError(null);
     setExistingApiKeySearchQuery("");
     setEditingApiKey(null);
-    setForm({
-      ...EMPTY_FORM,
-      wireApi: resolveDefaultProviderWireApi(CODEX_API_PROVIDER_CUSTOM_ID),
-      enableModePreference: resolveEnableModePreferenceForWireApi(
-        resolveDefaultProviderWireApi(CODEX_API_PROVIDER_CUSTOM_ID),
-      ),
-    });
-    setSelectedPresetId(CODEX_API_PROVIDER_CUSTOM_ID);
-    setSelectedSponsorTemplateId(null);
+    setForm(EMPTY_FORM);
     setShowModal(true);
   }, []);
 
@@ -1691,8 +1654,6 @@ export function useCodexModelProviderManagerController({
       newApiKey: account && !selectedKey && modelKeyId === undefined ? account.openai_api_key ?? "" : "",
       newUsageApiKey: "",
     });
-    setSelectedPresetId(resolveCodexApiProviderPresetId(provider.baseUrl));
-    setSelectedSponsorTemplateId(null);
     setShowModal(true);
   }, [providers]);
 
@@ -1759,91 +1720,6 @@ export function useCodexModelProviderManagerController({
     setFormError(null);
     setForm((prev) => ({ ...prev, ...patch }));
   }, []);
-
-  useEffect(() => {
-    const resolved = resolveCodexApiProviderPresetId(form.baseUrl);
-    setSelectedPresetId((prev) => (prev === resolved ? prev : resolved));
-  }, [form.baseUrl]);
-
-  const handleSelectProviderPreset = useCallback(
-    (presetId: string) => {
-      setSelectedPresetId(presetId);
-      setSelectedSponsorTemplateId(null);
-      if (presetId === CODEX_API_PROVIDER_CUSTOM_ID) {
-        mutateForm({ supportsWebsockets: false });
-        return;
-      }
-      const preset = findCodexApiProviderPresetById(presetId);
-      if (!preset) return;
-      const wireApi = resolveDefaultProviderWireApi(preset.id);
-      mutateForm({
-        name: preset.name,
-        baseUrl: preset.baseUrls[0] ?? "",
-        modelCatalogText: (preset.modelCatalog ?? []).join("\n"),
-        modelContextWindowsDraft: contextWindowDraftsFromRecord(
-          undefined,
-          preset.modelCatalog ?? [],
-        ),
-        supportsVision: false,
-        visionModelText: (preset.visionModelCatalog ?? []).join("\n"),
-        visionModelStates: Object.fromEntries(
-          (preset.visionModelCatalog ?? []).map((model) => [
-            model.trim().toLowerCase(),
-            true,
-          ]),
-        ),
-        visionRoutingModel: "",
-        website: preset.website ?? "",
-        apiKeyUrl: preset.apiKeyUrl ?? "",
-        wireApi,
-        supportsWebsockets: false,
-        enableModePreference: resolveEnableModePreferenceForWireApi(
-          wireApi,
-          preset.id,
-        ),
-        integrationType: "",
-      });
-    },
-    [mutateForm],
-  );
-
-  const handleSelectSponsorTemplate = useCallback(
-    (template: SponsorProviderTemplate) => {
-      setSelectedSponsorTemplateId(template.id);
-      setSelectedPresetId(CODEX_API_PROVIDER_CUSTOM_ID);
-      const wireApi = resolveDefaultProviderWireApi(
-        null,
-        template.wireApi ?? null,
-      );
-      mutateForm({
-        name: template.name,
-        baseUrl: template.baseUrl,
-        modelCatalogText: template.modelCatalog.join("\n"),
-        modelContextWindowsDraft: contextWindowDraftsFromRecord(
-          undefined,
-          template.modelCatalog,
-        ),
-        supportsVision: template.supportsVision,
-        visionModelText: "",
-        visionRoutingModel: "",
-        website: template.website,
-        apiKeyUrl: template.apiKeyUrl,
-        wireApi,
-        supportsWebsockets: false,
-        enableModePreference: resolveEnableModePreferenceForWireApi(wireApi),
-        integrationType: template.integrationType ?? "",
-      });
-    },
-    [mutateForm],
-  );
-
-  const handleSelectPresetEndpoint = useCallback(
-    (baseUrl: string) => {
-      setSelectedSponsorTemplateId(null);
-      mutateForm({ baseUrl });
-    },
-    [mutateForm],
-  );
 
   const parseServiceError = useCallback(
     (err: unknown): string => {
@@ -2296,7 +2172,6 @@ export function useCodexModelProviderManagerController({
         savedProvider = await createCodexModelProvider({
           name,
           baseUrl,
-          sourceTag: selectedSponsorTemplate?.id,
           modelCatalog,
           modelContextWindows: parsedWindows.windows,
           supportsVision: form.supportsVision,
@@ -2318,7 +2193,7 @@ export function useCodexModelProviderManagerController({
         savedProvider = await updateCodexModelProvider(providerToUpdate.id, {
           name,
           baseUrl,
-          sourceTag: selectedSponsorTemplate?.id ?? providerToUpdate.sourceTag ?? null,
+          sourceTag: providerToUpdate.sourceTag ?? null,
           ...(editorModelKeyId === "__new__" ? {} : editorModelKeyId ? { keyModelConfig: { apiKeyId: editorModelKeyId, config: modelConfig } } : modelConfig),
           website: form.website,
           apiKeyUrl: form.apiKeyUrl,
@@ -2421,7 +2296,6 @@ export function useCodexModelProviderManagerController({
     parseServiceError,
     reloadProviders,
     saving,
-    selectedSponsorTemplate?.id,
     t,
   ]);
 
@@ -3602,9 +3476,6 @@ export function useCodexModelProviderManagerController({
     handleRenameApiKey,
     handleSaveApiKeyEdit,
     handleSaveProvider,
-    handleSelectPresetEndpoint,
-    handleSelectProviderPreset,
-    handleSelectSponsorTemplate,
     handleStartBatchProviderTest,
     instancePickerProviderId,
     isAllBatchTestProvidersSelected,
@@ -3672,13 +3543,9 @@ export function useCodexModelProviderManagerController({
     resolveProviderWireApi,
     saving,
     searchQuery,
-    selectedPreset,
-    selectedPresetId,
     selectedProviderApiKeyMap,
     selectedProviderIds,
     selectedProviderOauthAccount,
-    selectedSponsorTemplate,
-    selectedSponsorTemplateId,
     selectFailedBatchTestResults,
     setApiKeyPickerProviderId,
     setBatchTestFilter,

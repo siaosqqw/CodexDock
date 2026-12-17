@@ -37,6 +37,15 @@ export function versionImpact({ running, busy, activeTurns }: VersionActivity): 
 
 export const deskReleases = [
   {
+    version: '0.12.1',
+    title: '精简供应商选择，保护已保存的 API Key 配置',
+    changes: [
+      '添加 API Key 账号和编辑模型供应商时只显示「自定义」，仍可选择自己保存的供应商和密钥。',
+      '改用其他服务地址时清除原服务自动填入的密钥。手填密钥不会被默认密钥覆盖，匹配已有密钥时保留对应的模型和上下文设置。',
+      '提供 macOS 12 及以上、Windows x64 和 Linux x86_64 安装包。',
+    ],
+  },
+  {
     version: '0.12.0',
     title: '在线更新与跨平台安装',
     changes: [

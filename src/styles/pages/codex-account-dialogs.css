@@ -1529,42 +1529,43 @@
   transform: translateY(-2px);
 }
 
-.codex-add-modal .api-provider-chip-badge,
-.codex-provider-modal .api-provider-chip-badge {
-  color: #f59e0b;
-  transition: color 0.3s;
+.codex-provider-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 13px;
 }
 
-.codex-add-modal .api-provider-chip.active .api-provider-chip-badge,
-.codex-provider-modal .api-provider-chip.active .api-provider-chip-badge {
-  color: #fde68a;
-  filter: drop-shadow(0 0 2px rgba(253, 230, 138, 0.4));
+.codex-provider-modal:not(.codex-account-dialog) .codex-provider-choice {
+  margin-bottom: 16px;
 }
 
-.codex-add-modal .api-provider-chip.sponsor,
-.codex-provider-modal .api-provider-chip.sponsor {
-  border-color: color-mix(in srgb, #0f766e 36%, var(--border));
-  background:
-    linear-gradient(
-      135deg,
-      color-mix(in srgb, #0f766e 8%, var(--bg-card)),
-      color-mix(in srgb, #14b8a6 10%, var(--bg-tertiary))
-    );
-  color: color-mix(in srgb, #0f766e 72%, var(--text-primary));
+.codex-custom-provider {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--border));
+  border-radius: var(--radius-md);
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 9%, var(--bg-card));
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.codex-add-modal .api-provider-chip.sponsor:hover,
-.codex-provider-modal .api-provider-chip.sponsor:hover {
-  border-color: color-mix(in srgb, #0f766e 58%, var(--border));
-  color: #0f766e;
-  box-shadow: 0 8px 18px -6px rgba(15, 118, 110, 0.28);
+button.codex-custom-provider[aria-pressed="false"] {
+  background: var(--bg-card);
+  border-color: var(--border);
+  color: var(--text-secondary);
 }
 
-.codex-add-modal .api-provider-chip.sponsor.active,
-.codex-provider-modal .api-provider-chip.sponsor.active {
-  background: linear-gradient(135deg, #0f766e 0%, #14b8a6 100%);
-  color: #fff;
-  box-shadow: 0 8px 16px -4px rgba(15, 118, 110, 0.42);
+button.codex-custom-provider:enabled {
+  cursor: pointer;
+}
+
+button.codex-custom-provider:enabled:hover {
+  color: var(--primary);
+  border-color: var(--primary);
 }
 
 .codex-oauth-binding-modal {
@@ -2249,13 +2250,6 @@
 @media (max-width: 420px) {
 }
 
-.codex-add-modal .api-provider-endpoint-list,
-.codex-provider-modal .api-provider-endpoint-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
 .codex-add-modal .codex-managed-api-key-select,
 .codex-provider-modal .codex-managed-api-key-select {
   width: 100%;
@@ -2264,49 +2258,6 @@
 .codex-add-modal .codex-managed-api-key-select .single-select-dropdown-trigger,
 .codex-provider-modal .codex-managed-api-key-select .single-select-dropdown-trigger {
   width: 100%;
-}
-
-.codex-add-modal .api-provider-endpoint-chip,
-.codex-provider-modal .api-provider-endpoint-chip {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: linear-gradient(to bottom, var(--bg-card), var(--bg-tertiary));
-  color: var(--text-secondary);
-  padding: 8px 14px;
-  font-size: 13px;
-  font-family: var(--font-mono);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  transition: all 0.25s ease;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
-}
-
-.codex-add-modal .api-provider-endpoint-chip:hover,
-.codex-provider-modal .api-provider-endpoint-chip:hover {
-  border-color: var(--primary);
-  color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 6%, var(--bg-card));
-  box-shadow: 0 4px 8px -2px rgba(14, 165, 233, 0.12);
-}
-
-.codex-add-modal .api-provider-endpoint-chip.active,
-.codex-provider-modal .api-provider-endpoint-chip.active {
-  border-color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 12%, var(--bg-tertiary));
-  color: var(--primary);
-  font-weight: 600;
-  box-shadow:
-    inset 0 0 0 1px var(--primary),
-    0 4px 8px -2px rgba(14, 165, 233, 0.15);
-}
-
-.codex-add-modal .api-provider-hint-block,
-.codex-provider-modal .api-provider-hint-block {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .codex-add-modal .api-provider-hint,
@@ -2409,21 +2360,6 @@
 .codex-provider-modal .provider-vision-switch input:focus-visible + .provider-vision-switch-track {
   outline: 2px solid color-mix(in srgb, var(--primary) 50%, transparent);
   outline-offset: 2px;
-}
-
-.codex-add-modal .api-provider-links,
-.codex-provider-modal .api-provider-links {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.codex-add-modal .api-provider-links .btn,
-.codex-provider-modal .api-provider-links .btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  text-decoration: none;
 }
 
 .codex-provider-modal .provider-save-preview {
@@ -3329,18 +3265,6 @@
   font-weight: 750;
 }
 
-.codex-provider-modal .api-provider-chip-list.sponsor {
-  padding: 8px;
-  border: 1px solid color-mix(in srgb, var(--primary) 16%, var(--border));
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--primary) 5%, transparent);
-}
-
-.codex-provider-modal .api-provider-hint-block.sponsor {
-  border-color: color-mix(in srgb, var(--primary) 18%, var(--border));
-  background: color-mix(in srgb, var(--primary) 5%, transparent);
-}
-
 .codex-add-modal .oauth-url-box button {
   padding: 10px 14px;
   background: var(--bg-secondary);
@@ -3410,9 +3334,7 @@
   }
 
   .codex-add-modal .api-provider-chip,
-  .codex-add-modal .api-provider-endpoint-chip,
-  .codex-provider-modal .api-provider-chip,
-  .codex-provider-modal .api-provider-endpoint-chip {
+  .codex-provider-modal .api-provider-chip {
     width: 100%;
     justify-content: space-between;
   }
