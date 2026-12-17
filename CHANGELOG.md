@@ -2,13 +2,35 @@
 
 English · [简体中文](CHANGELOG.zh-CN.md)
 
-All notable changes to Cockpit Tools will be documented in this file.
+CodexDock follows its own version history. The original Cockpit Tools changelog is preserved below.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
 ## [Unreleased]
+
+## [0.12.0] - 2026-12-17
+
+### Installation and updates
+
+- Choose a macOS disk image for Apple silicon, Intel or both, a Windows x64 installer or portable ZIP, or an x86_64 Linux AppImage, DEB or RPM. Compare your download with `SHA256SUMS.txt`.
+- Open Settings → Checks and versions to check for updates. Startup checks require background network access, which is off by default. Supported installations verify the update signature and wait for active API requests to finish. You can cancel while waiting. Portable installations update manually.
+- This is the first public desktop release. If you use an earlier local build, back up your data and install this release manually.
+
+### Sessions and setup
+
+- Adopted selected fixes from Cockpit Tools v1.6.2. Sync skips unchanged sessions and can repair the index separately. Session discovery handles Windows paths, and proxy setup explains when the service is ready.
+- Added an illustrated guide, issue templates and privacy and security policies. CodexDock remains available under CC BY-NC-SA 4.0 for noncommercial use.
+
+## [0.11.0] - 2026-12-17
+
+- Published the CodexDock source. Account management combines local accounts and default pool membership. API status links to affected accounts and preserves filters when you return.
+- Moved routing and overload policies to API settings and usage and trial statistics to request logs.
+
+## Cockpit Tools archive
+
+The versions below belong to the upstream project. They do not describe CodexDock releases.
 
 ## [1.6.0] - 2026-12-14
 

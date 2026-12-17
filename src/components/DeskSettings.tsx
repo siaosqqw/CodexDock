@@ -551,7 +551,7 @@ export function DeskSettings({ showImport, tab, setTab, onNavigate, onOpenLog }:
           <button type="button" className="ds-btn" onClick={onOpenLog}>查看运行日志</button>
         </Row>
       </section>
-      <DeskDiagnostics onOpen={section => {
+      <DeskDiagnostics networkEnabled={config?.external_network_enabled} onOpen={section => {
         switch (section) {
           case 'api': return onNavigate('codex-api-service');
           case 'instances': return onNavigate('instances');
@@ -692,7 +692,7 @@ export function DeskSettings({ showImport, tab, setTab, onNavigate, onOpenLog }:
       </>}
       {tab === '网络与命令行' && <>
         <section className="settings-group">
-          <Toggle title="允许后台联网" hint="用于模型目录更新和额度恢复检查。账号登录与主动刷新仍会使用网络。"
+          <Toggle title="允许后台联网" hint="用于启动时检查新版、更新模型目录和检查额度恢复。手动检查更新、账号登录与主动刷新仍会联网。"
             checked={config.external_network_enabled} onChange={enabled => void save({ external_network_enabled: enabled })} />
           <Row title="WebDAV 允许域名" hint="多个域名以英文逗号分隔。留空时不限制目标域名。">
             <input key={config.webdav_allowed_domains} className="settings-input" aria-label="WebDAV 允许域名"

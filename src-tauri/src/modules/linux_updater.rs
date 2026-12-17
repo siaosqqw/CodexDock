@@ -427,7 +427,7 @@ mod imp {
 
     fn package_download_path(version: &str, url: &str) -> Result<PathBuf, String> {
         let data_dir = dirs::data_local_dir()
-            .map(|dir| dir.join("cockpit-tools").join("updates").join(version))
+            .map(|dir| dir.join("CodexDock").join("updates").join(version))
             .ok_or_else(|| "Failed to resolve local data directory".to_string())?;
         let file_name = Url::parse(url)
             .ok()
@@ -437,7 +437,7 @@ mod imp {
                     .and_then(|segments| segments.last().map(str::to_string))
             })
             .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| format!("cockpit-tools-update-{}", version));
+            .unwrap_or_else(|| format!("CodexDock-update-{}", version));
         Ok(data_dir.join(file_name))
     }
 

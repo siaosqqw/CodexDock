@@ -66,3 +66,23 @@
   font-variant-numeric: tabular-nums;
 }
 .ds-version-switch .ds-version-impact[data-busy="true"] { color: var(--desk-brand); background: var(--desk-wash); }
+.ds-update-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.ds-update-options input { accent-color: var(--desk-brand); vertical-align: middle; }
+.ds-update-options span { color: var(--desk-soft); }
+.ds-update-notes {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.ds-online-update .ds-switch-actions:empty { display: none; }

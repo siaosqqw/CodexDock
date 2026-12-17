@@ -37,6 +37,16 @@ export function versionImpact({ running, busy, activeTurns }: VersionActivity): 
 
 export const deskReleases = [
   {
+    version: '0.12.0',
+    title: '在线更新与跨平台安装',
+    changes: [
+      '可在「设置 → 检查与版本」查看新版说明，手动检查更新或选择是否启动时检查。',
+      '安装前验证更新签名。有对话进行时等待 API 服务空闲，等待期间可取消。',
+      '跨实例同步时跳过未改变的会话，必要时只修复索引。改进 Windows 会话路径识别。',
+      '支持从 GitHub Releases 下载对应平台的安装包，并提供 SHA-256 校验文件。',
+    ],
+  },
+  {
     version: '0.11.0',
     title: '统一账号管理与 API 调度',
     changes: [

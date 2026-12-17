@@ -70,7 +70,7 @@ function main() {
     const apps = fs.readdirSync(payload).filter((name) => name.endsWith('.app'));
     if (apps.length !== 1) throw new Error('Expected exactly one app bundle');
     command('codesign', ['--verify', '--deep', '--strict', path.join(payload, apps[0])]);
-    command('hdiutil', ['create', '-volname', 'Cockpit Tools', '-srcfolder', payload, '-fs', 'HFS+', '-format', 'UDZO', image]);
+    command('hdiutil', ['create', '-volname', 'CodexDock', '-srcfolder', payload, '-fs', 'HFS+', '-format', 'UDZO', image]);
     command('hdiutil', ['verify', image]);
     fs.mkdirSync(mountPoint);
     const mounted = mounts.attach(mountPoint, image, { readOnly: true });

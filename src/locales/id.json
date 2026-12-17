@@ -6790,6 +6790,8 @@
         "engineStep": "Siapkan mesin",
         "engineHint": "Mihomo menjalankan simpul dan grup proksi. Unduh atau impor paket instalasi lokal.",
         "addHint": "Pasang Mihomo sebelum menambahkan simpul proksi atau mengimpor langganan.",
+        "readyHint": "Mesin proksi siap. Uji koneksi proksi secara terpisah.",
+        "addReadyHint": "Tambahkan simpul proksi atau impor langganan, lalu tetapkan proksi ke akun.",
         "missing": "Mesin proksi belum siap. Pengaturan proksi Anda tetap tersimpan; pasang atau perbaiki mesin untuk menggunakannya.",
         "assignHint": "Mesin siap. Gunakan “Tetapkan” pada daftar proksi untuk memilih akun. Koneksi tetap perlu diperiksa secara terpisah.",
         "manage": "Rincian mesin",

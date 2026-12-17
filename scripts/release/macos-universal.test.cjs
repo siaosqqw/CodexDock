@@ -6,7 +6,7 @@ const test = require('node:test');
 const { stageInputs, mergeInputs } = require('./macos-universal.cjs');
 
 const targets = { 'aarch64-apple-darwin': 'arm64', 'x86_64-apple-darwin': 'x86_64' };
-const files = ['cockpit-tools', 'cockpit-cli'];
+const files = ['codex-desk', 'cockpit-cli'];
 
 function fakeLipo(args) {
   const read = (file) => JSON.parse(fs.readFileSync(file));
@@ -68,7 +68,7 @@ for (const [field, value] of [['version', '1.2.4'], ['commit', 'b'.repeat(40)], 
 
 test('rejects corrupted artifacts and missing architecture inputs', (t) => {
   const options = fixture(t);
-  const host = path.join(options.inputsDir, 'x86_64-apple-darwin/cockpit-tools');
+  const host = path.join(options.inputsDir, 'x86_64-apple-darwin/codex-desk');
   fs.appendFileSync(host, 'corruption');
   assert.throws(() => mergeInputs(options, fakeLipo), /checksum mismatch/);
   fs.rmSync(path.dirname(host), { recursive: true });
@@ -83,12 +83,12 @@ test('checks actual architecture even when metadata checksums match', (t) => {
 
 test('detects a damaged merged slice and preserves previous outputs', (t) => {
   const options = fixture(t);
-  const previous = path.join(options.repoRoot, 'target/universal-apple-darwin/release/cockpit-tools');
+  const previous = path.join(options.repoRoot, 'target/universal-apple-darwin/release/codex-desk');
   fs.mkdirSync(path.dirname(previous), { recursive: true });
   fs.writeFileSync(previous, 'previous valid output');
   const run = (args) => {
     const result = fakeLipo(args);
-    if (args[1] === '-thin' && args[0].endsWith('cockpit-tools')) fs.appendFileSync(args.at(-1), 'bad slice');
+    if (args[1] === '-thin' && args[0].endsWith('codex-desk')) fs.appendFileSync(args.at(-1), 'bad slice');
     return result;
   };
   assert.throws(() => mergeInputs(options, run), /Merged slice mismatch/);

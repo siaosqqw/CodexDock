@@ -7,6 +7,7 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { ArrowUpRight, CircleAlert, CircleCheck, Copy, FolderOpen, Info, ScanLine, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { version } from '../../package.json';
 import { buildLabel, buildSummary, deskReleases, summarizeChecks, versionImpact, type VersionActivity, type CheckSection, type ConfigurationCheck, type DeskBuild } from '../desk/diagnostics';
+import { DeskOnlineUpdate } from './DeskOnlineUpdate';
 import './DeskDiagnostics.css';
 
 type Scan = { status: 'idle' } | { status: 'running' } | { status: 'failure'; message: string }
@@ -188,7 +189,7 @@ function LocalVersionSwitch({ current }: { current: string }) {
   </div>;
 }
 
-function BuildPanel() {
+function BuildPanel({ networkEnabled }: { networkEnabled?: boolean }) {
   const [build, setBuild] = useState<DeskBuild>();
   const [error, setError] = useState<string>();
   const [feedback, setFeedback] = useState<string>();
@@ -237,11 +238,12 @@ function BuildPanel() {
         </dd>
         <dt>构建标识</dt><dd><code title={build.sha256}>{build.sha256.slice(0, 12)}</code><span>主程序 SHA-256 前 12 位</span></dd>
       </dl>
-      {build.platform === 'macos' && <LocalVersionSwitch current={build.version} />}
     </>}
+    <DeskOnlineUpdate networkEnabled={networkEnabled} />
+    {build?.platform === 'macos' && <LocalVersionSwitch current={build.version} />}
     {feedback && <p role="status" className="ds-build-feedback">{feedback}</p>}
     <h3>版本记录</h3>
-    <p>本机版不会自动下载更新。切换后可在上方核对版本和路径。</p>
+    <p>更新或切换后，可在上方核对当前版本和应用位置。</p>
     {deskReleases.map(release => <details key={release.version} open={release.version === version}>
       <summary>{release.version} · {release.title}{release.version === (build?.version ?? version) && <span>当前版本</span>}</summary>
       <ul>{release.changes.map(change => <li key={change}>{change}</li>)}</ul>
@@ -249,6 +251,6 @@ function BuildPanel() {
   </section>;
 }
 
-export default function DeskDiagnostics({ onOpen }: { onOpen: (section: CheckSection) => void }) {
-  return <><ConfigurationPanel onOpen={onOpen} /><BuildPanel /></>;
+export default function DeskDiagnostics({ onOpen, networkEnabled }: { onOpen: (section: CheckSection) => void; networkEnabled?: boolean }) {
+  return <><ConfigurationPanel onOpen={onOpen} /><BuildPanel networkEnabled={networkEnabled} /></>;
 }

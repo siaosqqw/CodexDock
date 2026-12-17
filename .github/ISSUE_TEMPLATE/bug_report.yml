@@ -1,0 +1,38 @@
+name: 故障反馈 · Bug report
+description: 报告可复现的异常。Report unexpected behavior.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        此处公开可见。请使用模拟账号，勿上传账号导出、密钥、完整日志或对话。[安全问题请私下报告](https://github.com/siaosqqw/CodexDock/security/advisories/new)。
+        This issue is public. Use dummy data and omit exports, credentials, raw logs and conversations. [Report security issues privately](https://github.com/siaosqqw/CodexDock/security/advisories/new).
+  - type: input
+    id: environment
+    attributes:
+      label: 版本与系统 · Version and OS
+      description: 填写 CodexDock 版本、操作系统、架构和安装方式。Include version, OS, architecture and package type.
+      placeholder: 0.12.0 / macOS 15 / Apple silicon / DMG
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 · Steps to reproduce
+      description: 从哪个页面开始，依次做了什么？Where did you start and what did you do?
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期与实际结果 · Expected and actual behavior
+      description: 如有报错，请只摘录已脱敏的关键提示。Include only reviewed, redacted error messages.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 隐私检查 · Privacy check
+      options:
+        - label: 我已检查文字和截图，移除敏感信息。I have removed sensitive data from the text and screenshots.
+          required: true

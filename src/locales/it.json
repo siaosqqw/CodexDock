@@ -6743,6 +6743,8 @@
         "engineStep": "Prepara il motore",
         "engineHint": "Mihomo esegue i nodi e i gruppi proxy. Scaricalo o importa un archivio di installazione locale.",
         "addHint": "Installa Mihomo prima di aggiungere nodi proxy o importare abbonamenti.",
+        "readyHint": "Il motore proxy è pronto. Verifica separatamente la connessione al proxy.",
+        "addReadyHint": "Aggiungi un nodo proxy o importa un abbonamento, poi assegna un proxy a un account.",
         "missing": "Il motore proxy non è pronto. Le impostazioni proxy sono conservate; installa o ripara il motore per usarle.",
         "assignHint": "Il motore è pronto. Usa «Assegna» nell’elenco proxy per scegliere gli account. La connessione va verificata separatamente.",
         "manage": "Dettagli del motore",

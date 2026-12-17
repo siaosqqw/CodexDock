@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 私下报告安全问题 · Report a vulnerability privately
+    url: https://github.com/siaosqqw/CodexDock/security/advisories/new
+    about: 漏洞和凭据泄露请走私密渠道。Keep security reports private.
+  - name: 使用手册 · User guide
+    url: https://github.com/siaosqqw/CodexDock/blob/main/docs/guide.md
+    about: 安装、迁移、备份与请求排查。Setup, migration, backup and troubleshooting.

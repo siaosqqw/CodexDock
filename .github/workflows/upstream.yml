@@ -1,0 +1,30 @@
+name: Codex 上游变更检查
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 1 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 核对上游标签并列出 Codex 变更
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/codex-upstream.cjs > codex-upstream.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codex-upstream
+          path: codex-upstream.json
+          if-no-files-found: error
+          retention-days: 30

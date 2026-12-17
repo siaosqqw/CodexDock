@@ -6743,6 +6743,8 @@
         "engineStep": "Préparer le moteur",
         "engineHint": "Mihomo exécute les nœuds et les groupes de proxys. Téléchargez-le ou importez une archive d’installation locale.",
         "addHint": "Installez Mihomo avant d’ajouter des nœuds proxy ou d’importer des abonnements.",
+        "readyHint": "Le moteur de proxy est prêt. Testez la connexion au proxy séparément.",
+        "addReadyHint": "Ajoutez un nœud proxy ou importez un abonnement, puis attribuez un proxy à un compte.",
         "missing": "Le moteur proxy n’est pas prêt. Vos paramètres de proxy sont conservés ; installez ou réparez le moteur pour les utiliser.",
         "assignHint": "Le moteur est prêt. Utilisez « Attribuer » dans la liste des proxys pour choisir les comptes. La connexion doit être vérifiée séparément.",
         "manage": "Détails du moteur",

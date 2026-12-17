@@ -6743,6 +6743,8 @@
         "engineStep": "Preparar mecanismo",
         "engineHint": "O Mihomo executa nós e grupos de proxy. Baixe-o ou importe um pacote de instalação local.",
         "addHint": "Instale o Mihomo antes de adicionar nós de proxy ou importar assinaturas.",
+        "readyHint": "O mecanismo de proxy está pronto. Teste a conexão do proxy separadamente.",
+        "addReadyHint": "Adicione um nó de proxy ou importe uma assinatura e atribua um proxy a uma conta.",
         "missing": "O mecanismo proxy não está pronto. Suas configurações de proxy foram mantidas; instale ou repare o mecanismo para usá-las.",
         "assignHint": "O mecanismo está pronto. Use “Atribuir” na lista de proxies para escolher as contas. A conexão precisa de uma verificação separada.",
         "manage": "Detalhes do mecanismo",

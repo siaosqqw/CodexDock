@@ -35,12 +35,7 @@ function requiredArg(args, key) {
 function findExecutable(releaseDir, explicitPath) {
   const candidates = explicitPath
     ? [explicitPath]
-    : [
-        path.join(releaseDir, 'cockpit_tools.exe'),
-        path.join(releaseDir, 'cockpit-tools.exe'),
-        path.join(releaseDir, 'Cockpit.Tools.exe'),
-        path.join(releaseDir, 'Cockpit Tools.exe'),
-      ];
+    : [path.join(releaseDir, 'codex-desk.exe')];
   const executable = candidates.find((candidate) => fs.existsSync(candidate));
   if (!executable) {
     throw new Error(`Windows application executable not found in ${releaseDir}`);
@@ -72,13 +67,11 @@ function collectPortableFiles({ releaseDir, executablePath }) {
 
   // Tauri places externalBin and bundle resources in this directory. Keep the
   // directory name because the runtime resolves it relative to the executable.
-  const resourcesDir = path.join(releaseDir, 'resources');
-  if (fs.existsSync(resourcesDir)) {
-    for (const sourcePath of listFilesRecursive(resourcesDir)) {
-      files.push({
-        sourcePath,
-        archivePath: path.join('resources', path.relative(resourcesDir, sourcePath)).replaceAll(path.sep, '/'),
-      });
+  for (const name of ['resources', 'licenses', 'native-menu-icons']) {
+    const directory = path.join(releaseDir, name);
+    if (!fs.existsSync(directory)) continue;
+    for (const sourcePath of listFilesRecursive(directory)) {
+      files.push({ sourcePath, archivePath: path.relative(releaseDir, sourcePath).replaceAll(path.sep, '/') });
     }
   }
 
@@ -200,15 +193,19 @@ function buildWindowsPortableArchive({ releaseDir, outputDir, version, executabl
   const releaseRoot = path.resolve(releaseDir);
   const executablePath = findExecutable(releaseRoot, executable && path.resolve(executable));
   const files = collectPortableFiles({ releaseDir: releaseRoot, executablePath });
-  const archiveRoot = `Cockpit.Tools_${version}_x64-portable`;
+  const archiveRoot = `CodexDock_${version}_x64-portable`;
   const entries = files.map((file) => ({
     sourcePath: file.sourcePath,
     archivePath: path.join(archiveRoot, file.archivePath),
   }));
   entries.push({
+    archivePath: path.join(archiveRoot, 'CodexDock.portable'),
+    content: Buffer.from(version),
+  });
+  entries.push({
     archivePath: path.join(archiveRoot, 'README.txt'),
     content: Buffer.from(
-      'Cockpit Tools portable edition\r\n\r\n' +
+      'CodexDock portable edition\r\n\r\n' +
       `Extract this folder and run ${path.basename(executablePath)}.\r\n` +
         'Windows 10/11 with Microsoft Edge WebView2 Runtime is required.\r\n' +
         '账号和配置仍按当前 Windows 用户目录保存，不会随 ZIP 文件夹自动迁移。\r\n',

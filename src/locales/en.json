@@ -6993,6 +6993,8 @@
         "engineStep": "Prepare the engine",
         "engineHint": "Mihomo runs proxy nodes and groups. Download it or import a local archive.",
         "addHint": "Install Mihomo before adding proxy nodes or importing subscriptions.",
+        "readyHint": "The proxy engine is ready. Test proxy connectivity separately.",
+        "addReadyHint": "Add a proxy node or import a subscription, then assign a proxy to an account.",
         "missing": "The proxy engine is not ready. Your proxy settings are kept; install or repair the engine to use them.",
         "assignHint": "The engine is ready. Use Assign in the proxy list to choose accounts. Connectivity still needs a separate check.",
         "manage": "Engine details",

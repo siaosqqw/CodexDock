@@ -6743,6 +6743,8 @@
         "engineStep": "Chuẩn bị bộ máy",
         "engineHint": "Mihomo chạy các nút và nhóm proxy. Tải xuống hoặc nhập gói cài đặt có sẵn trên máy.",
         "addHint": "Cài Mihomo trước khi thêm nút proxy hoặc nhập gói đăng ký.",
+        "readyHint": "Lõi proxy đã sẵn sàng. Hãy kiểm tra riêng kết nối proxy.",
+        "addReadyHint": "Thêm nút proxy hoặc nhập gói đăng ký, sau đó gán proxy cho tài khoản.",
         "missing": "Bộ máy proxy chưa sẵn sàng. Cấu hình proxy được giữ lại; hãy cài đặt hoặc sửa bộ máy để sử dụng.",
         "assignHint": "Bộ máy đã sẵn sàng. Chọn “Chỉ định” trong danh sách proxy để chọn tài khoản. Khả năng kết nối vẫn cần được kiểm tra riêng.",
         "manage": "Chi tiết bộ máy",

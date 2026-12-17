@@ -343,6 +343,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 app.handle().plugin(tauri_plugin_process::init())?;
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
                 app.handle().plugin(tauri_plugin_autostart::init(
                     tauri_plugin_autostart::MacosLauncher::LaunchAgent,
                     None::<Vec<&'static str>>,
@@ -581,6 +582,11 @@ pub fn run() {
             modules::desk_versions::desk_select_version,
             modules::desk_versions::desk_switch_version,
             modules::desk_versions::desk_version_busy,
+            commands::update::get_update_settings,
+            commands::update::patch_update_settings,
+            modules::desk_update::desk_check_update,
+            modules::desk_update::desk_download_update,
+            modules::desk_update::desk_install_update,
             modules::codex_native_api::desk_live::desk_live_requests,
             modules::codex_local_access::desk_request_insights,
             modules::codex_local_access::desk_account_impact,

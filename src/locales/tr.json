@@ -6743,6 +6743,8 @@
         "engineStep": "Motoru hazırlayın",
         "engineHint": "Mihomo, vekil düğümlerini ve gruplarını çalıştırır. İndirin veya yerel bir kurulum arşivi içe aktarın.",
         "addHint": "Vekil düğümleri eklemeden veya abonelikleri içe aktarmadan önce Mihomo’yu kurun.",
+        "readyHint": "Proxy motoru hazır. Proxy bağlantısını ayrıca test edin.",
+        "addReadyHint": "Bir proxy düğümü ekleyin veya abonelik içe aktarın, ardından bir hesaba proxy atayın.",
         "missing": "Vekil motoru hazır değil. Vekil ayarlarınız korundu; kullanmak için motoru kurun veya onarın.",
         "assignHint": "Motor hazır. Hesap seçmek için vekil listesindeki “Ata” düğmesini kullanın. Bağlantı ayrıca kontrol edilmelidir.",
         "manage": "Motor ayrıntıları",

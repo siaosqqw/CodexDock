@@ -6743,6 +6743,8 @@
         "engineStep": "Przygotuj silnik",
         "engineHint": "Mihomo uruchamia węzły i grupy proxy. Pobierz go lub zaimportuj lokalny pakiet instalacyjny.",
         "addHint": "Zainstaluj Mihomo przed dodaniem węzłów proxy lub importem subskrypcji.",
+        "readyHint": "Silnik proxy jest gotowy. Sprawdź połączenie z proxy osobno.",
+        "addReadyHint": "Dodaj węzeł proxy lub zaimportuj subskrypcję, a następnie przypisz proxy do konta.",
         "missing": "Silnik proxy nie jest gotowy. Ustawienia proxy zostały zachowane. Zainstaluj lub napraw silnik, aby z nich korzystać.",
         "assignHint": "Silnik jest gotowy. Wybierz „Przypisz” na liście proxy, aby wskazać konta. Połączenie trzeba sprawdzić osobno.",
         "manage": "Szczegóły silnika",

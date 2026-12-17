@@ -6743,6 +6743,8 @@
         "engineStep": "Připravit jádro",
         "engineHint": "Mihomo spouští uzly a skupiny proxy. Stáhněte jej nebo importujte místní instalační balíček.",
         "addHint": "Před přidáním uzlů proxy nebo importem předplatného nainstalujte Mihomo.",
+        "readyHint": "Jádro proxy je připraveno. Připojení k proxy otestujte zvlášť.",
+        "addReadyHint": "Přidejte uzel proxy nebo importujte předplatné a poté přiřaďte proxy k účtu.",
         "missing": "Jádro proxy není připraveno. Nastavení proxy jsou zachována; pro jejich použití nainstalujte nebo opravte jádro.",
         "assignHint": "Jádro je připravené. V seznamu proxy zvolte „Přiřadit“ a vyberte účty. Připojení je nutné ověřit zvlášť.",
         "manage": "Podrobnosti jádra",

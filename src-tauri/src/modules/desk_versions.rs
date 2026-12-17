@@ -11,7 +11,7 @@ pub(crate) struct LocalVersion {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use mac::cancel_legacy_handoff;
+pub(crate) use mac::{cancel_legacy_handoff, prepare_update_handoff, uses_custom_profile};
 
 #[tauri::command]
 pub(crate) async fn desk_select_version(
@@ -90,12 +90,12 @@ mod mac {
     };
     use tauri_plugin_dialog::DialogExt;
 
-    const PREVIOUS_RELEASE: &str = "0.10.0";
+    const PREVIOUS_RELEASE: &str = "0.11.0";
     const IDENTIFIER: &str = "io.github.siaosqqw.codexdock";
     const BINARY: &str = "Contents/MacOS/codex-desk";
     static CHOICE: Mutex<Option<LocalVersion>> = Mutex::new(None);
 
-    fn uses_custom_profile() -> bool {
+    pub(crate) fn uses_custom_profile() -> bool {
         use crate::modules::data_paths;
         data_paths::is_dev_profile()
             || data_paths::environment_data_dir().is_some()
@@ -290,6 +290,51 @@ fi
 /usr/bin/osascript -e 'display alert "CodexDock 版本切换失败" message "未检测到目标版本启动，已请求重新打开原版本。请核对运行版本和 API 服务状态。"'
 "#;
 
+    fn prepare_handoff(
+        current: &Path,
+        previous_location: &Path,
+        selected: &LocalVersion,
+    ) -> Result<(Command, tempfile::NamedTempFile), String> {
+        let previous = LocalVersion {
+            version: version_at(current)?,
+            sha256: sha256_file(&current.join(BINARY))?.1,
+            path: previous_location.to_owned(),
+        };
+        let destination = previous_path()?;
+        let mut receipt = tempfile::NamedTempFile::new_in(destination.parent().unwrap())
+            .map_err(|e| format!("未能创建回退记录：{e}"))?;
+        serde_json::to_writer(&mut receipt, &previous)
+            .map_err(|e| format!("未能保存回退记录：{e}"))?;
+        receipt
+            .as_file()
+            .sync_all()
+            .map_err(|e| format!("未能写入回退记录：{e}"))?;
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", HANDOFF, "codexdock-handoff"])
+            .arg(&selected.path)
+            .arg(&selected.sha256)
+            .arg(previous_location)
+            .arg(&selected.version)
+            .arg(receipt.path())
+            .arg(destination);
+        Ok((command, receipt))
+    }
+
+    // Validate before swapping. The helper will see the two paths exchanged after exit.
+    pub(crate) fn prepare_update_handoff(
+        current: &Path,
+        staged: &Path,
+        version: &str,
+    ) -> Result<(Command, tempfile::NamedTempFile), String> {
+        let mut selected = verify(staged, current)?;
+        if selected.version != version || selected.path != staged {
+            return Err("更新包中的应用路径或版本与清单不一致".into());
+        }
+        selected.path = current.to_owned();
+        prepare_handoff(current, staged, &selected)
+    }
+
     pub(super) async fn switch(
         app: tauri::AppHandle,
         choice: LocalVersion,
@@ -303,42 +348,18 @@ fi
         if desk_live::has_active_requests() {
             return Ok(false);
         }
-        let (current, selected, mut receipt, destination) =
-            tauri::async_runtime::spawn_blocking(move || {
-                let current = current_bundle()?;
-                if verify(&selected.path, &current)? != selected {
-                    return Err("应用已变更，请重新选择并核对".to_string());
-                }
-                let previous = LocalVersion {
-                    version: version_at(&current)?,
-                    sha256: sha256_file(&current.join(BINARY))?.1,
-                    path: current.clone(),
-                };
-                let destination = previous_path()?;
-                let mut receipt = tempfile::NamedTempFile::new_in(destination.parent().unwrap())
-                    .map_err(|e| format!("未能创建回退记录：{e}"))?;
-                serde_json::to_writer(&mut receipt, &previous)
-                    .map_err(|e| format!("未能保存回退记录：{e}"))?;
-                receipt
-                    .as_file()
-                    .sync_all()
-                    .map_err(|e| format!("未能写入回退记录：{e}"))?;
-                Ok((current, selected, receipt, destination))
-            })
-            .await
-            .map_err(|e| e.to_string())??;
+        let (command, mut receipt) = tauri::async_runtime::spawn_blocking(move || {
+            let current = current_bundle()?;
+            if verify(&selected.path, &current)? != selected {
+                return Err("应用已变更，请重新选择并核对".to_string());
+            }
+            prepare_handoff(&current, &current, &selected)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
         if !desk_live::try_pause_when_idle() {
             return Ok(false);
         }
-        let mut command = Command::new("/bin/sh");
-        command
-            .args(["-c", HANDOFF, "codexdock-handoff"])
-            .arg(&selected.path)
-            .arg(&selected.sha256)
-            .arg(current)
-            .arg(&selected.version)
-            .arg(receipt.path())
-            .arg(destination);
         let prepared = Box::pin(gateway::prepare_local_access_gateway_for_restart())
             .await
             .and_then(|_| schedule_macos_relaunch(command))
@@ -410,7 +431,17 @@ fi
             };
             if !matches!(
                 version.as_str(),
-                "0.1.0" | "0.2.0" | "0.3.0" | "0.4.0" | "0.5.0" | "0.5.1" | "0.5.2" | "0.5.3" | "0.6.0" | "0.6.1" | "0.6.2"
+                "0.1.0"
+                    | "0.2.0"
+                    | "0.3.0"
+                    | "0.4.0"
+                    | "0.5.0"
+                    | "0.5.1"
+                    | "0.5.2"
+                    | "0.5.3"
+                    | "0.6.0"
+                    | "0.6.1"
+                    | "0.6.2"
             ) {
                 return false;
             }
@@ -455,7 +486,9 @@ fi
                 .join("CodexDock.app");
             assert_eq!(
                 previous_release(&current),
-                Some(PathBuf::from("/tmp/releases/CodexDock-0.10.0/CodexDock.app"))
+                Some(PathBuf::from(
+                    "/tmp/releases/CodexDock-0.11.0/CodexDock.app"
+                ))
             );
         }
 

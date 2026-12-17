@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 const { parseArgs } = require('./inject-dmg-readme.cjs');
 
 const TARGETS = { 'aarch64-apple-darwin': 'arm64', 'x86_64-apple-darwin': 'x86_64' };
-const FILES = ['cockpit-tools', 'cockpit-cli'];
+const FILES = ['codex-desk', 'cockpit-cli'];
 
 function sha256(file) {
   const hash = crypto.createHash('sha256');

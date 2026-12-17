@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ChevronLeft, CircleHelp, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { ChevronLeft, CircleHelp, Download, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { CodexAccountQuickSearch } from './components/codex/CodexAccountQuickSearch';
 import { CodexSessionQuickSearch } from './components/codex/CodexSessionQuickSearch';
 import { BootReadyMarker } from './components/BootReadyMarker';
@@ -28,6 +28,7 @@ import { openProxyManagement } from './utils/proxyManagementNavigation';
 import { showFloatingCardWindow } from './services/floatingCardService';
 import { useDeskExternalImport } from './desk/useDeskExternalImport';
 import { useDeskAppearance, useDeskRuntime } from './desk/useDeskRuntime';
+import { checkForUpdate, useUpdateCheck } from './desk/onlineUpdate';
 import { subscribeDeskSettings } from './desk/settingsNavigation';
 import { accountSections, deskPage, deskSection, instanceSections, navigationGroups, navigationTitle, restoreAccountTab, type CodexTab, type DeskLink, type DeskPage } from './desk/navigation';
 import { DeskTools } from './desk/DeskTools';
@@ -90,6 +91,11 @@ function MainApp() {
   }, [navigate]);
   useEffect(() => subscribeDeskSettings(openSettings), [openSettings]);
   const openQuotaSettings = useCallback(() => openSettings('账号与额度'), [openSettings]);
+  const newVersion = useUpdateCheck(state => state.status === 'available' ? state.version : undefined);
+  useEffect(() => {
+    const timer = window.setTimeout(() => void checkForUpdate(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, []);
   useDeskRuntime(page, openAccounts, openQuotaSettings);
   useDeskExternalImport(openAccounts);
   useAutoRefresh();
@@ -177,6 +183,8 @@ function MainApp() {
             <button aria-label="返回工具" className="desk-tool-back" onClick={() => select('desk-tools')}><ChevronLeft />工具</button>}
           <span>{navigationTitle(page, accountTab)}</span>
           <div data-tauri-drag-region />
+          {newVersion && <button type="button" className="desk-tool-back" title="查看在线更新"
+            onClick={() => openSettings('检查与版本')}><Download />新版 {newVersion}</button>}
           <CodexAccountQuickSearch onNavigate={() => select('overview')} />
           <CodexSessionQuickSearch onNavigate={() => select('sessions')} />
           <button aria-label="使用指南" title="使用指南" onClick={() => navigate('manual')}><CircleHelp /></button>

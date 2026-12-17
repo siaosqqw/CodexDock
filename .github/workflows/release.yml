@@ -1,0 +1,343 @@
+name: CodexDock Release
+run-name: CodexDock · ${{ github.ref_name }} · ${{ (github.event_name == 'push' || inputs.publish) && '发布' || '验证' }}
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        description: 通过全部校验后发布正式版
+        required: true
+        default: false
+      source_run:
+        type: string
+        description: 复用同一提交已验证的本工作流运行编号（留空重新构建）
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: codexdock-release
+  cancel-in-progress: false
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: '2'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  MACOSX_DEPLOYMENT_TARGET: '12.0'
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    if: github.repository == 'siaosqqw/CodexDock'
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - id: version
+        name: 核对版本、更新说明与构建来源
+        env:
+          REUSE: ${{ inputs.source_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/release/codexdock.cjs notes
+          version=$(node -p 'require("./package.json").version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ -n "$REUSE" ]]; then
+            [[ "$REUSE" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REUSE" |
+              jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+                .path == ".github/workflows/release.yml" and .head_sha == $sha and
+                .head_repository.full_name == $repo and .event == "workflow_dispatch" and
+                .head_branch == "main" and .conclusion == "success"'
+          fi
+      - if: inputs.source_run == ''
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          git diff --exit-code
+      - if: inputs.source_run == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend
+          path: dist
+          if-no-files-found: error
+          retention-days: 2
+
+  tests:
+    needs: prepare
+    if: inputs.source_run == ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run test:release
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/host-build-cache
+        with:
+          target: linux-tests
+      - name: 安装 Linux 构建依赖
+        run: bash scripts/release/codexdock-linux-deps.sh
+      - name: Rust 账号、网关与升级测试
+        run: |
+          set -eo pipefail
+          suites=(desk_member_rule_tests native_owner_quota_tests desk_update::tests codex_thread_sync::tests codex_session_rollout_reader::tests)
+          CARGO_PROFILE_TEST_DEBUG=0 cargo test --locked -p codex-desk --lib -- "${suites[@]}" --color never --test-threads=1 | tee "$RUNNER_TEMP/tests.log"
+          for suite in "${suites[@]}"; do
+            grep -Eq "::${suite}::.* \.\.\. ok$" "$RUNNER_TEMP/tests.log"
+          done
+
+  build:
+    if: inputs.source_run == ''
+    needs: prepare
+    name: Build ${{ matrix.id }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: aarch64, os: macos-latest, target: aarch64-apple-darwin, bundles: app }
+          - { id: x64, os: macos-latest, target: x86_64-apple-darwin, bundles: app }
+          - { id: windows, os: windows-latest, target: x86_64-pc-windows-msvc, bundles: 'msi,nsis' }
+          - { id: linux, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, bundles: 'appimage,deb,rpm' }
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      ARCH: ${{ matrix.id }}
+      BUNDLES: ${{ matrix.bundles }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: bash scripts/release/codexdock-linux-deps.sh
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: ./.github/actions/host-build-cache
+        with:
+          target: ${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend
+          path: dist
+      - name: 构建桌面应用
+        env:
+          LINUXDEPLOY_EXCLUDED_LIBRARIES: libwayland-*
+        run: |
+          set -euo pipefail
+          mkdir -p .cargo
+          printf '\n[profile.release.package.codex-desk]\nopt-level = 1\ncodegen-units = 256\n' >> .cargo/config.toml
+          node scripts/tauri.cjs build --ci --target "$TARGET" --bundles "$BUNDLES" --config src-tauri/tauri.prebuilt-frontend.conf.json --config src-tauri/tauri.ci.conf.json -- --locked
+      - if: runner.os == 'Windows'
+        name: 验证 Windows 可执行文件加载内嵌前端
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "target/$env:TARGET/release/codex-desk.exe").Path
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          ./scripts/release/verify-embedded-frontend.ps1 -Executable $exe -ExpectedSha256 $hash -EvidenceRoot $env:RUNNER_TEMP
+      - if: runner.os == 'macOS'
+        name: 生成 DMG、更新包及通用版输入
+        run: |
+          node scripts/release/macos-universal.cjs --mode stage --target "$TARGET" --version "$VERSION" --output slices
+          bash scripts/release/codexdock-mac.sh "$TARGET" "$ARCH"
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: slice-${{ matrix.target }}
+          path: slices
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: true
+      - if: runner.os != 'macOS'
+        name: 收集安装包与便携版
+        run: |
+          set -euo pipefail
+          node scripts/release/stage_release_assets.cjs --platform "$ARCH" --assets-dir "target/$TARGET/release/bundle" --output-dir packages
+          if [[ "$ARCH" == windows ]]; then
+            node scripts/release/build_windows_portable.cjs --version "$VERSION" --release-dir "target/$TARGET/release" --output-dir packages
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.id }}
+          path: packages
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+          compression-level: 0
+
+  universal:
+    needs: [prepare, build]
+    if: inputs.source_run == ''
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: slice-aarch64-apple-darwin
+          path: slices/aarch64-apple-darwin
+      - uses: actions/download-artifact@v4
+        with:
+          name: slice-x86_64-apple-darwin
+          path: slices/x86_64-apple-darwin
+      - run: |
+          node scripts/release/macos-universal.cjs --mode merge --inputs slices --version "$VERSION"
+          node scripts/tauri.cjs bundle --ci --target universal-apple-darwin --bundles app --config src-tauri/tauri.ci.conf.json
+          bash scripts/release/codexdock-mac.sh universal-apple-darwin universal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-universal
+          path: packages
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+          compression-level: 0
+
+  assemble:
+    needs: [prepare, build, tests, universal]
+    if: inputs.source_run == ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: release-assets
+      - run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          node scripts/release/codexdock.cjs notes
+      - name: 使用本仓库密钥签名
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/release/codexdock.cjs sign
+      - name: 生成双语清单并验证签名和校验和
+        run: |
+          node scripts/release/codexdock.cjs index
+          node scripts/release/codexdock.cjs verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codexdock-release
+          path: release-assets
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+          compression-level: 0
+
+  publish:
+    needs: [prepare, assemble]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (github.event_name == 'push' || inputs.publish) &&
+      (needs.assemble.result == 'success' || (inputs.source_run != '' && needs.assemble.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: codexdock-release
+          path: release-assets
+          run-id: ${{ inputs.source_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: 发布前重新验证全部附件
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          node scripts/release/codexdock.cjs notes
+          node scripts/release/codexdock.cjs verify
+          node scripts/release/codexdock.cjs cask
+          ruby -c Casks/codexdock.rb
+      - name: 核对标签，上传草稿并验证 GitHub 文件摘要
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          git fetch origin main
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          if git ls-remote --exit-code origin "refs/tags/$tag"; then
+            git fetch --no-tags origin "refs/tags/$tag:refs/tags/$tag"
+            test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+          else
+            test "$GITHUB_REF" = refs/heads/main
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+          fi
+          if gh release view "$tag" --json isDraft > state.json; then
+            jq -e '.isDraft == true' state.json
+            gh release edit "$tag" --notes-file release-notes.md
+          else
+            gh release create "$tag" --draft --verify-tag --title "CodexDock $tag" --notes-file release-notes.md
+          fi
+          node scripts/release/upload_release_assets.cjs "$tag" release-assets/*
+          gh release view "$tag" --json databaseId,isDraft | jq -er 'select(.isDraft) | .databaseId' > draft-id
+          gh api "repos/$GH_REPO/releases/$(cat draft-id)/assets?per_page=100" > uploaded.json
+          node scripts/release/codexdock.cjs draft
+          gh release edit "$tag" --draft=false --prerelease=false --latest
+      - name: 检查公开更新源
+        run: |
+          node scripts/release/verify_published_updater_manifests.cjs --repo "$GH_REPO" --version "$VERSION" --legacy true --targets "$(node scripts/release/codexdock.cjs targets)"
+      - name: 将通用版校验和写入 Homebrew Cask
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "v$VERSION"
+          git fetch origin main
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git add Casks/codexdock.rb
+          git diff --quiet --cached && exit 0
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "chore: 更新 CodexDock $VERSION 的 Homebrew 安装信息"
+          git push origin HEAD:refs/heads/main

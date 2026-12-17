@@ -164,6 +164,7 @@ pub mod cursor_oauth;
 #[path = "../../../crates/cockpit-core/src/modules/data_paths.rs"]
 pub mod data_paths;
 pub(crate) mod desk_health;
+pub(crate) mod desk_update;
 pub(crate) mod desk_versions;
 pub(crate) mod desk_migration;
 pub(crate) mod desk_official_codex;

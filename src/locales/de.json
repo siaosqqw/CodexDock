@@ -6743,6 +6743,8 @@
         "engineStep": "Proxy-Kern vorbereiten",
         "engineHint": "Mihomo betreibt Proxy-Knoten und -Gruppen. Lade es herunter oder importiere ein lokales Installationsarchiv.",
         "addHint": "Installiere Mihomo, bevor du Proxy-Knoten hinzufügst oder Abos importierst.",
+        "readyHint": "Die Proxy-Engine ist bereit. Testen Sie die Proxy-Verbindung separat.",
+        "addReadyHint": "Fügen Sie einen Proxy-Knoten hinzu oder importieren Sie ein Abonnement. Weisen Sie dann einem Konto einen Proxy zu.",
         "missing": "Der Proxy-Kern ist nicht bereit. Deine Proxy-Einstellungen bleiben erhalten. Installiere oder repariere den Kern, um sie zu nutzen.",
         "assignHint": "Der Proxy-Kern ist bereit. Wähle „Zuweisen“ in der Proxy-Liste, um Konten auszuwählen. Die Verbindung muss separat geprüft werden.",
         "manage": "Kern-Details",
