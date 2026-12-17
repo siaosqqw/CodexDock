@@ -164,7 +164,7 @@ function cask(dir) {
     '  homepage "https://github.com/' + repository + '"',
     '',
     '  auto_updates true',
-    '  depends_on macos: ">= :monterey"',
+    '  depends_on macos: :monterey',
     '',
     '  app "CodexDock.app"',
     'end', '',
