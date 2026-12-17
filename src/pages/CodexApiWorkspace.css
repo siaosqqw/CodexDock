@@ -1,0 +1,354 @@
+/* Layout is based on the space left beside the navigation, including its collapsed state. */
+.dock-api .codex-api-service-content, .dock-api .codex-api-service-grid {
+  gap: 12px;
+}
+.codex-api-service-page.dock-api { gap: 0; }
+.dock-api-nav > button:last-child { margin-left: auto; }
+.dock-api .dock-api-config-tabs { align-self: flex-start; }
+.dock-api .dock-api-config-tabs button { white-space: nowrap; }
+.dock-api .codex-api-service-panel, .dock-api-toolbar {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.dock-api .codex-api-service-panel { padding: 16px; }
+.dock-api .codex-api-service-panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+.dock-api h2 > svg, .dock-api-fold > summary > svg:first-child { color: var(--primary); }
+.dock-api h2 > small, .dock-api-fold > summary > small {
+  color: var(--text-muted);
+  font-weight: 450;
+  font-size: 12px;
+}
+.dock-api .codex-api-service-panel-desc { font-size: 12px; line-height: 1.6; color: var(--text-secondary); }
+.dock-api-toolbar, .dock-api-runtime, .dock-api-speed, .dock-api-operations {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.dock-api-toolbar {
+  padding: 10px 14px;
+  gap: 8px 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.dock-api-runtime .codex-api-service-status {
+  font-size: 12px;
+  border: none;
+  background: none;
+  gap: 7px;
+  padding: 0;
+}
+.dock-api-runtime .codex-api-service-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 12%, transparent);
+}
+.dock-api-speed { gap: 6px; margin-block: 12px; font-size: 12px; }
+.dock-api-operations { margin-left: auto; gap: 6px; }
+.dock-api-operations .btn, .dock-api .codex-api-service-hero-actions .btn {
+  min-height: 31px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.dock-api-operations .btn-secondary:not(.dock-api-stop):not(:hover) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.dock-api-operations .dock-api-stop:is(:hover,:focus-visible):not(:disabled) { color: var(--danger); border-color: currentColor; }
+.dock-api-hint { display: inline-flex; position: relative; cursor: help; }
+.dock-api-hint [role="tooltip"] {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  width: min(300px, 75cqi);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  border-radius: 10px;
+  padding: 10px 12px;
+  line-height: 1.6;
+}
+.dock-api-hint:is(:hover,:focus) [role="tooltip"] { display: block; }
+.dock-api-fold { min-width: 0; }
+.dock-api-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+  min-height: 26px;
+}
+.dock-api-fold > summary::-webkit-details-marker { display: none; }
+.dock-api-fold > summary > svg:last-child { margin-left: auto; color: var(--text-muted); flex: none; }
+.dock-api-fold[open] > summary > svg:last-child { transform: rotate(180deg); }
+.dock-api-fold > summary:hover { color: var(--primary); }
+.dock-api-fold[open] > summary { margin-bottom: 12px; }
+
+/* Overview */
+.dock-api-overview, .dock-api-gateway { grid-template-columns: minmax(0, 1fr); align-items: start; }
+.dock-api .dock-api-health { grid-column: 1 / -1; padding: 14px 18px; }
+.dock-api .codex-api-service-health-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+}
+.dock-api .codex-api-service-health-grid > :is(button,div) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  gap: 4px 12px;
+  padding: 4px 18px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.dock-api .codex-api-service-health-grid > button { cursor: pointer; text-align: left; font: inherit; }
+.dock-api .codex-api-service-health-grid > button:hover { background: var(--bg-hover); border-radius: 8px; }
+.dock-api .codex-api-service-health-grid svg:first-child {
+  grid-row: 1 / 3;
+  box-sizing: content-box;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--primary-light) 65%, transparent);
+  color: var(--primary);
+  padding: 9px;
+}
+.dock-api .codex-api-service-health-grid svg:last-child { grid-column: 3; grid-row: 1 / 3; }
+.dock-api .codex-api-service-health-grid span { font-size: 12px; font-weight: 500; }
+.dock-api .codex-api-service-health-grid strong { grid-area: 2 / 2; font-size: 22px; letter-spacing: -.02em; }
+.dock-api .codex-api-service-health-grid small { margin-left: 4px; font-size: 14px; color: var(--text-muted); font-weight: 500; }
+.dock-api .dock-api-more-health { margin-top: 8px; }
+.dock-api-more-health .codex-api-service-head-actions { justify-content: start; }
+.dock-api .dock-api-more-health .codex-api-service-panel-desc { margin-top: 9px; }
+.dock-api .dock-api-analysis { padding-block: 10px; }
+.dock-api-log-range { display: grid; gap: 10px; min-width: 0; }
+@container (min-width: 760px) {
+  .dock-api-log-range:has(.dock-api-analysis:not([open])) { grid-template-columns: minmax(0, 1fr) auto; }
+  .dock-api-analysis:not([open]) > summary small { display: none; }
+  .dock-api .dock-api-analysis:not([open]) { display: grid; align-items: center; }
+  .dock-api .codex-api-service-log-filters-primary { grid-template-columns: 1fr 1.1fr .8fr 1fr auto; }
+  .dock-api .codex-api-service-log-filters-primary .codex-request-log-filter-actions { grid-column: auto; align-self: end; }
+}
+@container (min-width: 760px) and (max-width: 860px) {
+  .dock-api-log-range .codex-api-service-usage-context > svg { display: none; }
+}
+.dock-api-analysis-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.dock-api .codex-api-service-quota-strip:empty { display: none; }
+.dock-api .codex-api-service-quota-strip { margin-top: 6px; }
+.dock-api .codex-api-service-quota-strip > span { border-radius: 6px; font-variant-numeric: tabular-nums; }
+.dock-api-config .codex-api-service-config-list > label, .dock-api-config .codex-api-service-secret-row {
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 10px;
+}
+.dock-api-network { margin-top: 12px; border-top: 1px solid var(--border-light); padding-top: 10px; }
+.dock-api-access { display: grid; gap: 12px; min-width: 0; }
+.dock-api .codex-official-access { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 15px; }
+.dock-api .codex-official-access-copy { flex: 1 1 315px; }
+.dock-api .codex-official-access-copy h2 { margin: 0; }
+.dock-api .codex-official-access .codex-api-service-head-actions { flex: none; }
+.dock-api .codex-official-access .codex-api-service-panel-desc { margin-top: 4px; }
+.dock-api-access .codex-api-service-head-actions,
+.dock-api-access .codex-api-service-hero-actions { justify-content: start; gap: 8px; flex-wrap: wrap; }
+.dock-api .codex-api-service-hero { display: block; min-height: 0; padding-block: 10px; }
+.dock-api .codex-api-service-hero-actions { margin-top: 10px; }
+.dock-api .dock-live-evidence > div { flex: 1 1 190px; }
+.dock-api .codex-api-service-compat-panel { padding-block: 11px; }
+.dock-api .codex-api-service-compat-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+  margin-top: 12px;
+}
+.dock-api .codex-api-service-health-grid > :is(button,div) + :is(button,div) { border-left: 1px solid var(--border); }
+.dock-api .codex-api-service-quota-strip { align-items: center; }
+.dock-api .codex-api-service-quota-strip > strong { font-size: 12px; margin-right: 5px; font-weight: 600; }
+
+.dock-api-pool-heading, .dock-api-pool-heading > button, .dock-api-live-count button, .dock-api-attention {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.dock-api-pool-heading { justify-content: space-between; margin-bottom: 8px; }
+.dock-api-pool-heading h2 { margin: 0; }
+.dock-api-pool-heading .dock-capacity { flex: 1; padding: 0; margin: 0; background: none; min-width: 0; }
+.dock-api-pool-heading .dock-capacity > span { color: var(--text-primary); font-weight: 600; font-size: 13px; }
+.dock-api-pool-heading > button { flex: none; }
+.dock-api-pool-heading .dock-capacity > button { color: var(--text-secondary); }
+.dock-api-pool-heading > button, .dock-api-live-count button, .dock-api-attention {
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  color: var(--desk-brand);
+  padding: 4px 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dock-api-live-count button { color: var(--text-secondary); }
+.dock-api-live-count strong { color: var(--text-primary); }
+.dock-api-live-count svg:first-child { color: var(--primary); width: 15px; }
+.dock-api-pool-heading > button:hover, .dock-api-live-count button:hover { background: var(--bg-hover); }
+.dock-api-attention {
+  width: 100%;
+  gap: 8px;
+  margin-top: 8px;
+  text-align: left;
+  background: var(--desk-wash);
+  padding: 7px 10px;
+  line-height: 1.5;
+}
+.dock-api-attention span { max-width: 38%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-api-attention strong { font-weight: 500; }
+.dock-api-attention svg { flex: none; margin-left: auto; }
+.dock-api-attention:hover { text-decoration: underline; }
+.dock-api .codex-api-service-health-grid [data-attention="true"] strong { color: var(--desk-brand); }
+
+/* Routing options and single-account policy live in configuration. */
+.dock-api .dock-api-routing { grid-template-columns: minmax(0, 1fr); }
+.dock-api-routing h2 { margin: 0 0 12px; }
+.dock-api-routing .dock-overload-settings { margin-bottom: 12px; }
+.dock-api-routing .dock-routing-members p { font-size: 12px; margin: 0 0 12px; color: var(--text-secondary); }
+.dock-routing-fields, .dock-routing-fields label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+.dock-routing-fields label { flex-wrap: nowrap; gap: 8px; white-space: nowrap; }
+.dock-routing-fields label:first-child { flex: 1 1 275px; }
+.dock-routing-fields label:first-child .single-select-dropdown { flex: 1; min-width: 0; }
+.dock-routing-fields .single-select-dropdown { min-width: 115px; max-width: 100%; }
+.dock-routing-members > details { border-top: 1px solid var(--border-light); margin-top: 14px; padding-top: 10px; }
+.dock-api .dock-routing-members summary { font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.dock-api .dock-overload-settings { font-size: 12px; line-height: 1.6; }
+.dock-api .dock-overload-settings p { margin: 0; }
+.dock-api .dock-overload-settings label { display: inline-flex; align-items: center; gap: 6px; }
+.dock-api .dock-overload-settings input { accent-color: var(--desk-action); }
+.dock-api-routing .codex-api-service-routing-form {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 8px 22px;
+  margin-block: 8px 14px;
+}
+.dock-api-routing .codex-api-service-routing-form label {
+  grid-template-columns: minmax(96px, 1fr) minmax(0, 1.3fr);
+  min-height: 34px;
+}
+.dock-api .dock-overload-settings { gap: 5px 16px; background: var(--bg-primary); border-color: var(--border-light); }
+.dock-api .dock-overload-settings p { color: var(--text-muted); font-size: 11.5px; }
+.dock-api .dock-overload-filters { gap: 4px; }
+.dock-api .dock-overload-filters button { font-size: 13px; padding: 7px 11px; }
+.dock-api .dock-overload-filters b { margin-left: 3px; font-variant-numeric: tabular-nums; }
+/* Key management, models and logs */
+.dock-api[data-tab="keys"] .codex-api-service-content > .codex-api-service-panel {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 12px;
+}
+.dock-api[data-tab="keys"] .codex-api-service-panel-head { margin-bottom: 0; }
+.dock-api .codex-named-pools { display: contents; }
+.dock-api .codex-named-pools-actions { justify-content: flex-end; }
+.dock-api .codex-named-pools-manager, .dock-api[data-tab="keys"] .codex-api-service-table {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.dock-api .codex-named-pools-manager { font-size: 13px; background: var(--bg-primary); border-color: var(--border-light); }
+.dock-api .codex-api-service-key-card { border-color: var(--border); background: var(--bg-card); padding: 14px; gap: 10px; }
+.dock-api .codex-api-service-key-main > input { font-weight: 600; font-size: 13px; }
+.dock-api .api-key-details-row { border-block: 1px solid var(--border-light); padding-block: 8px; }
+.dock-api .api-key-routing-summary:not(.warning), .dock-api .api-key-token-limit-summary:not(.limit-reached),
+.dock-api .api-key-usage-grid { border: none; background: none; border-radius: 0; }
+.dock-api .api-key-details-row strong { font-size: 13px; }
+.dock-api .api-key-details-row span:not(.api-key-token-limit-progress) { font-size: 11.5px; }
+.dock-api .codex-api-service-key-advanced-toggle { min-height: 25px; padding: 2px 4px; border: none; background: none; font-size: 12px; }
+.dock-api .codex-api-service-key-advanced-toggle:hover { background: var(--bg-hover); }
+.dock-api[data-tab="models"] .codex-api-service-grid { align-items: start; }
+.dock-api[data-tab="models"] .codex-api-service-panel-stack { align-content: start; gap: 12px; }
+.dock-api .codex-api-service-model-list {
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 7px;
+  margin-bottom: 16px;
+}
+.dock-api .codex-api-service-model-list button { gap: 8px; font-size: 12px; padding: 9px 10px; }
+.dock-api .codex-api-service-model-list button > svg { flex: none; }
+.dock-api .codex-api-service-model-list button > span { overflow-wrap: anywhere; white-space: normal; }
+.dock-api .codex-api-service-usage-toolbar { padding: 9px 14px; min-height: 50px; }
+.dock-api .codex-api-service-summary-grid { gap: 10px; }
+
+@container (min-width: 1080px) {
+  .dock-api-overview { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .dock-api .dock-api-overview > .dock-service-overview { grid-column: auto; }
+  .dock-api-overview .dock-key-availability li { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dock-api-overview .dock-service-kpis { grid-template-columns: 1fr 1.4fr; }
+}
+@container (max-width: 920px) {
+  .dock-api .codex-api-service-health-grid > :is(button,div) { gap: 4px 7px; padding: 4px 10px; }
+  .dock-api .codex-api-service-health-grid svg:first-child { padding: 6px; }
+  .dock-api .codex-api-service-panel-head h2 { flex-basis: auto; }
+  .dock-api .codex-api-service-key-main {
+    grid-template-columns: minmax(110px, 1fr) minmax(140px, 1.2fr) auto;
+  }
+  .dock-api .codex-api-service-key-last-used { grid-column: 1; }
+  .dock-api .codex-api-service-key-main .codex-api-service-row-actions { grid-column: 2 / -1; justify-content: flex-end; }
+  .dock-api .api-key-details-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dock-api .api-key-usage-grid { grid-column: 1 / -1; }
+  .dock-api .codex-api-service-model-list { grid-template-columns: repeat(auto-fit,minmax(min(180px,100%), 1fr)); }
+  .dock-api .codex-api-service-usage-toolbar { flex-wrap: wrap; gap: 8px; }
+}
+@container (max-width: 780px) {
+  .dock-api-overview { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 740px) {
+  .dock-api-toolbar { gap: 8px 10px; }
+  .dock-api-speed { flex-wrap: wrap; }
+  .dock-api-operations { margin-left: auto; gap: 3px; }
+  .dock-api-operations .btn { padding-inline: 6px; }
+  .dock-api .codex-api-service-health-grid svg:first-child { display: none; }
+  .dock-api .codex-api-service-health-grid span { grid-column: 2; }
+}
+@container (max-width: 565px) {
+  .dock-api .codex-api-service-health-grid { grid-template-columns: 1fr 1fr; gap: 10px 0; }
+  .dock-api .codex-api-service-health-grid > :nth-child(3) { border-left: none; }
+  .dock-api .codex-api-service-compat-panel > summary small { display: none; }
+  .dock-api .codex-named-pools-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .dock-api-hint [role="tooltip"] { left: auto; right: 0; transform: none; }
+}
+
+/* Keep official access and launch selection in view at 900 × 600. */
+@media (max-height: 700px) {
+  .dock-api[data-tab="overview"] .codex-api-service-content,
+  .dock-api .dock-api-overview, .dock-api-access { gap: 8px; }
+  .dock-api[data-tab="overview"] .dock-api-toolbar { padding-block: 6px; }
+  .dock-api-overview .codex-api-service-panel { padding-block: 10px; }
+  .dock-api .dock-api-health { padding-block: 9px; }
+  .dock-api-pool-heading { margin-bottom: 4px; }
+  .dock-api .codex-official-access { gap: 6px; }
+  .dock-api .codex-api-service-hero-actions { margin-top: 6px; }
+}

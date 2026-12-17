@@ -1,0 +1,40 @@
+.dock-batch-edit :is(.dock-batch-tabs, .dock-batch-tags, .dock-batch-mode) {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.dock-batch-edit .dock-batch-tabs {
+  background: var(--bg-hover);
+  border-radius: 10px;
+  padding: 4px;
+}
+.dock-batch-edit .dock-batch-tabs button { flex: 1; }
+.dock-batch-edit .dock-batch-tags { flex-wrap: wrap; }
+.dock-batch-edit :is(.dock-batch-tabs, .dock-batch-tags) button {
+  font: inherit;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  padding: 6px 9px;
+  cursor: pointer;
+}
+.dock-batch-edit button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--primary) 12%, var(--bg-card));
+  border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
+  color: var(--text-primary);
+}
+.dock-batch-edit input[type="radio"] { accent-color: var(--primary); }
+.dock-batch-edit :is(input[type="text"], select) { box-sizing: border-box; width: 100%; }
+.dock-batch-edit select {
+  padding: 7px 10px;
+  font: inherit;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.dock-batch-edit .modal-body > .btn + .btn { margin-left: 8px; }
+.dock-batch-results { max-height: 240px; overflow-y: auto; }
+.dock-batch-results strong { font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.dock-batch-results strong[data-failed="true"] { color: var(--text-error, var(--danger)); }

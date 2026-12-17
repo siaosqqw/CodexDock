@@ -1,0 +1,81 @@
+.dock-duplicates-overlay { padding: 16px; z-index: 1100; }
+.modal.dock-duplicates {
+  width: min(680px, calc(100vw - 32px));
+  max-width: 680px;
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xl);
+}
+.dock-duplicates :is(.modal-header, .modal-footer, h2, .dock-duplicate-notice, .dock-duplicate-backup, .dock-duplicate-action, .dock-duplicate-filters) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dock-duplicates :is(.modal-header, .modal-footer) { flex: none; padding: 14px 20px; }
+.dock-duplicates .modal-header { justify-content: space-between; border-bottom: 1px solid var(--border); }
+.dock-duplicates .modal-footer { justify-content: flex-end; border-top: 1px solid var(--border); }
+.dock-duplicates h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.dock-duplicates h2 svg { color: var(--primary); }
+.dock-duplicates .modal-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.dock-duplicates .btn { min-height: 32px; padding: 6px 12px; font-size: 13px; border-radius: 8px; gap: 6px; }
+.dock-duplicates .btn.icon-only { padding: 6px; width: 32px; height: 32px; }
+.dock-duplicates p { margin: 0 0 12px; }
+.dock-duplicates .dock-duplicate-notice { color: var(--text-positive); }
+.dock-duplicate-warning { padding: 10px 12px; border-radius: 8px; background: var(--primary-light); color: var(--text-primary); }
+.dock-duplicate-backup, .dock-duplicate-action { justify-content: space-between; flex-wrap: wrap; font-size: 12px; }
+.dock-duplicate-backup { margin-bottom: 16px; }
+.dock-duplicate-filters { flex-wrap: wrap; margin-bottom: 12px; }
+.dock-duplicate-filters button {
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  border: 0;
+  border-radius: 8px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.dock-duplicate-filters button:hover { background: var(--bg-hover); }
+.dock-duplicate-filters button[aria-pressed="true"] { background: var(--primary-light); color: var(--primary); font-weight: 600; }
+.dock-duplicate-filters b { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.dock-duplicates .dock-duplicate-empty { margin: 0; text-align: center; padding: 38px 0; }
+.dock-duplicate-group { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card); }
+.dock-duplicate-group + .dock-duplicate-group { margin-top: 12px; }
+.dock-duplicate-row, .dock-duplicate-action, .dock-duplicate-group p { padding: 12px 14px; }
+.dock-duplicate-row + .dock-duplicate-row, .dock-duplicate-action { border-top: 1px solid var(--border); }
+.dock-duplicate-row { display: flex; align-items: center; gap: 12px; }
+.dock-duplicate-row:has(input) { cursor: pointer; }
+.dock-duplicate-row:has(:checked) { background: color-mix(in srgb, var(--primary) 6%, transparent); }
+.dock-duplicate-row input { flex: none; accent-color: var(--primary); width: 15px; height: 15px; }
+.dock-duplicate-identity { min-width: 0; }
+.dock-duplicate-identity > :is(span, small) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.dock-duplicate-identity strong { color: var(--text-primary); font-weight: 600; }
+.dock-duplicate-identity em { font-size: 11px; font-style: normal; color: var(--primary); }
+.dock-duplicate-identity small { margin-top: 4px; font-size: 12px; }
+.dock-duplicate-confirm { padding: 8px 0; }
+.dock-duplicate-confirm h3 { margin: 0 0 10px; color: var(--text-primary); font-size: 15px; }
+.dock-merge-impact {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.dock-merge-impact div { display: grid; grid-template-columns: 80px 1fr; }
+.dock-merge-impact dd { margin: 0; color: var(--text-primary); }

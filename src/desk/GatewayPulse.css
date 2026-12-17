@@ -1,0 +1,19 @@
+.desk-float button.desk-pulse {
+  display: grid;
+  width: 100%;
+  height: auto;
+  grid-template-columns: 15px minmax(0, 1fr) auto 13px;
+  gap: 3px 5px;
+  align-items: center;
+  text-align: left;
+  background: color-mix(in srgb, var(--desk-action) 8%, transparent);
+  border: 1px solid var(--desk-line);
+  padding: 7px 8px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+.desk-float .desk-pulse :is(svg, strong) { color: var(--desk-action); }
+.desk-float .desk-pulse small { grid-column: 2 / 4; font-size: 11px; }
+.desk-float .desk-pulse-current { min-width: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.desk-float .desk-pulse-current span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-float .desk-pulse-current b { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; }

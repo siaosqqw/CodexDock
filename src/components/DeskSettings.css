@@ -1,0 +1,81 @@
+.ds-settings {
+  color: var(--desk-ink);
+  font-size: 13px;
+  line-height: 1.55;
+  --border-light: var(--desk-line);
+}
+.ds-settings .settings-group, .ds-data {
+  margin-bottom: 18px;
+  border-radius: 13px;
+  background: var(--desk-paper);
+  border-color: var(--desk-line);
+  box-shadow: 0 2px 3px rgb(69 42 14 / 2%);
+}
+.ds-settings .settings-row { padding: 15px 20px; }
+.ds-settings .row-control { gap: 10px; flex-wrap: wrap; }
+.ds-settings .row-title { font-weight: 550; font-size: 13px; }
+.ds-settings .row-desc { overflow-wrap: anywhere; }
+.ds-tabs, .ds-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ds-tabs { margin-bottom: 18px; gap: 4px; }
+.ds-tabs button, .ds-btn, .ds-select {
+  padding: 7px 13px;
+  font: inherit;
+  line-height: 1.45;
+  border-radius: 8px;
+  background: var(--desk-paper);
+  border: 1px solid var(--desk-line);
+  color: var(--desk-ink);
+  cursor: pointer;
+}
+.ds-btn, .ds-data summary, .ds-import-options > label, .ds-number {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.ds-tabs button { background: transparent; color: var(--desk-soft); border-color: transparent; }
+.ds-tabs button[aria-pressed="true"] { background: var(--desk-wash); color: var(--desk-brand); font-weight: 650; }
+.ds-tabs button:hover { color: var(--desk-brand); }
+.ds-btn svg { width: 15px; height: 15px; }
+.ds-btn:hover, .ds-select:hover { border-color: var(--desk-brand); }
+.ds-btn.ds-accent { background: var(--desk-action); color: var(--desk-on-action); border-color: var(--desk-action); }
+.ds-btn.ds-accent:hover { background: var(--desk-action-hover); border-color: var(--desk-action-hover); }
+.ds-btn:disabled { cursor: default; opacity: .6; }
+.ds-data { padding: 19px 20px 20px; }
+.ds-data summary { font-size: 13px; font-weight: 600; cursor: pointer; width: 100%; }
+.ds-data summary::after { content: '展开'; margin-left: auto; color: var(--desk-brand); font-weight: 500; }
+.ds-data[open] summary::after { content: '收起'; }
+.ds-data[open] summary { margin-bottom: 8px; }
+.ds-settings .ds-group-heading { margin: 0; padding: 11px 20px; font-size: 13px; color: var(--desk-brand); background: var(--desk-wash); }
+.ds-settings .ds-data { padding-block: 12px; }
+.ds-data summary svg { color: var(--desk-brand); }
+.ds-data p, .ds-data .ds-path { color: var(--desk-soft); font-size: 12px; margin-block: 3px 0; }
+.ds-data code { font-size: 12px; overflow-wrap: anywhere; user-select: text; color: var(--desk-ink); }
+.ds-import-options { padding: 0; margin: 14px 0 0; border: none; min-width: 0; }
+.ds-import-options > label { cursor: pointer; font-size: 13px; }
+.ds-import-options input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--desk-brand); }
+.ds-import-options .settings-input { min-height: 32px; }
+.ds-report-token { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; color: var(--desk-soft); }
+.ds-report-token .settings-input { width: 180px; }
+.ds-actions, .ds-feedback > .ds-btn { margin-top: 12px; }
+.ds-settings form.ds-actions { margin-top: 0; }
+.ds-settings form.ds-actions .settings-input { width: clamp(180px, 24vw, 380px); text-align: left; }
+.ds-settings .settings-row:has(form.ds-actions) { flex-wrap: wrap; }
+.ds-settings .row-control:has(form.ds-actions) { max-width: 100%; }
+.ds-feedback, .ds-error {
+  padding: 12px 15px;
+  margin-top: 15px;
+  background: var(--desk-bar);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+.ds-error { color: var(--danger, #c44036); background: color-mix(in srgb, currentColor 7%, transparent); }
+.ds-settings > .ds-error { position: sticky; top: 0; z-index: 2; margin: 0 0 14px; background: var(--desk-paper); }
+.ds-counts { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 13px 0; }
+.ds-counts dt { font-size: 12px; color: var(--desk-soft); }
+.ds-counts dd { margin: 0; font-size: 16px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.ds-number { white-space: nowrap; font-size: 12px; color: var(--desk-soft); }
+.ds-number .settings-input { min-width: 0; width: 75px; text-align: center; }
+.ds-settings .settings-group :is(.codex-refresh-scope,.codex-request-payload-setting) { padding-inline: 20px; }
+
+.ds-account-intervals > summary { cursor: pointer; padding: 12px 20px; color: var(--desk-brand); }
+.ds-account-intervals .row-title { overflow-wrap: anywhere; }

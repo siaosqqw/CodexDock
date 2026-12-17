@@ -1,0 +1,54 @@
+.dock-live, .dock-live-evidence, .dock-live-error {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.dock-live {
+  min-width: 0;
+  padding: 10px 16px;
+  border-radius: var(--codex-api-studio-radius-sm);
+  border: 1px solid var(--codex-api-border);
+  background: var(--codex-api-studio-card);
+}
+.dock-live header, .dock-live-evidence, .dock-live-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.dock-live header svg, .dock-live-turn[data-stage="waiting"] strong { color: var(--primary); }
+.dock-live strong, .dock-live-evidence strong { color: var(--text-primary); font-weight: 600; }
+.dock-live header strong { font-size: 13px; }
+.dock-live header span + span, .dock-live header button, .dock-live-evidence button { margin-left: auto; }
+.dock-live header button, .dock-live-error button {
+  color: var(--primary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+}
+.dock-live-turn {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) 80px minmax(130px, 1.1fr) 90px 125px;
+  align-items: center;
+  gap: 8px;
+  padding-top: 7px;
+  margin-top: 7px;
+  border-top: 1px solid var(--codex-api-border-soft);
+}
+.dock-live-turn > :first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-live-turn > :last-child { text-align: right; }
+.dock-live-turn[data-stage="retrying"] strong, .dock-live-error { color: var(--danger); }
+.dock-live-evidence, .dock-live-error { flex-basis: 100%; overflow-wrap: anywhere; }
+.dock-live-evidence { padding-top: 10px; border-top: 1px solid var(--codex-api-border-soft); }
+.dock-live-evidence strong { margin-right: 6px; }
+.dock-live-evidence > div > div { color: var(--text-muted); margin-top: 4px; }
+@container (max-width: 630px) {
+  .dock-live-turn { grid-template-columns: 1fr 1fr; }
+  .dock-live-turn > :last-child { text-align: left; }
+  .dock-live-turn > :first-child { grid-column: 1 / -1; }
+}
+
+.dock-live-summary { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; }
+.dock-live-summary strong { color: var(--primary); }
+.dock-live-gap { color: var(--primary); font-weight: 600; }

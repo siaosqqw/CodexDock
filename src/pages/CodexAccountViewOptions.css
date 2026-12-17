@@ -1,0 +1,41 @@
+.dock-view-overlay { padding: 16px; z-index: 1100; }
+.modal.dock-view-options {
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xl);
+  font-size: 13px;
+}
+.dock-view-options :is(header, footer, form, .dock-view-section, .dock-view-line, label) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dock-view-options :is(header, footer, .modal-body) { padding: 14px 20px; }
+.dock-view-options :is(header, .dock-view-section) { justify-content: space-between; }
+.dock-view-options header { border-bottom: 1px solid var(--border); }
+.dock-view-options h2 { margin: 0; font-size: 16px; }
+.dock-view-options h3 { margin: 0; font-size: 14px; }
+.dock-view-options .modal-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.dock-view-options p { color: var(--text-secondary); margin: 5px 0 10px; font-size: 12px; line-height: 1.6; }
+.dock-view-options p[role="alert"] { color: var(--text-error, var(--danger)); }
+.dock-view-options :is(.dock-view-line > span, label, input[type="text"]) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dock-view-options input[type="text"] {
+  padding: 7px 10px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.dock-view-options form { margin-bottom: 8px; }
+.dock-view-options label { cursor: pointer; }
+.dock-view-options input[type="checkbox"] { accent-color: var(--primary); width: 16px; height: 16px; }
+.dock-view-options .dock-view-line { padding: 5px 0; border-top: 1px solid var(--border); }
+.dock-view-options .dock-view-section { margin-top: 22px; }
+.dock-view-options footer { justify-content: flex-end; border-top: 1px solid var(--border); }

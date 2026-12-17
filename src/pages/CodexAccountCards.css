@@ -1,0 +1,206 @@
+/* Only the account overview uses these cards. Keep the provider skins intact. */
+.desk-shell .codex-accounts-page:has(.codex-account-searchbar) { gap: 14px; }
+.codex-accounts-page .codex-accounts-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 302px), 1fr));
+  gap: 14px;
+}
+.codex-accounts-page .codex-accounts-grid .codex-account-card.dock-account {
+  gap: 9px;
+  min-width: 0;
+  min-height: 0;
+  padding: 15px 16px 12px;
+  border-radius: 15px;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.codex-accounts-page .dock-account:not([data-codex-dragging]):hover {
+  transform: none;
+  border-color: var(--border-hover);
+}
+.codex-accounts-page .dock-account:is(.current, .selected) {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 5%, var(--bg-card));
+}
+.codex-accounts-page .dock-account .card-top { gap: 9px; min-width: 0; }
+.codex-accounts-page .dock-account .card-select { display: flex; }
+.codex-accounts-page .dock-account .card-select input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.codex-accounts-page .dock-account .card-top .account-email {
+  font-size: 14px;
+  line-height: 22px;
+  letter-spacing: -.18px;
+  max-width: none;
+  margin: 0;
+}
+.codex-accounts-page .dock-account .card-top .tier-badge {
+  font-size: 10px;
+  font-weight: 650;
+  padding: 3px 7px;
+  border-radius: 6px;
+  letter-spacing: .35px;
+}
+.codex-accounts-page .dock-account .tier-badge.team {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--primary) 11%, transparent);
+  color: var(--primary);
+}
+.dock-account-meta, .dock-refresh-notice {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+.dock-account-meta { min-height: 20px; gap: 12px; margin-top: -3px; }
+.dock-account-meta .dock-account-workspace {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dock-refresh-notice { flex: none; white-space: nowrap; }
+.dock-account .dock-refresh-notice {
+  cursor: pointer;
+  padding: 0;
+  margin-left: auto;
+  color: var(--primary);
+  border: none;
+  background: none;
+}
+.dock-account .dock-refresh-notice:hover { text-decoration: underline; }
+.dock-api-connection {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.dock-api-connection summary {
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dock-api-connection summary:hover { color: var(--primary); }
+.dock-api-connection[open] .account-sub-line {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.5;
+}
+.dock-account .codex-quota-section { margin: 5px 0 3px; }
+.dock-account .codex-quota-mini-list { gap: 12px; }
+.dock-account .codex-quota-mini:has(.codex-quota-mini-meter) {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px 8px;
+}
+.dock-account .codex-quota-mini-meter { display: contents; }
+.dock-account .codex-quota-mini-label { font-size: 12px; font-weight: 550; color: var(--text-primary); }
+.dock-account .codex-quota-mini-reset {
+  text-align: right;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.dock-account .codex-quota-mini-pct { font-size: 15px; font-weight: 650; min-width: 0; }
+.dock-account .codex-quota-mini-track {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  height: 6px;
+  background: color-mix(in srgb, var(--text-secondary) 14%, transparent);
+}
+.dock-account .codex-quota-mini-bar.medium { background: #d89835; }
+.dock-account .codex-quota-mini-bar.high { background: #45ab87; }
+.dock-account .codex-quota-mini-pct.medium { color: var(--primary); }
+.dock-account .codex-quota-mini-pct.high { color: var(--text-positive); }
+.dock-account .codex-quota-mini-pct.low { color: #b45216; }
+[data-theme="dark"] .dock-account .codex-quota-mini-pct.low { color: #ffa068; }
+[data-theme="dark"] .dock-account .codex-quota-mini-pct.critical { color: #ff887b; }
+.dock-account .codex-card-bottom .card-footer { padding-top: 9px; }
+.codex-accounts-page .codex-accounts-grid .dock-account .card-actions {
+  width: 100%;
+  background: transparent;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.dock-account .card-actions > .card-action-btn, .dock-account .card-actions .responsive-disclosure-trigger {
+  display: inline-flex;
+  justify-content: center;
+  gap: 6px;
+  align-items: center;
+  min-height: 31px;
+  height: 31px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 500 12px var(--font-sans);
+}
+.dock-account .card-actions > .card-action-btn { flex: 1; width: auto; }
+.dock-account .card-actions .dock-refresh:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-hover); }
+.dock-account .card-actions .dock-switch {
+  background: var(--primary-light);
+  color: var(--primary);
+  border-color: transparent;
+}
+.dock-account .card-actions .dock-switch:hover:not(:disabled) {
+  color: var(--primary-foreground);
+  background: var(--primary);
+}
+.dock-account .card-actions .responsive-disclosure--row { display: flex; }
+.dock-account .card-actions .responsive-disclosure-trigger { padding: 0; width: 34px; }
+.dock-account .card-actions .responsive-disclosure-trigger:is(:hover,[aria-expanded="true"]) { background: var(--bg-hover); }
+.dock-account .card-actions .responsive-disclosure-panel { display: none; }
+.dock-account-menu {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 274px;
+  gap: 4px;
+}
+.dock-account-info {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 5px;
+  padding: 6px 7px 11px;
+  margin-bottom: 3px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border);
+}
+.dock-account-info strong { color: var(--text-primary); }
+.dock-account-usage { display: grid; gap: 4px; margin-top: 4px; }
+.dock-account-usage .codex-quota-mini-right { flex-wrap: wrap; }
+.dock-account-menu .codex-reset-credit-row { display: contents; }
+.responsive-disclosure-row-popup .dock-account-menu button {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: auto;
+  min-height: 33px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  color: var(--text-primary);
+  background: none;
+  font: 500 12px var(--font-sans);
+}
+.dock-account-menu button.danger { color: var(--danger); }
+.dock-account-menu button:hover:not(:disabled) { background: var(--bg-hover); }
+.dock-account-menu button:disabled { opacity: .5; cursor: not-allowed; }
+.codex-accounts-page .dock-account .current-tag {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: 11px;
+}

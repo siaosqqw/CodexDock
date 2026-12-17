@@ -1,0 +1,53 @@
+.dock-route-preview {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  border-radius: 10px;
+  border: 1px solid var(--border-light);
+  background: color-mix(in srgb, var(--primary) 4%, var(--bg-card));
+  container-type: inline-size;
+}
+.dock-route-preview p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.dock-route-preview [role="alert"] { color: var(--danger); }
+.dock-route-policy, .dock-route-preview label { display: flex; gap: 8px; align-items: center; }
+.dock-route-policy { flex-wrap: wrap; line-height: 1.6; }
+.dock-route-preview label { color: var(--text-primary); font-weight: 500; white-space: nowrap; min-width: 0; }
+.dock-route-policy label { font-size: 13px; font-weight: 600; }
+.dock-route-policy svg, .dock-route-preview li b { color: var(--primary); }
+.dock-route-policy input { accent-color: var(--primary); cursor: pointer; }
+.dock-route-inputs { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr) minmax(0,1.4fr) auto; }
+.dock-route-inputs :is(input,select) {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-card);
+}
+.dock-route-preview ol { padding: 0; margin: 8px 0; max-height: clamp(190px, 46vh, 288px); overflow: auto; }
+.dock-route-preview details { margin-top: 6px; line-height: 1.6; }
+.dock-route-preview summary { cursor: pointer; color: var(--text-primary); }
+.dock-route-preview details[open] summary { margin-bottom: 4px; }
+.dock-route-preview li {
+  display: grid;
+  gap: 6px 10px;
+  grid-template-columns: 24px minmax(0,1.4fr) minmax(0,1fr) minmax(120px,.9fr) 80px;
+  align-items: center;
+  padding: 8px 4px;
+  border-top: 1px solid var(--border-light);
+  overflow-wrap: anywhere;
+}
+.dock-route-preview li > :last-child { text-align: right; color: var(--primary); }
+@container (max-width: 570px) {
+  .dock-route-inputs { grid-template-columns: minmax(0,1fr); }
+  .dock-route-preview li { grid-template-columns: 20px minmax(0,1fr) minmax(0,1fr); }
+  .dock-route-preview li > :nth-child(4) { grid-column: 2; }
+}
