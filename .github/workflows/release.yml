@@ -155,6 +155,19 @@ jobs:
           mkdir -p .cargo
           printf '\n[profile.release.package.codex-desk]\nopt-level = 1\ncodegen-units = 256\n' >> .cargo/config.toml
           node scripts/tauri.cjs build --ci --target "$TARGET" --bundles "$BUNDLES" --config src-tauri/tauri.prebuilt-frontend.conf.json --config src-tauri/tauri.ci.conf.json -- --locked
+      - if: matrix.id == 'aarch64' || matrix.id == 'windows'
+        name: 实测平台专属的更新保护和会话路径
+        run: |
+          set -euo pipefail
+          if [[ "$ARCH" == windows ]]; then
+            suites=(codex_session_rollout_reader::tests:: desk_update::tests::)
+            required=sqlite_verbatim_head_matches_compressed_rollout
+          else
+            suites=(desk_update::macos::tests:: desk_versions::mac::tests::)
+            required=atomic_swap_preserves_the_previous_bundle_and_failed_swap_leaves_it_intact
+          fi
+          cargo test --locked --release --target "$TARGET" -p codex-desk --lib -- "${suites[@]}" --color never --test-threads=1 | tee platform-tests.log
+          grep -Fq "::$required ... ok" platform-tests.log
       - if: runner.os == 'Windows'
         name: 验证 Windows 可执行文件加载内嵌前端
         shell: pwsh
