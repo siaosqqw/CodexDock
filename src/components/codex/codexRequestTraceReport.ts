@@ -110,7 +110,7 @@ export function describeResends(chain: TraceDetail['resendChain']) {
 // Only fixed labels and measured numbers leave the dialog. Never copy display names or raw diagnostics.
 export function buildRequestTraceReport(event: TraceEvent & Pick<CodexLocalAccessUsageEvent, 'latencyMs' | 'errorMessage'>, detail: TraceDetail | null) {
   const switches = analyzeHandoffs(event, detail);
-  const failure = requestFailure({ ...event, failurePhase: detail?.failurePhase ?? event.failurePhase });
+  const failure = requestFailure({ ...event, failurePhase: detail?.failurePhase ?? event.failurePhase, availability: detail?.availability });
   const outcome = event.success ? '本次成功' : failure?.canceled ? '本次已中断' : '本次失败';
   const lines = [
     'CodexDock 请求诊断（已脱敏）',

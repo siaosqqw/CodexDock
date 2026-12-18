@@ -213,7 +213,7 @@ export interface CodexLocalAccessCollection {
     string,
     CodexLocalAccessImageGenerationPolicy
   >;
-  /** 生图转发账号池：生图与图片编辑请求交给这些 OAuth 或图片 API 来源执行。 */
+  /** 生图和图片编辑的指定来源。留空时跟随当前 Key 的账号池。 */
   imageGenerationAccountIds?: string[];
   imageGenerationAccountModels?: Record<string, string>;
   gatewayMode: CodexLocalAccessGatewayMode;

@@ -28,7 +28,7 @@ async fn native_image_route(
     let Err(error) = &first else {
         return first;
     };
-    if matches!(error.code, "overload_pool_full" | "account_pool_blocked") {
+    if matches!(error.code, "overload_pool_full" | "account_pool_blocked" | "usage_limit_reached") {
         return first;
     }
     let max_wait = Duration::from_millis(host.collection().await?.max_retry_interval_ms);
@@ -177,6 +177,9 @@ async fn native_image_candidates<'a>(
                     ),
                 ))
     });
+    if let Some(owner) = &request.preferred_account_id {
+        accounts.retain(|account| &account.id == owner);
+    }
     let availability = native_filter_member_access(&mut accounts, collection, caller, Some(&model));
     native_filter_budget_pricing(
         collection, budget_key, &mut accounts, request.preferred_account_id.as_deref(),
@@ -208,6 +211,14 @@ async fn native_image_route_once(
         request.preferred_account_id.is_some() || request.target_account_id.is_some() || request.force_refresh,
     );
     let pinned = request.preferred_account_id.is_some() || request.target_account_id.is_some();
+    // A local fallback cooldown is a retry hint, not a provider quota reset.
+    let mut quota_reset_at = availability.retry_at_ms;
+    let mut note_reset = |reset: Option<Instant>| {
+        if let Some(reset) = reset {
+            let at = DeskOverloadState::deadline(now_ms(), reset.saturating_duration_since(Instant::now()));
+            quota_reset_at = Some(quota_reset_at.map_or(at, |old| old.min(at)));
+        }
+    };
     let pool = overload.pool;
     if let Some(pool) = pool {
         pool.deduplicate_candidates(&mut accounts, &collection, key, request.preferred_account_id.as_deref());
@@ -218,7 +229,7 @@ async fn native_image_route_once(
     }, |account, status| {
         let upstream = native_image_source_model(&collection, account, &selection)
             .unwrap_or_else(|| model.clone());
-        native_note_filtered_account(&mut availability, host, &collection, account, &upstream, status);
+        note_reset(native_note_filtered_account(&mut availability, host, &collection, account, &upstream, status));
     }).map_err(|error| native_availability_error(error, availability, pinned))?;
     let mut closest_cooldown = None;
     {
@@ -235,21 +246,16 @@ async fn native_image_route_once(
                 collection.disable_cooling,
                 Instant::now(),
             );
-            if request
-                .preferred_account_id
-                .as_ref()
-                .is_none_or(|id| id == &account.id)
-            {
-                if let Some(wait) = wait {
-                    closest_cooldown =
-                        Some(closest_cooldown.map_or(wait, |current: Duration| current.min(wait)));
-                    if native_confirmed_quota(&cooldowns, &account.id, &upstream, Instant::now()).is_some() {
-                        availability.quota += 1;
-                    } else {
-                        availability.cooling += 1;
-                    }
-                    native_note_retry(&mut availability, Some(DeskOverloadState::deadline(now_ms(), wait)));
+            if let Some(wait) = wait {
+                closest_cooldown =
+                    Some(closest_cooldown.map_or(wait, |current: Duration| current.min(wait)));
+                if let Some(state) = native_confirmed_quota(&cooldowns, &account.id, &upstream, Instant::now()) {
+                    availability.quota += 1;
+                    note_reset(state.quota_retry_at);
+                } else {
+                    availability.cooling += 1;
                 }
+                native_note_retry(&mut availability, Some(DeskOverloadState::deadline(now_ms(), wait)));
             }
             wait.is_none()
         });
@@ -257,10 +263,17 @@ async fn native_image_route_once(
     let routing_namespace =
         native_routing_namespace(caller, &model, &ids, request.target_account_id.as_deref());
     native_sort_accounts_scoped(host, &mut accounts, &collection, key, &routing_namespace);
-    if let Some(preferred) = &request.preferred_account_id {
-        accounts.retain(|account| &account.id == preferred);
-    }
     if accounts.is_empty() {
+        if availability.quota > 0 && availability.attempted == 0 {
+            let retry = availability.retry_at_ms;
+            let mut message = "当前可用范围内的生图账号额度不足或已预留，请更换生图来源".to_owned();
+            if let Some(time) = retry.and_then(|at| Local.timestamp_millis_opt(at).single()) {
+                message.push_str(&format!("，或于 {} 后重试", time.format("%Y-%m-%d %H:%M:%S %:z")));
+            }
+            let wait = retry.map(|at| Duration::from_millis(at.saturating_sub(now_ms()).max(1) as u64));
+            let error = native_terminal_usage_error(&message, wait, quota_reset_at.map(|at| at / 1000));
+            return Err(native_availability_error(error, availability, pinned));
+        }
         return Err(native_availability_error(native_error(
             404,
             "image_source_unavailable",
@@ -754,6 +767,15 @@ fn native_image_source_allowed(
         .copied()
         .unwrap_or_default();
     if policy == CodexLocalAccessImageGenerationPolicy::Disabled {
+        return false;
+    }
+    // Following the service pool must not opt Free OAuth accounts into image
+    // requests. Preserve explicit source and per-account grants.
+    if !account.is_api_key_auth()
+        && is_free_plan_type(account.plan_type.as_deref())
+        && policy != CodexLocalAccessImageGenerationPolicy::Enabled
+        && collection.image_generation_account_ids.is_empty()
+    {
         return false;
     }
     if account.is_api_key_auth()

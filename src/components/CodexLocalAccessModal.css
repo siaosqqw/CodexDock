@@ -2009,12 +2009,6 @@
   opacity: 0.58;
 }
 
-/* 生图转发：勾选开关与已选账号标签，窄宽度下自动换行。 */
-.codex-local-access-image-forward-toggle {
-  align-self: flex-start;
-  color: var(--text-secondary);
-}
-
 .codex-local-access-image-forward-status {
   font-size: 12px;
   color: var(--text-muted);

@@ -1681,6 +1681,152 @@ async fn service_availability_renewal_shares_one_worker_and_does_not_take_read_s
 }
 
 #[tokio::test]
+async fn desk_image_quota_snapshot_switches_only_within_the_granted_scope() {
+    let reset = chrono::Utc::now().timestamp() + 3600;
+    let (_root, mut host, _) = fixture(Some(reset));
+    host.desk_pool = Some(DeskOverloadPool::default());
+    let owner = host.account_overrides.get_mut("pool-a").unwrap();
+    owner.tokens.refresh_token = Some("fixture-refresh".into());
+    let mut backup = owner.clone();
+    backup.id = "pool-b".into();
+    backup.email = "backup@example.invalid".into();
+    backup.quota = None;
+    host.account_overrides.insert(backup.id.clone(), backup);
+    let mut fixed = build_local_access_api_key(Some("A only"));
+    fixed.id = "fixed".into();
+    fixed.inherit_account_pool = Some(false);
+    fixed.account_ids = vec!["pool-a".into()];
+    let mut primary = build_local_access_api_key(Some("shared"));
+    primary.id = NATIVE_PRIMARY_CALLER.into();
+    let collection = host.collection_override.as_mut().unwrap();
+    collection.api_keys = vec![primary, fixed];
+    collection.image_generation_mode = CodexLocalAccessImageGenerationMode::Enabled;
+    collection.image_generation_model = "gpt-image-2.6-flare".into();
+    collection.max_retry_interval_ms = 4_000_000;
+    let fixed = native_contract::Caller { id: "fixed".into(), label: "fixed".into() };
+    let mut image = native_contract::ImageRouteRequest {
+        model: Some("gpt-image-2".into()), responses_model: None, edit: false,
+        target_account_id: None, force_refresh: false, preferred_account_id: None,
+        excluded_account_ids: Vec::new(),
+    };
+    for ids in [vec!["pool-a".into(), "pool-b".into()], vec![]] {
+        host.collection_override.as_mut().unwrap().image_generation_account_ids = ids;
+        for edit in [false, true] {
+            image.edit = edit;
+            let selected = native_image_route(&host, &caller(), image.clone()).await.unwrap();
+            assert_eq!(selected.route.account_id, "pool-b");
+            assert_eq!(selected.image_model, "gpt-image-2.6-flare");
+            let error = tokio::time::timeout(
+                Duration::from_secs(1), native_image_route(&host, &fixed, image.clone()),
+            ).await.unwrap().err().unwrap();
+            assert_eq!((error.status, error.code), (429, "usage_limit_reached"));
+            assert_eq!(error.response_error.unwrap()["resets_at"], reset);
+            assert!((3590..=3600).contains(&error.retry_after.unwrap().as_secs()));
+            let counts = error.availability.unwrap();
+            assert_eq!((counts.eligible, counts.quota, counts.attempted), (1, 1, 0));
+        }
+    }
+    host.account_overrides.get_mut("pool-b").unwrap().plan_type = Some("Free".into());
+    let error = native_image_route(&host, &caller(), image.clone()).await.err().unwrap();
+    assert_eq!(error.code, "usage_limit_reached");
+    host.account_overrides.get_mut("pool-a").unwrap().quota = None;
+    native_mark_quota_exhausted(&mut host.cooldowns.lock().unwrap(), "pool-a", None, Instant::now());
+    let error = native_image_route(&host, &caller(), image.clone()).await.err().unwrap();
+    assert_eq!(error.code, "usage_limit_reached");
+    assert!(error.response_error.unwrap().get("resets_at").is_none());
+    host.collection_override.as_mut().unwrap().image_generation_account_ids = vec!["pool-a".into()];
+    image.model = Some("gpt-image-2.6-sunburst".into());
+    let error = native_image_route(&host, &caller(), image).await.err().unwrap();
+    assert_eq!((error.status, error.code), (404, "image_source_unavailable"));
+}
+
+#[tokio::test]
+async fn desk_image_quota_http_switches_before_output_and_returns_earliest_retry() {
+    use axum::{http::StatusCode, response::IntoResponse, routing::post, Json, Router};
+    let Some(root) = isolated_owner_test_dir(concat!(
+        module_path!(), "::desk_image_quota_http_switches_before_output_and_returns_earliest_retry"
+    )) else { return };
+    for (operation, single) in [("generations", true), ("generations", false), ("edits", false)] {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let respond = post({
+            let calls = calls.clone();
+            move |axum::extract::Path(id): axum::extract::Path<String>, Json(body): Json<Value>| {
+                let calls = calls.clone();
+                async move {
+                    let mut calls = calls.lock().unwrap();
+                    calls.push((id, body));
+                    if calls.len() == 2 {
+                        return Json(json!({"created":1,"data":[{"b64_json":"aW1hZ2U="}]})).into_response();
+                    }
+                    let wait = if !single && calls.len() == 1 { "1800" } else { "900" };
+                    (StatusCode::TOO_MANY_REQUESTS, [("retry-after", wait)],
+                        Json(json!({"error":{"code":"usage_limit_reached","message":"Fixture quota exhausted"}})))
+                        .into_response()
+                }
+            }
+        });
+        let app = Router::new().route(&format!("/{{account}}/images/{operation}"), respond);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream = listener.local_addr().unwrap();
+        let _task = OwnerQuotaHttpTask(tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }));
+        let (_profile, mut bridge, _) = fixture(None);
+        let collection = bridge.collection_override.as_mut().unwrap();
+        collection.image_generation_mode = CodexLocalAccessImageGenerationMode::Enabled;
+        collection.image_generation_model = "gpt-image-2".into();
+        collection.image_generation_account_ids = if single {
+            vec!["pool-a".into()]
+        } else {
+            collection.account_ids.clone()
+        };
+        let mut source = bridge.account_overrides["pool-b"].clone();
+        source.api_model_catalog = vec!["gpt-image-2".into()];
+        for id in ["pool-a", "pool-b"] {
+            source.id = id.into();
+            source.openai_api_key = Some(format!("fixture-{id}"));
+            source.api_base_url = Some(format!("http://{upstream}/{id}"));
+            bridge.account_overrides.insert(id.into(), source.clone());
+        }
+        let mut service = native_api::start(
+            "127.0.0.1:0".parse().unwrap(), Arc::new(bridge),
+            root.join(format!("{operation}-{single}.sqlite")), native_api::Options::default(),
+        ).await.unwrap();
+        let mut body = json!({"prompt":"synthetic","model":"gpt-image-2"});
+        if operation == "edits" {
+            body["image"] = json!("data:image/png;base64,aW1hZ2U=");
+        }
+        let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().unwrap();
+        let send = || client.post(format!("http://{}/v1/images/{operation}", service.addr))
+            .bearer_auth("fixture-primary-key").json(&body).send();
+        if !single {
+            let response = send().await.unwrap();
+            let result = response.json::<Value>().await.unwrap();
+            assert_eq!(result["data"][0]["b64_json"], "aW1hZ2U=", "{result}");
+        }
+        // The last source now runs out too. The next request is denied locally.
+        for _ in 0..2 {
+            let response = send().await.unwrap();
+            assert_eq!(response.status(), 429);
+            let retry = response.headers()["retry-after"].to_str().unwrap().parse::<u64>().unwrap();
+            assert!((890..=900).contains(&retry));
+            let error = response.json::<Value>().await.unwrap();
+            assert_eq!(error["error"]["code"], "usage_limit_reached", "{error}");
+            let reset = error["error"]["resets_at"].as_i64().unwrap();
+            assert!((890..=900).contains(&(reset - chrono::Utc::now().timestamp())));
+        }
+        service.shutdown(Duration::from_secs(2)).await.unwrap();
+        let calls = calls.lock().unwrap();
+        if single {
+            assert_eq!(calls.len(), 1);
+            continue;
+        }
+        assert_eq!(calls.len(), 3, "{calls:?}");
+        assert_ne!(calls[0].0, calls[1].0);
+        assert_eq!(calls[1].0, calls[2].0);
+        assert_eq!(calls[0].1, calls[1].1);
+    }
+}
+
+#[tokio::test]
 async fn service_availability_initial_images_only_reselect_authorized_portable_sources() {
     for (edit, bridge, pinned, opaque, paused) in [
         (false, false, false, false, false),

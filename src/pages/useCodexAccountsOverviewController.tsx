@@ -851,35 +851,23 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
         const actions: CodexLaunchPreviewAction[] = [
           {
             id: "image-forward",
-            label: t("codex.localAccess.imageForwardLabel", "启用 GPT 生图"),
-            description: t(
-              "codex.localAccess.imageForwardHint",
-              "勾选后选择 GPT 账号：生图与图片编辑请求交给所选账号执行并消耗其额度，对话请求仍按账号池调度。",
-            ),
+            label: t("codex.localAccess.imageAccounts.sources"),
+            description: t("codex.localAccess.imageAccounts.routingHint"),
             meta: (
               <>
-                {localAccessImageForward.enabled && (
-                  <div className="codex-launch-preview-tool-meta">
-                    <span className="is-enabled">
-                      {localAccessImageForward.statusText}
+                <div className="codex-launch-preview-tool-meta">
+                  <span className="is-enabled">{localAccessImageForward.statusText}</span>
+                  {localAccessImageForward.selectedAccounts.slice(0, 4).map((item) => (
+                    <span key={item.id}>
+                      {resolveCodexAccountDisplayName(item, t("common.apiKeyAccount"))}
                     </span>
-                    {localAccessImageForward.selectedAccounts
-                      .slice(0, 4)
-                      .map((item) => (
-                        <span key={item.id}>
-                          {resolveCodexAccountDisplayName(item, t("common.apiKeyAccount"))}
-                        </span>
-                      ))}
-                  </div>
-                )}
+                  ))}
+                </div>
                 {localAccessImageForward.feedback}
               </>
             ),
             control: (
               <>
-                {localAccessImageForward.renderEnableCheckbox(
-                  "codex-launch-preview-checkbox",
-                )}
                 {localAccessImageForward.renderPickButton(
                   "btn btn-outline btn-sm codex-launch-preview-tool-action",
                   { showIcon: false },

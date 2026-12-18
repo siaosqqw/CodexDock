@@ -28,6 +28,24 @@ test('an explicit upstream capacity error, an exhausted quota and a generic fail
   assert.doesNotMatch(title, /sensitive/);
 });
 
+test('image routing quota is distinct from upstream limits and genuine model mismatches', () => {
+  const local = { success: false, httpStatus: 429, errorCategory: 'usage_limit_reached', failurePhase: 'routing' };
+  for (const requestKind of ['image_generation', 'image_edit'] as const) {
+    const failure = requestFailure({ ...local, requestKind });
+    assert.ok(failure);
+    assert.equal(failure.source, 'gateway');
+    assert.equal(failure.cause, 'quota');
+    assert.match(failure.hint, /跟随账号池/);
+    assert.equal(requestFailure({ ...local, requestKind, failurePhase: 'upstream' })?.source, 'upstream');
+  }
+  const old = { ...local, httpStatus: 404, errorCategory: 'image_source_unavailable' };
+  const availability = { eligible: 1, quota: 1, paused: 0, overloaded: 0, cooling: 0, unauthorized: 0, attempted: 0, available: 0 };
+  assert.equal(requestFailure({ ...old, availability })?.label, '生图账号额度不足');
+  assert.equal(requestFailure(old), null);
+  assert.equal(requestFailure({ ...old, availability: { ...availability, eligible: 0, quota: 0 } }), null);
+  assert.equal(requestFailure({ ...old, availability: { ...availability, eligible: 2, paused: 1 } }), null);
+});
+
 test('WebSocket write direction and the first frame are only identified with corresponding evidence', () => {
   const result = (errorCategory: string) => requestFailure({ success: false, httpStatus: 504, errorCategory });
   assert.equal(result('client_websocket_send_timeout')?.label, '下游写入超时');

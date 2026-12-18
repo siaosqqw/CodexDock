@@ -8,7 +8,8 @@ export function serviceSuccessRate(
   return finished > 0 ? Math.round(usage.successCount / finished * 100) : null;
 }
 
-type RequestResult = Pick<CodexLocalAccessRequestAttempt, 'success' | 'errorCategory' | 'errorMessage' | 'failurePhase' | 'quotaExhausted' | 'overloadDetected'>
+type RequestResult = Pick<CodexLocalAccessRequestAttempt, 'success' | 'errorCategory' | 'errorMessage' | 'failurePhase' | 'quotaExhausted' | 'overloadDetected' | 'availability'>
+  & Partial<Pick<CodexLocalAccessUsageEvent, 'requestKind'>>
   & Pick<CodexLocalAccessUsageEvent, 'httpStatus' | 'proxyRoute'>;
 
 export const recoveryLabels = {
@@ -25,7 +26,7 @@ interface Failure {
   canceled?: true;
 }
 
-export function isClientInterruption(event: Omit<RequestResult, 'success'>): boolean {
+export function isClientInterruption(event: Pick<RequestResult, 'httpStatus' | 'errorCategory' | 'failurePhase'>): boolean {
   return event.httpStatus === 499 || event.errorCategory === 'client_disconnected' || event.errorCategory === 'client_interrupted'
     || event.errorCategory === 'client_canceled' || event.errorCategory === 'client_cancelled'
     || event.failurePhase === 'client_canceled' || event.failurePhase === 'client_cancelled';
@@ -48,6 +49,17 @@ export function requestFailure(event: RequestResult): Failure | null {
   }
   if (code === 'owner_quota_resend_required') {
     return { cause: 'quota', label: '原账号额度耗尽', hint: '网关在派发前确认原账号额度已用尽，已请求客户端补发完整上下文以便切号。', source: 'gateway' };
+  }
+  if (event.failurePhase === 'routing') {
+    const pool = event.availability;
+    // Older image rejections used the same 404 for an unsupported model and an exhausted pool.
+    const imageQuota = code === 'image_source_unavailable' && pool && pool.eligible > 0
+      && pool.quota === pool.eligible && pool.available === 0 && pool.attempted === 0;
+    if (imageQuota || (code === 'usage_limit_reached'
+      && (event.requestKind === 'image_generation' || event.requestKind === 'image_edit'))) {
+      return { cause: 'quota', label: '生图账号额度不足', source: 'gateway',
+        hint: '当前 Key 下没有额度充足的生图来源。可在「模型与能力」中补选账号、改为跟随账号池，或等待额度恢复。' };
+    }
   }
   if (event.quotaExhausted || (code && quotaCodes.has(code)) ||
     (!event.overloadDetected && status === 429 && code === 'upstream_websocket_error' && message && /^The usage limit has been reached\.?$/i.test(message))) {

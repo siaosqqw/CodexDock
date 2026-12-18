@@ -183,7 +183,7 @@ export function CodexRequestDetailModal({ event, accounts, accountDisplayNames =
     ...(detail?.attempts.map((attempt) => attempt.upstreamRequestBytes ?? 0) ?? []),
   ) || null;
   const overloadRetry = detail?.attempts.filter((attempt) => attempt.overloadRetry).pop()?.overloadRetry;
-  const failure = requestFailure({ ...event, failurePhase: detail?.failurePhase ?? event.failurePhase });
+  const failure = requestFailure({ ...event, failurePhase: detail?.failurePhase ?? event.failurePhase, availability: detail?.availability });
   const hasOutcomeDetails = Boolean(overloadRetry || (!event.success && (detail || event.errorCategory || event.httpStatus)));
   const entries = detail?.resendChain?.entries;
   const latestResend = entries?.[entries.length - 1];

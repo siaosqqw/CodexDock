@@ -1139,7 +1139,7 @@ impl Execution {
                 Ok(selected) => selected,
                 Err(error) => {
                     self.tracker.route_rejected(&error);
-                    if error.code == "overload_pool_full" {
+                    if matches!(error.code, "overload_pool_full" | "account_pool_blocked" | "usage_limit_reached") {
                         return Err(error);
                     }
                     return Ok(false);

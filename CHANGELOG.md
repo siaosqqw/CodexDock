@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-18
+
+### Image generation and editing
+
+- Choose whether to follow the account pool or select specific accounts under API Service → Configuration → Models and capabilities. Existing selections are preserved. Saving pool mode clears the source list and model mappings and restores the default image policy for previously selected API key sources.
+- Check quota when selecting accounts. A warning appears if you have only one source. Image requests skip accounts with insufficient quota and switch to another compatible source allowed by the current key only when a retry is safe.
+- Fixed a misleading 404 when image sources were out of quota. The service returns 429 and shows the earliest retry time when known. Request details and redacted reports also identify these quota errors in older logs.
+
 ## [0.12.1] - 2026-12-17
 
 ### Providers and API keys

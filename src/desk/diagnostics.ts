@@ -37,6 +37,15 @@ export function versionImpact({ running, busy, activeTurns }: VersionActivity): 
 
 export const deskReleases = [
   {
+    version: '0.12.2',
+    title: '生图来源选择与额度提示',
+    changes: [
+      '生图与图片编辑可跟随当前 Key 的账号池，也可指定来源。选择时可查看额度，只选一个账号时会提示没有备用来源。',
+      '跳过额度不足的账号，只有可以安全重试时才切换到其他已授权的兼容来源。',
+      '修复生图额度不足时误报 404 的问题。额度耗尽时返回 429，并在已知时显示最早可重试时间。',
+    ],
+  },
+  {
     version: '0.12.1',
     title: '精简供应商选择，保护已保存的 API Key 配置',
     changes: [

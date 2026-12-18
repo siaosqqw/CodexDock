@@ -19,6 +19,7 @@ import { SingleSelectDropdown } from "../SingleSelectDropdown";
 import { useCodexImageModelCatalog } from "./useCodexImageModelCatalog";
 import { SingleSelectFilterDropdown } from "../SingleSelectFilterDropdown";
 import {
+  getCodexQuotaWindows,
   getCodexSubscriptionPresentation,
   isCodexApiKeyAccount,
   type CodexAccount,
@@ -30,6 +31,7 @@ import {
 } from "../../utils/privacy";
 import { eligibleImageAccountIds, isImageGenerationEligibleAccount, imageModelsForAccount, isImageModelInFamily, resolveImageAccountModel, selectedImageAccountModels } from "../../utils/codexImageAccounts";
 export { isImageGenerationEligibleAccount } from "../../utils/codexImageAccounts";
+import { formatCodexQuotaPoolPercent, formatCodexQuotaPoolWindowLabel } from "../../utils/codexQuotaPool";
 import "./CodexImageAccountPickerModal.css";
 
 type SortField = "last_used" | "created_at" | "account" | "plan";
@@ -39,6 +41,8 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 export interface CodexImageAccountPickerModalProps {
   accounts: CodexAccount[];
   selectedIds: string[];
+  /** 仅主 API 服务允许显式切回当前 Key 的账号池。 */
+  allowPoolInheritance?: boolean;
   selectedModels?: Record<string, string>;
   imageGenerationModel?: string | null;
   /** 信息区展示的对话账号 / 供应商名称。 */
@@ -59,6 +63,7 @@ function normalizePlanType(account: CodexAccount): string {
 export function CodexImageAccountPickerModal({
   accounts,
   selectedIds,
+  allowPoolInheritance = false,
   selectedModels,
   imageGenerationModel,
   contextLabel,
@@ -76,6 +81,7 @@ export function CodexImageAccountPickerModal({
   const [planFilters, setPlanFilters] = useState<string[]>([]);
   const [sortBy, setSortBy] = useState<SortField>("last_used");
   const [sortDesc, setSortDesc] = useState(true);
+  const [followPool, setFollowPool] = useState(allowPoolInheritance && selectedIds.length === 0);
   const [draftIds, setDraftIds] = useState<string[]>(selectedIds);
   const [draftModels, setDraftModels] = useState<Record<string, string>>(selectedModels ?? {});
   const [locateAccountId, setLocateAccountId] = useState<string | null>(null);
@@ -183,7 +189,9 @@ export function CodexImageAccountPickerModal({
     const account = accounts.find((item) => item.id === id)!;
     return isCodexApiKeyAccount(account) && !resolveImageAccountModel(account, imageGenerationModel, draftModels, registry.deleted);
   });
-  const missingSpecificModel = missingModelIds.length > 0;
+  const missingSpecificModel = !followPool && missingModelIds.length > 0;
+  const emptySelection = allowPoolInheritance && !followPool && effectiveIds.length === 0;
+  const saveDisabled = saving || waitingForModel || missingSpecificModel || emptySelection;
   const locateMissingModel = () => {
     if (saving || !missingModelIds.length) return;
     if (!filtered.some((account) => account.id === missingModelIds[0])) {
@@ -220,6 +228,7 @@ export function CodexImageAccountPickerModal({
       <div
         ref={dialog} tabIndex={-1}
         className="modal-content codex-add-modal codex-oauth-binding-modal codex-image-account-picker"
+        data-service-sources={allowPoolInheritance || undefined}
         role="dialog"
         aria-modal="true"
         aria-labelledby="codex-image-account-picker-title"
@@ -246,29 +255,53 @@ export function CodexImageAccountPickerModal({
             <button type="button" className="btn btn-secondary btn-sm" disabled={saving} onClick={registry.retry}>{t("common.retry")}</button>
           </>}
           <div className="add-section">
-            <div className="codex-oauth-binding-context">
-              <p className="section-desc codex-oauth-binding-desc">
-                {t(
-                  "codex.launchPreview.imageGenPickerDesc",
-                  "当遇到生图需求时会转发生图请求：OAuth 来源使用基础模型和生图工具；API Key 来源使用所选图片模型和图片接口，费用或额度由对应上游计入。",
+            {allowPoolInheritance ? (
+              <div className="codex-image-source-scope">
+                <div role="group" aria-label={t("codex.localAccess.imageAccounts.sources")}>
+                  {["followPool", "specified"].map((mode) => (
+                    <button
+                      type="button"
+                      key={mode}
+                      className="btn btn-sm"
+                      aria-pressed={followPool === (mode === "followPool")}
+                      disabled={saving}
+                      onClick={() => { onClearError?.(); setFollowPool(mode === "followPool"); }}
+                    >
+                      {t(`codex.localAccess.imageAccounts.${mode}`)}
+                    </button>
+                  ))}
+                </div>
+                <p className="section-desc">
+                  {followPool
+                    ? t("codex.localAccess.imageAccounts.poolHint")
+                    : t("codex.localAccess.imageAccounts.specifiedHint")}
+                </p>
+              </div>
+            ) : (
+              <div className="codex-oauth-binding-context">
+                <p className="section-desc codex-oauth-binding-desc">
+                  {t(
+                    "codex.launchPreview.imageGenPickerDesc",
+                    "当遇到生图需求时会转发生图请求：OAuth 来源使用基础模型和生图工具；API Key 来源使用所选图片模型和图片接口，费用或额度由对应上游计入。",
+                  )}
+                </p>
+                {contextLabel?.trim() && (
+                  <div className="section-desc codex-oauth-binding-current-target">
+                    {t("codex.modelProviders.oauthBinding.currentProvider", {
+                      defaultValue: "供应商：{{name}}",
+                      name: contextLabel.trim(),
+                    })}
+                  </div>
                 )}
-              </p>
-              {contextLabel?.trim() && (
-                <div className="section-desc codex-oauth-binding-current-target">
-                  {t("codex.modelProviders.oauthBinding.currentProvider", {
-                    defaultValue: "供应商：{{name}}",
-                    name: contextLabel.trim(),
-                  })}
-                </div>
-              )}
-            </div>
+              </div>
+            )}
 
-            <div className="codex-oauth-binding-picker">
-              {imageModelControl && (
-                <div className="codex-image-account-picker-models">
-                  {imageModelControl}
-                </div>
-              )}
+            {imageModelControl && (
+              <div className="codex-image-account-picker-models">
+                {imageModelControl}
+              </div>
+            )}
+            {!followPool && <div className="codex-oauth-binding-picker">
               <div className="codex-oauth-binding-picker-header">
                 <label>{t("codex.deepSeek.start.pickerTitle", "选择生图账号")}</label>
                 <div className="codex-oauth-binding-picker-controls">
@@ -442,6 +475,16 @@ export function CodexImageAccountPickerModal({
                                 >
                                   {presentation.planLabel}
                                 </span>
+                                {allowPoolInheritance && !isCodexApiKeyAccount(account) && account.quota && (
+                                  <span className="codex-image-source-quota">
+                                    {getCodexQuotaWindows(account.quota).map((window) => (
+                                      <span key={window.id} className={window.percentage === 0 ? "is-empty" : undefined}>
+                                        {formatCodexQuotaPoolWindowLabel(window.label, t("codex.localAccess.quotaPool.weeklyShort"))}
+                                        {" "}{formatCodexQuotaPoolPercent(window.percentage)}
+                                      </span>
+                                    ))}
+                                  </span>
+                                )}
                                 {!isCodexApiKeyAccount(account) && <span
                                   className={`codex-oauth-binding-row-term ${subscriptionInfo.tone}`}
                                   title={subscriptionInfo.titleText}
@@ -451,7 +494,7 @@ export function CodexImageAccountPickerModal({
                                     {t("codex.subscription.label", "有效期")}
                                   </span>
                                   <strong>{subscriptionInfo.valueText}</strong>
-                                  <span>{subscriptionInfo.detailText}</span>
+                                  {subscriptionInfo.detailText !== subscriptionInfo.valueText && <span>{subscriptionInfo.detailText}</span>}
                                 </span>}
                               </div>
                             </label>
@@ -496,8 +539,7 @@ export function CodexImageAccountPickerModal({
                   />
                 </>
               )}
-            </div>
-
+            </div>}
           </div>
         </div>
 
@@ -510,10 +552,13 @@ export function CodexImageAccountPickerModal({
             </button>
           </div>}
           <span className="codex-image-account-picker-count">
-            {t("codex.deepSeek.start.imageGenSelected", {
-              count: effectiveIds.length,
-              defaultValue: "已选 {{count}} 个账号",
-            })}
+            {followPool ? t("codex.localAccess.imageAccounts.followPool")
+              : emptySelection ? t("codex.localAccess.imageAccounts.requireSource")
+              : allowPoolInheritance && effectiveIds.length === 1 ? t("codex.localAccess.imageAccounts.singleSource")
+              : t("codex.deepSeek.start.imageGenSelected", {
+                count: effectiveIds.length,
+                defaultValue: "已选 {{count}} 个账号",
+              })}
           </span>
           <button
             className="btn btn-secondary"
@@ -525,11 +570,11 @@ export function CodexImageAccountPickerModal({
           <button
             className="btn btn-primary"
             onClick={() => {
-              if (saving || waitingForModel || missingSpecificModel) return;
               onClearError?.();
-              onConfirm(effectiveIds, selectedImageAccountModels(effectiveIds, accounts, imageGenerationModel, draftModels, registry.deleted));
+              if (followPool) onConfirm([], {});
+              else onConfirm(effectiveIds, selectedImageAccountModels(effectiveIds, accounts, imageGenerationModel, draftModels, registry.deleted));
             }}
-            disabled={saving || waitingForModel || missingSpecificModel}
+            disabled={saveDisabled}
           >
             {saving ? t("common.saving", "保存中...") : t("common.save", "保存")}
           </button>

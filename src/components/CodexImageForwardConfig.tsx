@@ -22,19 +22,14 @@ interface CodexImageForwardConfigParams {
   imageModelControl?: ReactNode;
 }
 
-/** 「启用生图」的共享状态与左右插槽；卡片形态与启动预览行形态共用。 */
+/** API 服务配置卡片与启动预览共用生图来源。 */
 export interface CodexImageForwardConfigController {
-  enabled: boolean;
-  busy: boolean;
-  pending: boolean;
   statusText: string;
   selectedAccounts: CodexAccount[];
-  /** 错误/成功提示；行版放进左侧说明区，卡片版放在开关下方。 */
+  /** 错误或保存提示。 */
   feedback: ReactNode;
   /** 账号选择弹框（portal）。 */
   overlay: ReactNode;
-  /** 启用勾选框；className 由调用方按所在布局传入。 */
-  renderEnableCheckbox: (className: string) => ReactNode;
   /**
    * 「选择生图来源」按钮；className 由调用方按所在布局传入。
    * 启动预览行与 DeepSeek 行保持一致（纯文字），配置卡片保留图标。
@@ -45,10 +40,7 @@ export interface CodexImageForwardConfigController {
   ) => ReactNode;
 }
 
-/**
- * API 服务的「启用生图」配置；与实例启动预览里的同名能力一致：
- * 勾选并选择生图来源后，生图与图片编辑请求交给所选账号执行。
- */
+/** 空名单表示跟随当前 Key 的账号池，已指定但不兼容的来源不能视为跟随。 */
 export function useCodexImageForwardConfig({
   accounts,
   accountIds,
@@ -79,7 +71,7 @@ export function useCodexImageForwardConfig({
       });
     return registry.ready ? configuredImageAccountIds(ids, accounts, imageGenerationModel, accountModels, registry.deleted) : ids;
   }, [accountIds, accounts, imageGenerationModel, accountModels, registry.ready, registry.deleted]);
-  const enabled = selectedIds.length > 0;
+  const followsPool = !accountIds?.length;
   const selectedAccounts = useMemo(
     () =>
       selectedIds
@@ -96,7 +88,7 @@ export function useCodexImageForwardConfig({
   }, [error]);
 
   const persist = useCallback(
-    async (nextAccountIds: string[], models: Record<string, string> = {}) => {
+    async (nextAccountIds: string[], models: Record<string, string>) => {
       if (savingRef.current) return;
       savingRef.current = true;
       setPending(true);
@@ -118,12 +110,13 @@ export function useCodexImageForwardConfig({
     [onSave, t],
   );
 
-  const statusText = enabled
-    ? t("codex.deepSeek.start.imageGenSelected", {
-        count: selectedIds.length,
-        defaultValue: "已选 {{count}} 个账号",
-      })
-    : t("codex.deepSeek.start.imageGenEmpty", "尚未选择账号");
+  const statusText = followsPool
+    ? t("codex.localAccess.imageAccounts.followPool")
+    : selectedIds.length === 0
+      ? t("codex.localAccess.imageAccounts.sourceUnavailable")
+      : selectedIds.length === 1
+        ? t("codex.localAccess.imageAccounts.singleSource")
+        : t("codex.localAccess.imageAccounts.selectedSources", { count: selectedIds.length });
 
   const overlay = pickerOpen
     ? // 账号选择弹框挂在 body 上，避免嵌在弹框遮罩层里被裁剪或随内容滚动。
@@ -133,7 +126,7 @@ export function useCodexImageForwardConfig({
           selectedIds={accountIds ?? []}
           selectedModels={accountModels}
           imageGenerationModel={imageGenerationModel}
-          contextLabel={t("codex.localAccess.title", "API 服务")}
+          allowPoolInheritance
           imageModelControl={imageModelControl}
           saving={pending}
           errorMessage={error}
@@ -162,25 +155,6 @@ export function useCodexImageForwardConfig({
     </div>
   );
 
-  const enableCheckbox = (className: string) => (
-    <label className={className}>
-      <input
-        type="checkbox"
-        checked={enabled}
-        disabled={busy}
-        onChange={(event) => {
-          if (event.target.checked) {
-            setError("");
-            setPickerOpen(true);
-            return;
-          }
-          void persist([]);
-        }}
-      />
-      <span>{t("common.enable", "启用")}</span>
-    </label>
-  );
-
   const pickButton = (
     className: string,
     options?: { showIcon?: boolean },
@@ -191,7 +165,7 @@ export function useCodexImageForwardConfig({
         type="button"
         className={className}
         onClick={() => { setError(""); setPickerOpen(true); }}
-        disabled={busy || !enabled}
+        disabled={busy}
       >
         {showIcon &&
           (pending ? (
@@ -205,14 +179,10 @@ export function useCodexImageForwardConfig({
   };
 
   return {
-    enabled,
-    busy,
-    pending,
     statusText,
     selectedAccounts,
     feedback,
     overlay,
-    renderEnableCheckbox: enableCheckbox,
     renderPickButton: pickButton,
   };
 }
@@ -230,7 +200,7 @@ interface Props {
   imageModelControl?: ReactNode;
 }
 
-/** API 服务面板里的「启用生图」配置卡片。 */
+/** API 服务面板里的生图来源配置卡片。 */
 export function CodexImageForwardConfig({
   accounts,
   accountIds,
@@ -256,15 +226,12 @@ export function CodexImageForwardConfig({
     <div className="codex-local-access-config-card codex-local-access-config-card-image-forward">
       <div className="codex-local-access-config-head">
         <span className="codex-local-access-config-label">
-          {t("codex.localAccess.imageForwardLabel", "启用生图")}
+          {t("codex.localAccess.imageAccounts.sources")}
         </span>
         <div className="codex-local-access-config-actions">
           {controller.renderPickButton("btn btn-secondary btn-sm")}
         </div>
       </div>
-      {controller.renderEnableCheckbox(
-        "codex-local-access-free-toggle codex-local-access-image-forward-toggle",
-      )}
       <div className="codex-local-access-image-forward-status">
         {controller.statusText}
       </div>
@@ -284,10 +251,7 @@ export function CodexImageForwardConfig({
       )}
       {controller.feedback}
       <small className="codex-local-access-config-hint">
-        {t(
-          "codex.localAccess.imageForwardHint",
-          "选择支持上方完整型号的来源。API Key 需兼容 Images API，OAuth 仅支持原生 GPT 型号；对话仍按账号池调度。",
-        )}
+        {t("codex.localAccess.imageAccounts.routingHint")}
       </small>
       {controller.overlay}
     </div>

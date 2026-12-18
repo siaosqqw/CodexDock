@@ -17,6 +17,7 @@ fn native_note_retry(availability: &mut native_contract::RouteAvailability, at: 
 
 // A previously attempted account can also have entered quarantine or exhausted
 // quota. A durable blocker takes precedence over this request's exclusion.
+// Return only a confirmed provider reset, independent of the scheduler delay.
 fn native_note_filtered_account(
     availability: &mut native_contract::RouteAvailability,
     host: &NativeHostBridge,
@@ -24,12 +25,14 @@ fn native_note_filtered_account(
     account: &CodexAccount,
     model: &str,
     overloaded: Option<DeskOverloadStatus>,
-) {
+) -> Option<Instant> {
     let quota = native_model_quota_retry_wait(collection, account, model);
     let wall = now_ms();
     let now = Instant::now();
     let states = host.cooldowns.lock().expect("scheduler cooldowns");
-    let confirmed = native_confirmed_quota(&states, &account.id, model, now).is_some();
+    let confirmed = native_confirmed_quota(&states, &account.id, model, now);
+    let reset = confirmed.and_then(|state| state.quota_retry_at);
+    let confirmed = confirmed.is_some();
     let (hard, _) =
         native_route_cooldown_waits(&states, account, model, collection.disable_cooling, now);
     drop(states);
@@ -43,12 +46,14 @@ fn native_note_filtered_account(
     } else if confirmed || quota.is_none_or(|delay| !delay.is_zero()) {
         availability.quota += 1;
         native_note_retry(availability, allowed_at);
+        return reset;
     } else if hard.is_some() {
         availability.cooling += 1;
         native_note_retry(availability, allowed_at);
     } else {
         availability.attempted += 1;
     }
+    None
 }
 
 fn native_availability_groups(
