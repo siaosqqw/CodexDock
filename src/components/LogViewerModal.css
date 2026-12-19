@@ -206,10 +206,6 @@
   -webkit-app-region: no-drag;
 }
 
-body:has(.pelican-floating) .log-viewer-restore {
-  bottom: 76px;
-}
-
 body:has(.silent-update-toast) .log-viewer-restore {
   bottom: 112px;
 }

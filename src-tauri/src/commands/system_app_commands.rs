@@ -541,7 +541,7 @@ pub async fn show_main_window_and_navigate(
 
 #[tauri::command]
 pub fn external_import_take_pending(
-) -> Option<modules::external_import::ExternalProviderImportPayload> {
+) -> Result<Option<modules::external_import::ExternalProviderImportPayload>, String> {
     modules::external_import::take_pending_external_import()
 }
 
@@ -555,11 +555,12 @@ pub async fn external_import_fetch_import_url(import_url: String) -> Result<Stri
     }
 
     let parsed = Url::parse(import_url).map_err(|err| format!("导入包地址无效: {}", err))?;
-    if !matches!(parsed.scheme(), "https" | "http") {
-        return Err("导入包地址仅支持 http/https".to_string());
+    if !matches!(parsed.scheme(), "https" | "http") || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("导入包地址须为不含用户名和密码的 HTTP 或 HTTPS 地址".to_string());
     }
 
-    let response = reqwest::Client::builder()
+    let mut response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|err| format!("创建网络客户端失败: {}", err))?
@@ -567,22 +568,24 @@ pub async fn external_import_fetch_import_url(import_url: String) -> Result<Stri
         .header(reqwest::header::ACCEPT, "application/json")
         .send()
         .await
-        .map_err(|err| format!("拉取导入包失败: {}", err))?;
+        .map_err(|err| format!("拉取导入包失败: {}", err.without_url()))?;
 
     let status = response.status();
     if !status.is_success() {
         return Err(format!("拉取导入包失败: HTTP {}", status.as_u16()));
     }
 
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|err| format!("读取导入包失败: {}", err))?;
-    if bytes.len() > MAX_IMPORT_BUNDLE_BYTES {
-        return Err("导入包过大".to_string());
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await
+        .map_err(|err| format!("读取导入包失败: {}", err.without_url()))?
+    {
+        if bytes.len() + chunk.len() > MAX_IMPORT_BUNDLE_BYTES {
+            return Err("导入包过大".to_string());
+        }
+        bytes.extend_from_slice(&chunk);
     }
 
-    String::from_utf8(bytes.to_vec()).map_err(|_| "导入包不是有效 UTF-8 文本".to_string())
+    String::from_utf8(bytes).map_err(|_| "导入包不是有效 UTF-8 文本".to_string())
 }
 
 /// 打开指定文件夹（如不存在则创建）

@@ -24,6 +24,16 @@ recordFrontendStage("script_loaded");
 setBootSplashStage("script_loaded");
 void initI18n();
 
+// Hidden macOS WebViews can suspend requestAnimationFrame until the window is shown.
+// Report the React commit itself so a background launch has the same readiness signal.
+function FrontendReady() {
+  React.useLayoutEffect(() => {
+    setBootSplashStage("react_mounted");
+    markFrontendReady("react_mounted");
+  }, []);
+  return null;
+}
+
 void (async () => {
   const { default: App } = await import("./App");
 
@@ -32,6 +42,7 @@ void (async () => {
     throw new Error("Root element not found");
   }
 
+  rootElement.dataset.entryModule = import.meta.url;
   recordFrontendStage("react_mount_start");
   installTauriEventCleanupGuard();
   const disposeScrollbars = installAppScrollbars();
@@ -40,16 +51,12 @@ void (async () => {
     <React.StrictMode>
       <AppRuntimeGuard>
         <AccountAppearanceProvider>
-          <CodexProxyEngineProvider><App /></CodexProxyEngineProvider>
+          <CodexProxyEngineProvider><App /><FrontendReady /></CodexProxyEngineProvider>
         </AccountAppearanceProvider>
       </AppRuntimeGuard>
     </React.StrictMode>,
   );
 
-  window.requestAnimationFrame(() => {
-    setBootSplashStage("react_mounted");
-    markFrontendReady("react_mounted");
-  });
   // Durable preferences hydrate in the background; never block the first render.
   void hydrateUiPreferences();
   subscribeTauriEvent<Parameters<typeof applyDurableUiSnapshot>[0]>('ui-preferences:updated', event => {

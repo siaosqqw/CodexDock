@@ -602,28 +602,9 @@ async fn fetch_remote_account_profile(
     Ok(parse_account_profile_from_check_response(&payload, account))
 }
 
-/// 获取 Codex 数据目录
+/// Official Codex profile, excluding inherited multi-instance environments.
 pub fn get_codex_home() -> PathBuf {
-    if let Some(from_env) = resolve_codex_home_from_env() {
-        return from_env;
-    }
-    dirs::home_dir().expect("无法获取用户主目录").join(".codex")
-}
-
-fn resolve_codex_home_from_env() -> Option<PathBuf> {
-    let raw = std::env::var("CODEX_HOME").ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-
-    // 兼容用户使用 setx / shell 时可能包裹的引号
-    let unquoted = trimmed.trim_matches('"').trim_matches('\'').trim();
-    if unquoted.is_empty() {
-        return None;
-    }
-
-    Some(PathBuf::from(unquoted))
+    crate::modules::data_paths::default_codex_home()
 }
 
 /// 获取官方 auth.json 路径
@@ -909,70 +890,4 @@ fn write_api_key_provider_to_config_toml(
         None,
     )?;
     write_api_provider_to_config_toml(base_dir, &builtin_openai_config)
-}
-
-/// 旧版数据目录（~/Library/Application Support/com.antigravity.cockpit-tools/）
-fn get_old_codex_data_dir() -> PathBuf {
-
-    dirs::data_local_dir()
-        .unwrap_or_else(|| dirs::home_dir().expect("无法获取用户目录"))
-        .join("com.antigravity.cockpit-tools")
-}
-
-/// 将旧目录中的 codex 数据迁移到新目录（一次性，迁移成功后删除旧文件）
-fn migrate_codex_data_if_needed(new_data_dir: &PathBuf) {
-    use crate::modules::data_paths;
-    if data_paths::environment_data_dir().is_none()
-        && !matches!(data_paths::active_custom_data_dir(), Ok(None))
-    {
-        return;
-    }
-
-    let old_dir = get_old_codex_data_dir();
-    if !old_dir.exists() {
-        return;
-    }
-
-    // 迁移 codex_accounts/ 目录
-    let old_accounts_dir = old_dir.join("codex_accounts");
-    let new_accounts_dir = new_data_dir.join("codex_accounts");
-    if old_accounts_dir.exists() && old_accounts_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&old_accounts_dir) {
-            for entry in entries.flatten() {
-                let old_path = entry.path();
-                if !old_path.is_file() {
-                    continue;
-                }
-                if let Some(fname) = old_path.file_name() {
-                    let new_path = new_accounts_dir.join(fname);
-                    if new_path.exists() {
-                        // 新目录已有同名文件，跳过（不覆盖）
-                        continue;
-                    }
-                    match fs::copy(&old_path, &new_path) {
-                        Ok(_) => {
-                            logger::log_info(&format!(
-                                "[Codex Migration] 账号文件迁移成功: {:?}",
-                                fname
-                            ));
-                            let _ = fs::remove_file(&old_path);
-                        }
-                        Err(e) => {
-                            logger::log_warn(&format!(
-                                "[Codex Migration] 账号文件迁移失败: {:?}, error={}",
-                                fname, e
-                            ));
-                        }
-                    }
-                }
-            }
-            // 如果旧目录已空，尝试删除它
-            if fs::read_dir(&old_accounts_dir)
-                .map(|mut d| d.next().is_none())
-                .unwrap_or(false)
-            {
-                let _ = fs::remove_dir(&old_accounts_dir);
-            }
-        }
-    }
 }

@@ -25,8 +25,13 @@ fn native_diagnostic_detail(
     context: NativeDiagnosticContext,
     capture_payloads: bool,
 ) -> CodexLocalAccessRequestDetail {
+    let attempts_truncated = context.attempts_truncated
+        || context.attempts.len() > REQUEST_DIAGNOSTICS_MAX_ATTEMPTS;
     let mut detail = CodexLocalAccessRequestDetail {
         request_id: context.request_id,
+        resend: context.resend,
+        resend_chain: None,
+        availability: context.availability,
         client_identity_captured: context.client_identity_captured,
         client_session_id: context.client_session_id,
         client_thread_id: context.client_thread_id,
@@ -37,14 +42,21 @@ fn native_diagnostic_detail(
         failure_phase: context.failure_phase,
         captured_at_ms: context.started_at_ms,
         connection_recovery: context.connection_recovery.map(|recovery| *recovery),
-        truncated: context.truncated
-            || context.attempts.len() > REQUEST_DIAGNOSTICS_MAX_ATTEMPTS
-            || context.payloads.len() > REQUEST_DIAGNOSTICS_MAX_PAYLOADS,
+        attempts_truncated: Some(attempts_truncated),
+        truncated: context.truncated || attempts_truncated
+            || context.payloads.len() > REQUEST_DIAGNOSTICS_MAX_PAYLOADS
+            || context.payloads.iter().any(|item| item.truncated),
         attempts: context
             .attempts
             .into_iter()
             .take(REQUEST_DIAGNOSTICS_MAX_ATTEMPTS)
             .map(|item| CodexLocalAccessRequestAttempt {
+                first_text_ms: item.first_text_ms,
+                upload_ms: item.upload_ms,
+                upstream_wait_ms: item.upstream_wait_ms,
+                continuation_source: item.continuation_source,
+                checkpoint_state: item.checkpoint_state,
+                workload: item.workload(),
                 account_quota_note: None,
                 client_reasoning: item.client_reasoning,
                 upstream_reasoning: item.upstream_reasoning,
@@ -86,6 +98,10 @@ fn native_diagnostic_detail(
                 upstream_request_bytes: item.upstream_request_bytes,
                 responses_history_rejection: item.responses_history_rejection,
                 overload_retry: item.overload_retry,
+                overload_detected: item.overload_detected,
+                quota_exhausted: item.confirmed_quota_cooldown_recorded,
+                switch_blocked_reason: item.switch_blocked_reason,
+                availability: item.availability,
                 transport: item.transport,
                 started_at_ms: item.started_at_ms,
                 latency_ms: item.latency_ms,
@@ -149,12 +165,15 @@ pub(crate) fn native_rejection_diagnostic(context: NativeDiagnosticContext) -> C
     // Only client correlation and typed unsent-connection metadata cross this path.
     CodexLocalAccessRequestDetail {
         request_id: context.request_id,
+        resend: context.resend,
+        availability: context.availability,
         client_identity_captured: context.client_identity_captured,
         client_session_id: context.client_session_id,
         client_thread_id: context.client_thread_id,
         captured_at_ms: context.started_at_ms,
         failure_phase: context.failure_phase,
         connection_recovery: context.connection_recovery.map(|recovery| *recovery),
+        attempts_truncated: Some(context.attempts_truncated),
         truncated: context.truncated,
         ..Default::default()
     }
@@ -265,9 +284,10 @@ async fn reset_native_scheduler_accounts(
     bridge: &NativeHostBridge,
     selected: &HashSet<String>,
 ) -> Result<(), String> {
+    bridge.refresh_rejected_credentials(selected).await?;
     bridge.cooldowns.lock()
         .map_err(|_| "Account state is unavailable".to_string())?
-        .retain(|key, _| !selected.contains(&key.account));
+        .retain(|key, state| !selected.contains(&key.account) || state.reason == NATIVE_CONFIRMED_QUOTA);
     bridge.bindings.lock().await.remove_accounts(selected);
     if let Ok(mut clients) = bridge.clients.lock() {
         clients.retain_accounts(|account| !selected.contains(account));
@@ -440,7 +460,6 @@ async fn native_management(
             {
                 let mut runtime = gateway_runtime().lock().await;
                 clear_runtime_account_health(&mut runtime, &selected, false);
-                clear_runtime_quota_cooldowns(&mut runtime, &selected);
                 runtime
                     .recovery_suppressed_accounts
                     .retain(|id, _| !existing.contains(id));

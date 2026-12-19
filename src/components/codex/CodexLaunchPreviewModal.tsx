@@ -920,7 +920,7 @@ export function CodexLaunchPreviewModal({
       applyLoadedConfig(saved);
       setRoutingRoutes(normalizedRoutingRoutes);
       setNotice(routingDirty && !stagedRouting
-        ? t("instances.form.modelRouting.savedForNextLaunch", "已保存，下次通过 Cockpit 启动 Codex 时生效；当前会话保持不变。")
+        ? t("instances.form.modelRouting.savedForNextLaunch", "已保存，下次通过 CodexDock 启动 Codex 时生效；当前会话保持不变。")
         :
         t(
           "codex.modelProviders.quickConfig.saveSuccess",
@@ -2510,16 +2510,17 @@ export function CodexLaunchPreviewModal({
                       : t("common.save", "保存")}
                   </button>
                 )}
-                {mode === "account" && (
+                {mode !== "instance" && (
                   <button
                     type="button"
                     className="btn btn-outline"
+                    title={mode === "apiService" ? t("codex.apiService.switchOnlyHint") : undefined}
                     onClick={() => void handleExecute(false)}
                     disabled={configBusy || platformLaunch?.canLaunch === false}
                   >
                     {executing === "switch"
                       ? t("common.loading", "加载中...")
-                      : t("codex.switch", "切换")}
+                      : t("codex.launchPreview.switchOnly")}
                   </button>
                 )}
                 <button
@@ -2531,11 +2532,9 @@ export function CodexLaunchPreviewModal({
                   {mode !== "instance" && <Play size={15} />}
                   {executing !== null
                     ? t("common.loading", "加载中...")
-                    : mode === "account"
-                      ? t("codex.launchPreview.switchAndStart")
-                      : mode === "apiService"
-                        ? t("codex.localAccess.activateAction", "启动 API 服务")
-                        : t("codex.launchPreview.startInstance")}
+                    : mode === "instance"
+                      ? t("codex.launchPreview.startInstance")
+                      : t("codex.launchPreview.switchAndStart")}
                 </button>
                 </>}
               </div>

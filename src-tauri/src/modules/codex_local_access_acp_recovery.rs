@@ -332,8 +332,7 @@ mod acp_migration_tests {
                 .env("HOME", &root)
                 .env("USERPROFILE", &root)
                 .env("CODEX_HOME", root.join(".codex"))
-                .env("COCKPIT_TOOLS_TEST_DATA_DIR", root.join(".cockpit_tools"))
-                .env("COCKPIT_TOOLS_DATA_DIR", root.join(".cockpit_tools"))
+                .env("CODEX_DESK_DATA_DIR", root.join(".codex_desk"))
                 .output()
                 .unwrap();
             assert!(

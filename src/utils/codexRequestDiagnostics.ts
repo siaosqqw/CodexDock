@@ -1,4 +1,5 @@
 import type { CodexAuthorizationFallbackTrace, CodexLocalAccessRequestDetail, CodexLocalAccessRequestPayload, CodexServiceTierAdaptation } from '../types/codexLocalAccess';
+import { isClientInterruption } from './codexRequestOutcome';
 
 /** Only explicit gateway evidence establishes an adaptation, not response tier or route. */
 export function recordedServiceTierAdaptation(value?: CodexServiceTierAdaptation | null): CodexServiceTierAdaptation | null {
@@ -72,6 +73,14 @@ export function requestDiagnosticPhaseKey(phase: string | null | undefined): str
   return `codex.requestDiagnostics.phases.${normalized || 'unknown'}`;
 }
 
+export function requestDiagnosticPhaseLabel(phase: string, translate: (key: string) => string, code?: string | null): string {
+  // Earlier gateways recorded both write directions under the generic upstream stage.
+  if (phase === 'upstream' && (code === 'websocket_send_timeout' || code === 'websocket_send_failed')) return 'WebSocket 写入';
+  if (phase === 'stream_open') return '等待上游首帧';
+  if (phase === 'upstream_write') return '向上游写入';
+  return translate(requestDiagnosticPhaseKey(phase));
+}
+
 /** Classify recorded stages, never an error code shared by local and upstream errors. */
 export function requestDiagnosticErrorSource(detail: CodexLocalAccessRequestDetail | null): string {
   const phase = detail?.failurePhase;
@@ -80,7 +89,7 @@ export function requestDiagnosticErrorSource(detail: CodexLocalAccessRequestDeta
   // selection. Only the explicit response stage is evidence of an upstream reply.
   if (phase === 'upstream_response') return 'upstream';
   if (phase === 'client_canceled' || phase === 'client_cancelled' || phase === 'downstream' || phase === 'downstream_delivery') return 'client';
-  if (phase && ['dial', 'upstream_connect', 'stream_read', 'stream_idle', 'total_timeout', 'stream_incomplete'].includes(phase)) return 'transport';
+  if (phase && ['dial', 'upstream_connect', 'stream_open', 'upstream_write', 'stream_read', 'stream_idle', 'total_timeout', 'stream_incomplete'].includes(phase)) return 'transport';
   return 'unknown';
 }
 
@@ -113,7 +122,7 @@ export function requestTimeoutDiagnostic(
 ): { kind: RequestTimeoutKind; seconds?: number; field?: RequestTimeoutField; largeRequestSize?: string } | null {
   if (event.success) return null;
   const message = (event.errorMessage ?? '').toLowerCase();
-  if (event.httpStatus === 499 || event.failurePhase === 'client_canceled' || event.errorCategory === 'client_canceled'
+  if (isClientInterruption(event)
     || /downstream_client_closed|stream_client_gone|client canceled|client disconnected/.test(message)) {
     return { kind: 'canceled' };
   }

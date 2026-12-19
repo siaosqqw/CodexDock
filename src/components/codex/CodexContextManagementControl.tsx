@@ -107,7 +107,7 @@ export function CodexContextManagementControl({
 
   const description = t(
     'settings.general.codexContextManagementDesc',
-    '默认关闭。仅写入当前官方 Codex 配置的实验性上下文管理开关，完全重启 Codex 后生效；不修改上下文窗口、压缩阈值或 API 服务。',
+    '默认关闭。只修改所选 Codex 实例的实验性上下文管理开关，重启该实例后生效。上下文窗口、压缩阈值和 API 服务保持原样。',
   );
   const status = error || (saving ? t('common.saving', '保存中...') : notice);
 

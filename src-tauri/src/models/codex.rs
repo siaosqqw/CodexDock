@@ -197,6 +197,15 @@ pub struct CodexApiModelMapping {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CodexAccount {
     pub id: String,
+    /// Display-only local representative. Imported data must never supply it.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(crate) desk_identity_id: Option<String>,
+    /// Set only on request-local copies by the verified service identity index.
+    #[serde(skip)]
+    pub(crate) desk_quota_members: Option<std::sync::Arc<[String]>>,
+    /// The protected OAuth profile may be outside the service pool.
+    #[serde(skip)]
+    pub(crate) desk_reserve_owner: Option<String>,
     pub email: String,
     #[serde(default)]
     pub auth_mode: CodexAuthMode,
@@ -475,6 +484,79 @@ pub struct CodexQuota {
     pub raw_data: Option<serde_json::Value>,
 }
 
+impl CodexQuota {
+    // Usage is timestamped in seconds. Keep a complete observation per window
+    // so the quota gate, the precise reserve check and the UI agree.
+    pub(crate) fn merge_simultaneous(&mut self, other: &Self, now: i64) {
+        // A simultaneous Team spending cap takes precedence over evidence of
+        // available overage credits. Retain each rate window independently.
+        let capped = |quota: &Self| quota.raw_data.as_ref().is_some_and(|raw| {
+            matches!(raw.get("plan_type").and_then(serde_json::Value::as_str), Some("team" | "business"))
+                && ["/spend_control/reached", "/credits/overage_limit_reached"].iter()
+                    .any(|path| raw.pointer(path).and_then(serde_json::Value::as_bool) == Some(true))
+        });
+        if capped(other) && !capped(self) {
+            let mut base = other.clone();
+            base.merge_simultaneous(self, now);
+            *self = base;
+            return;
+        }
+        let window = |quota: &Self, primary: bool| {
+            let (flag, remaining, reset) = if primary {
+                (quota.hourly_window_present, quota.hourly_percentage, quota.hourly_reset_time)
+            } else {
+                (quota.weekly_window_present, quota.weekly_percentage, quota.weekly_reset_time)
+            };
+            let legacy = quota.hourly_window_present.is_none() && quota.weekly_window_present.is_none();
+            let present = legacy || flag == Some(true);
+            let end = reset.filter(|at| *at > 0).unwrap_or(i64::MAX);
+            (present && end > now, present, std::cmp::Reverse(remaining), end)
+        };
+        // Resolve both before writing either presence flag: legacy snapshots
+        // with neither flag set describe two windows.
+        let select = |primary| {
+            let left = window(self, primary);
+            let right = window(other, primary);
+            (right > left, left.1 || right.1)
+        };
+        let (hourly, has_hourly) = select(true);
+        let (weekly, has_weekly) = select(false);
+        self.hourly_window_present = Some(has_hourly);
+        self.weekly_window_present = Some(has_weekly);
+        if hourly {
+            self.hourly_percentage = other.hourly_percentage;
+            self.hourly_reset_time = other.hourly_reset_time;
+            self.hourly_window_minutes = other.hourly_window_minutes;
+        }
+        if weekly {
+            self.weekly_percentage = other.weekly_percentage;
+            self.weekly_reset_time = other.weekly_reset_time;
+            self.weekly_window_minutes = other.weekly_window_minutes;
+        }
+        for (replace, name) in [(hourly, "primary_window"), (weekly, "secondary_window")] {
+            if !replace {
+                continue;
+            }
+            if let Some(raw) = other.raw_data.as_ref().and_then(|data| data.get("rate_limit"))
+                .and_then(|limit| limit.get(name))
+            {
+                let data = self.raw_data.get_or_insert_with(|| serde_json::json!({}));
+                if let Some(object) = data.as_object_mut() {
+                    if let Some(windows) = object.get_mut("rate_limit").and_then(serde_json::Value::as_object_mut) {
+                        windows.insert(name.to_owned(), raw.clone());
+                    } else {
+                        object.insert("rate_limit".to_owned(), serde_json::json!({ (name): raw }));
+                    }
+                }
+            } else if let Some(limit) = self.raw_data.as_mut().and_then(|data| data.get_mut("rate_limit"))
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                limit.remove(name);
+            }
+        }
+    }
+}
+
 /// Codex 主动重置次数明细
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CodexResetCredit {
@@ -684,6 +766,9 @@ impl CodexAccount {
         Self {
         last_switched_at: None,
             id,
+            desk_identity_id: None,
+            desk_quota_members: None,
+            desk_reserve_owner: None,
             email,
             auth_mode: CodexAuthMode::OAuth,
             openai_api_key: None,

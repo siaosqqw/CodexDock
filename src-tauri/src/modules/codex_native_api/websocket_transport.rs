@@ -90,7 +90,7 @@ pub(super) async fn open_with_retries(
 ) -> Result<Transport, ServiceError> {
     history.begin(prepared);
     if passthrough(state, caller, prepared).await? {
-        match open_response(state, prepared, tracker, policy, deadline, retries).await {
+        match open_response(state, prepared, tracker, policy, deadline, history, retries).await {
             Ok((socket, initial, identity, opening_retries)) => {
                 history.begin(prepared);
                 let (sink, source) = socket.split();

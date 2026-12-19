@@ -80,6 +80,13 @@ pub async fn import_from_files(file_paths: Vec<String>) -> Result<CodexFileImpor
             }
         };
 
+        if is_web_session_import(&parsed)
+            || parsed.as_array().is_some_and(|items| items.iter().any(is_web_session_import))
+        {
+            fallback_files.push((content, filename_label, auth_file_plan_type));
+            continue;
+        }
+
         let before_count = candidates.len();
         match &parsed {
             serde_json::Value::Object(_) => {
@@ -131,6 +138,11 @@ pub async fn import_from_files(file_paths: Vec<String>) -> Result<CodexFileImpor
 
     let mut imported = Vec::new();
     let mut failed: Vec<CodexFileImportFailure> = Vec::new();
+    let candidates = unique_import_rows(candidates, |(tokens, hint, _, _)| {
+        // 无法预览的旧格式条目由下方逐条导入返回原有错误。
+        Ok(preview_account_from_full_tokens(tokens.clone(), hint.clone(), None, Default::default())
+            .ok().map(|account| (account, false)))
+    })?;
     let total = candidates.len() + fallback_files.len();
     let mut progress_index = 0usize;
 
@@ -148,7 +160,7 @@ pub async fn import_from_files(file_paths: Vec<String>) -> Result<CodexFileImpor
             );
         }
 
-        match upsert_account_with_hints(tokens, account_id_hint, None) {
+        match upsert_account_with_import_hints(tokens, account_id_hint, None, None, false) {
             Ok(mut account) => {
                 if apply_auth_file_plan_type(&mut account, auth_file_plan_type) {
                     save_account(&account)?;
@@ -226,6 +238,7 @@ pub async fn import_from_files(file_paths: Vec<String>) -> Result<CodexFileImpor
         }
     }
 
+    let imported = unique_imported_accounts(imported);
     logger::log_info(&format!(
         "Codex 文件导入完成，成功 {} 个，失败 {} 个",
         imported.len(),

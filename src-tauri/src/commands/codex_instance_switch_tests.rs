@@ -19,9 +19,8 @@ fn isolated_profile(test_name: &str) -> Option<PathBuf> {
         let result = child
             .arg(test_name)
             .env(CHILD, root.path())
-            .env("COCKPIT_TOOLS_TEST_DATA_DIR", root.path())
-            .env("COCKPIT_TOOLS_DATA_DIR", root.path())
-            .env("CODEX_HOME", root.path().join("default"))
+            .env("CODEX_DESK_DATA_DIR", root.path())
+            .env("CODEX_HOME", root.path().join(".codex"))
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&result.stdout);
@@ -34,8 +33,23 @@ fn isolated_profile(test_name: &str) -> Option<PathBuf> {
     };
     let root = PathBuf::from(path);
     assert_eq!(modules::account::get_data_dir().unwrap(), root);
-    assert_eq!(codex_account::get_codex_home(), root.join("default"));
+    assert_eq!(codex_account::get_codex_home(), root.join(".codex"));
     Some(root)
+}
+
+#[test]
+fn desk_default_status_does_not_migrate_the_official_model() {
+    let Some(root) = isolated_profile("desk_default_status_does_not_migrate_the_official_model") else {
+        return;
+    };
+    let home = root.join(".codex");
+    fs::create_dir_all(&home).unwrap();
+    let file = home.join("config.toml");
+    let text = "\u{feff}model = 'gpt-5.5'\n";
+    fs::write(&file, text).unwrap();
+    codex_account::read_quick_config_from_config_toml(&home).unwrap();
+    crate::modules::codex_speed::get_app_speed_config_for_dir(&home).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
 }
 
 #[tokio::test]
@@ -43,7 +57,7 @@ async fn stopped_api_service_cannot_launch_with_restored_login() {
     let Some(root) = isolated_profile("stopped_api_service_cannot_launch_with_restored_login") else {
         return;
     };
-    let profile = root.join("default");
+    let profile = root.join(".codex");
     fs::create_dir_all(&profile).unwrap();
     let original = br#"{"OPENAI_API_KEY":"restored-previous-key"}"#;
     fs::write(profile.join("auth.json"), original).unwrap();
@@ -168,7 +182,7 @@ async fn switch_binding_tracks_profile_before_process_confirmation() {
     // A worker writing another instance must never mark this operation as committed.
     let home = root.join("managed");
     let writer = home.clone();
-    let (result, changed) = codex_account::observe_switch_auth_write(&root.join("default"), async move {
+    let (result, changed) = codex_account::observe_switch_auth_write(&root.join(".codex"), async move {
         codex_account::spawn_profile_write(move || {
             codex_account::write_prepared_account_bundle_to_dir(&writer, &account)
         }).await.unwrap()
@@ -208,13 +222,13 @@ fn first_quick_cli_start_needs_no_existing_default_profile() {
         launch_mode: Some(InstanceLaunchMode::Cli),
         app_speed: None,
     });
-    assert!(!root.join("default").exists());
+    assert!(!root.join(".codex").exists());
     assert!(create("full-copy", "copy").is_err());
     let first = create("first-cli", "cliConfig").unwrap();
     assert_eq!(first.launch_mode, InstanceLaunchMode::Cli);
     assert!(!root.join("first-cli/config.toml").exists());
     let content = "model = \"fixture\"";
-    fs::write(root.join("default/config.toml"), content).unwrap();
+    fs::write(root.join(".codex/config.toml"), content).unwrap();
     create("second-cli", "cliConfig").unwrap();
     assert_eq!(fs::read_to_string(root.join("second-cli/config.toml")).unwrap(), content);
 }
@@ -224,7 +238,7 @@ async fn reimport_does_not_replace_a_rebound_default_profile() {
     let Some(root) = isolated_profile("reimport_does_not_replace_a_rebound_default_profile") else {
         return;
     };
-    let home = root.join("default");
+    let home = root.join(".codex");
     fs::create_dir_all(&home).unwrap();
     let make_account = |id: &str| CodexAccount::new_api_key(
         id.to_owned(), format!("{id}@example.invalid"), format!("fixture-key-{id}"),

@@ -14,6 +14,7 @@ export type ExternalProviderImportPayload = {
   activate: boolean;
   source?: string | null;
   rawUrl?: string | null;
+  onFinished?: () => void;
 };
 
 type RawExternalProviderImportPayload = {
@@ -193,16 +194,6 @@ export function normalizeExternalProviderImportPayload(
   const page =
     providerId === 'antigravity' ? 'overview' : resolvePage(providerId, payload.page);
 
-  console.info('[ExternalImport][Utils] payload 归一化结果', {
-    providerId,
-    page,
-    autoImport: parseBooleanLike(payload.autoImport ?? payload.autoSubmit),
-    tokenLength: token.length,
-    hasImportUrl: Boolean(importUrl),
-    apiBaseUrl: apiBaseUrl ?? null,
-    minAppVersion,
-  });
-
   return {
     providerId,
     page,
@@ -217,49 +208,49 @@ export function normalizeExternalProviderImportPayload(
   };
 }
 
+export function externalImportOrigin(raw: string): string {
+  const url = URL.parse(raw);
+  if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error('导入地址须为不含用户名和密码的 HTTP 或 HTTPS 地址');
+  }
+  return url.origin;
+}
+
+export function codexImportConfirmation(items: unknown[], activate: boolean): string {
+  const origins = new Set<string>();
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('导入包包含无效的账号记录');
+    const url = ('base_url' in item && readString(item.base_url))
+      || ('api_base_url' in item && readString(item.api_base_url))
+      || ('apiBaseUrl' in item && readString(item.apiBaseUrl));
+    origins.add(url ? externalImportOrigin(url) : '未指定自定义 API 地址');
+  }
+  return [
+    `外部链接请求导入 ${items.length} 条 Codex 账号记录。请只导入可信来源的账号。`,
+    `API 目标：${[...origins].join('、')}`,
+    activate
+      ? '导入后将把本机官方 Codex 默认实例切至最后一个成功导入的账号，可能重启该实例。'
+      : '仅导入，不切换当前账号。',
+    '已开启自动同步时，导入的账号也会加入 API 服务。',
+  ].join('\n\n');
+}
+
 export function queueExternalProviderImport(payload: ExternalProviderImportPayload): void {
-  console.info('[ExternalImport][Utils] 写入队列', {
-    providerId: payload.providerId,
-    page: payload.page,
-    autoImport: payload.autoImport,
-    tokenLength: payload.token.length,
-    apiBaseUrl: payload.apiBaseUrl ?? null,
-    minAppVersion: payload.minAppVersion ?? null,
-  });
   pendingExternalProviderImport = payload;
 }
 
 export function consumeQueuedExternalProviderImportForPlatform(
   platformId: PlatformId,
 ): ExternalProviderImportPayload | null {
-  if (!pendingExternalProviderImport) {
-    console.info('[ExternalImport][Utils] 消费队列: 当前为空', { platformId });
-    return null;
-  }
-  if (pendingExternalProviderImport.providerId !== platformId) {
-    console.info('[ExternalImport][Utils] 消费队列: 平台不匹配', {
-      platformId,
-      queuedProviderId: pendingExternalProviderImport.providerId,
-    });
-    return null;
-  }
+  if (pendingExternalProviderImport?.providerId !== platformId) return null;
   const payload = pendingExternalProviderImport;
   pendingExternalProviderImport = null;
-  console.info('[ExternalImport][Utils] 消费队列成功', {
-    platformId,
-    page: payload.page,
-    autoImport: payload.autoImport,
-    tokenLength: payload.token.length,
-    apiBaseUrl: payload.apiBaseUrl ?? null,
-  });
   return payload;
 }
 
-export function dispatchExternalProviderImportEvent(payload: ExternalProviderImportPayload): void {
-  queueExternalProviderImport(payload);
-  window.dispatchEvent(
-    new CustomEvent<ExternalProviderImportPayload>(EXTERNAL_PROVIDER_IMPORT_EVENT, {
-      detail: payload,
-    }),
-  );
+export function dispatchExternalProviderImportEvent(payload: ExternalProviderImportPayload): Promise<void> {
+  return new Promise(resolve => {
+    queueExternalProviderImport({ ...payload, onFinished: resolve });
+    window.dispatchEvent(new Event(EXTERNAL_PROVIDER_IMPORT_EVENT));
+  });
 }

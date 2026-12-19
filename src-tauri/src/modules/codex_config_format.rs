@@ -198,6 +198,15 @@ fn recover_invalid_codex_config(
     Ok((Document::new(), true))
 }
 
+/// Status and preview reads must not repair or quarantine a user's live file.
+pub(crate) fn read_codex_config_doc(path: &Path) -> Result<Document, String> {
+    match read_codex_config_file_text(path)? {
+        Some((text, _)) => read_codex_config_doc_from_str(&text)
+            .map_err(|_| format!("无法解析 Codex 配置文件 {}", path.display())),
+        None => Ok(Document::new()),
+    }
+}
+
 pub fn load_codex_config_doc(path: &Path) -> Result<Document, String> {
     Ok(repair_codex_config_toml_file(path)?.0)
 }

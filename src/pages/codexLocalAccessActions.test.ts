@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import { activateCodexLocalAccess } from '../services/codexLocalAccessService';
 import { invalidateCodexModelProviderCache, syncImportedCodexModelProviders } from '../services/codexModelProviderService';
 import {
   filterCodexLocalAccessAccountIds,
@@ -12,6 +13,12 @@ import {
   resolveImportedCodexAccountIdsForLocalAccess,
 } from '../utils/codexLocalAccessAccounts.ts';
 import type { CodexAccount } from '../types/codex';
+import { buildCodexLocalImportInstanceOptions } from '../utils/codexLocalImportInstances';
+import { isCodexLaunchUnconfirmed } from '../utils/codexLaunchConfirmation';
+import { prepareCodexServiceJoins } from '../utils/codexServiceJoin';
+import { canChooseCodexServiceAuthorization } from '../utils/codexAccountServiceNavigation';
+import { accountServiceSourceId, defaultServiceRemovalIds } from './codexAccountServiceStatus';
+import { poolImpact } from '../components/codex/codexPoolInsightsModel';
 import { parseCodexSwitchAuthFailure } from '../utils/codexSwitchAuthFailure';
 
 // Exercise the production handlers without mounting their unrelated page UI.
@@ -41,29 +48,36 @@ function handler(file: string, name: string, context: Record<string, unknown>) {
   return vm.runInNewContext(compiled, context) as (...args: unknown[]) => Promise<unknown>;
 }
 
-function harness(file: string, name: string, enabled: boolean, confirmResult = true) {
-  const calls: { enabled: boolean[]; activate: unknown[]; confirm: string[]; busy: boolean[]; resetTestChat: number } = {
+function harness(file: string, name: string, enabled: boolean, confirmResult = true, firstError?: Error) {
+  const calls: { enabled: boolean[]; activate: [string | null, boolean][]; confirm: string[]; busy: boolean[]; resetTestChat: number } = {
     enabled: [], activate: [], confirm: [], busy: [], resetTestChat: 0,
   };
   const next = { collection: { enabled: !enabled } };
+  const notifications: unknown[] = [];
   const state: { value: unknown } = { value: null };
   const messages: string[] = [];
   const errors: string[] = [];
+  const retries: (() => Promise<void>)[] = [];
   const context = {
     DEFAULT_CODEX_INSTANCE_ID: "__default__",
     collection: { enabled }, localAccessCollection: { enabled },
     mountedRef: { current: true },
+    stateRequestSeqRef: { current: 0 },
     t: (key: string, options?: { error?: string }) => [key, options?.error].filter(Boolean).join(' '),
     console: { info() {}, error() {} }, performance: { now: () => 0 },
     confirmDialog: async (message: string) => { calls.confirm.push(message); return confirmResult; },
     codexLocalAccessService: {
       setCodexLocalAccessEnabled: async (value: boolean) => { calls.enabled.push(value); return next; },
-      activateCodexLocalAccess: async (instanceId?: unknown) => { calls.activate.push(instanceId); return next; },
+      activateCodexLocalAccess: async (instanceId: string | null, launchAfterSwitch: boolean) => {
+        calls.activate.push([instanceId, launchAfterSwitch]);
+        if (firstError && calls.activate.length === 1) throw firstError;
+        return next;
+      },
     },
     setState: (value: unknown) => { state.value = value; },
     setLocalAccessState: (value: unknown) => { state.value = value; },
     setLocalAccessSaving: (value: boolean) => calls.busy.push(value),
-    setLocalAccessStarting: (value: boolean) => calls.busy.push(value),
+    notifyApiLaunchResult: (value: unknown) => notifications.push(value),
     setActivating: (value: boolean) => calls.busy.push(value),
     setLocalAccessLaunchCurrent() {},
     setMessage({ text }: { text: string }) { messages.push(text); },
@@ -72,10 +86,34 @@ function harness(file: string, name: string, enabled: boolean, confirmResult = t
     resetTestChat: () => { calls.resetTestChat += 1; },
     fetchCurrentAccount: async () => {}, refreshApiServiceCurrent: async () => {},
     runAction: async (action: () => Promise<void>) => { await action(); return true; },
-    presentWindowsOperationError: () => false,
+    isCodexLaunchUnconfirmed,
+    presentWindowsOperationError: ({ retry }: { retry: () => Promise<void> }) => {
+      retries.push(retry);
+      return true;
+    },
   };
-  return { action: handler(file, name, context), calls, state, next, messages, errors, t: context.t };
+  return { action: handler(file, name, context), calls, state, next, messages, errors, retries, context, notifications };
 }
+
+test('local import reads the official default directly and prompts only for actual additional instances', async () => {
+  const instances = [{ id: '__default__', isDefault: true, name: '', userDataDir: '/fixture/.codex' }];
+  const imported: string[] = [];
+  const selected: string[] = [];
+  const openImport = handler('./useCodexAccountsAccessController.tsx', 'handleImportFromLocal', {
+    page: { setAddStatus() {}, setAddMessage() {} }, t: (key: string) => key,
+    codexInstanceStore: { refreshInstances: async () => instances },
+    buildCodexLocalImportInstanceOptions, setLocalImportError() {},
+    setLocalImportInstances: (options: { id: string }[]) => selected.push(...options.map(({ id }) => id)),
+    importCodexLocalAccountDirectly: async (id: string) => imported.push(id),
+  });
+  await openImport();
+  assert.deepEqual(imported, ['__default__']);
+  assert.deepEqual(selected, []);
+  instances.unshift({ id: 'other', isDefault: false, name: 'Other', userDataDir: '/fixture/other' });
+  await openImport();
+  assert.deepEqual(imported, ['__default__']);
+  assert.deepEqual(selected, ['__default__', 'other']);
+});
 
 test('Codex imports skip unrelated provider storage and continue API sync on provider errors', async (test) => {
   Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
@@ -149,45 +187,54 @@ test('Codex imports skip unrelated provider storage and continue API sync on pro
   assert.deepEqual(notified, ['import', 'import', 'import']);
 });
 
-for (const [file, toggleName, activateName] of [
-  ['./useCodexAccountsLocalAccessController.tsx', 'handleToggleLocalAccessEnabled', 'handleActivateLocalAccess'],
-  ['./CodexApiServicePage.tsx', 'handleToggleEnabled', 'handleActivateService'],
-]) {
-  test(`${file}: enabling and disabling call the service without the retired risk prompt`, async () => {
-    for (const enabled of [false, true]) {
-      const h = harness(file, toggleName, enabled, false);
-      await h.action();
-      assert.deepEqual(h.calls.enabled, [!enabled]);
-      assert.deepEqual(h.calls.confirm, []);
-      assert.equal(h.state.value, h.next);
-      assert.equal(h.calls.resetTestChat, file === './CodexApiServicePage.tsx' && enabled ? 1 : 0);
-    }
-  });
-
-  test(`${file}: activating an enabled service proceeds without risk acknowledgement`, async () => {
-    const h = harness(file, activateName, true, false);
-    await h.action({ instanceId: 'instance-a' });
-    assert.equal(h.calls.activate.length, 1);
+test('API service enables and disables without the retired risk prompt', async () => {
+  for (const enabled of [false, true]) {
+    const h = harness('./CodexApiServicePage.tsx', 'handleToggleEnabled', enabled, false);
+    await h.action();
+    assert.deepEqual(h.calls.enabled, [!enabled]);
     assert.deepEqual(h.calls.confirm, []);
     assert.equal(h.state.value, h.next);
-    assert.deepEqual(h.calls.busy, [true, false]);
+    assert.equal(h.calls.resetTestChat, enabled ? 1 : 0);
+  }
+});
+
+for (const [file, activateName] of [
+  ['./useCodexAccountsLocalAccessController.tsx', 'handleActivateLocalAccess'],
+  ['./CodexApiServicePage.tsx', 'handleActivateService'],
+]) {
+  const target = file === './CodexApiServicePage.tsx' ? null : 'instance-a';
+  const activation = (launchAfterSwitch: boolean) =>
+    target === null ? launchAfterSwitch : { instanceId: target, launchAfterSwitch };
+
+  test(`${file}: an enabled service honors launch and switch-only without another prompt`, async () => {
+    for (const launch of [false, true]) {
+      const h = harness(file, activateName, true, false);
+      await h.action(activation(launch));
+      assert.deepEqual(h.calls.activate, [[target, launch]]);
+      assert.deepEqual(h.calls.confirm, []);
+      assert.equal(h.state.value, h.next);
+      if (target === null) assert.deepEqual(h.calls.busy, [true, false]);
+      else assert.deepEqual(h.notifications, [h.next]);
+    }
   });
 
   test(`${file}: declining enable-and-switch still prevents activation`, async () => {
     const h = harness(file, activateName, false, false);
-    await h.action();
+    await h.action(activation(true));
     assert.deepEqual(h.calls.confirm, ['codex.localAccess.enableBeforeActivateMessage']);
     assert.deepEqual(h.calls.activate, []);
     assert.deepEqual(h.calls.busy, []);
+    assert.deepEqual(h.notifications, []);
   });
 
   test(`${file}: accepting enable-and-switch activates without a second prompt`, async () => {
     const h = harness(file, activateName, false);
-    await h.action();
+    await h.action(activation(false));
     assert.deepEqual(h.calls.confirm, ['codex.localAccess.enableBeforeActivateMessage']);
-    assert.equal(h.calls.activate.length, 1);
+    assert.deepEqual(h.calls.activate, [[target, false]]);
     assert.equal(h.state.value, h.next);
-    assert.deepEqual(h.calls.busy, [true, false]);
+    if (target === null) assert.deepEqual(h.calls.busy, [true, false]);
+    else assert.deepEqual(h.notifications, [h.next]);
   });
 }
 
@@ -249,29 +296,74 @@ test('a platform card adds the source member without requiring a Codex account r
     const messages: string[] = [];
     const state = { collection: { accountIds: [member] } };
     let applied: unknown;
-    const add = handler('./useCodexAccountsLocalAccessController.tsx', 'handleAddLocalAccessAccount', {
-      accounts: [], addingLocalAccessAccountId: null,
+    const local = { id: 'saved-link', api_credential_kind: platform + '_acp', api_credential_ref: 'source' };
+    const add = handler('./useCodexAccountsLocalAccessController.tsx', 'addToDefaultPool', {
+      accountServiceSourceId, prepareCodexServiceJoins, canChooseCodexServiceAuthorization,
+      serviceAccounts: new Map([[member, { id: member, auth_mode: 'apikey' }]]),
+      localAccessAccountIdSet: new Set(), addingLocalAccessAccountId: null,
       setAddingLocalAccessAccountId: (id: string | null) => progress.push(id),
       codexLocalAccessService: {
         appendCodexLocalAccessAccounts: async (ids: string[]) => {
           requested.push(Array.from(ids));
-          return { state };
+          return { state, skippedAccounts: [] };
         },
       },
-      setLocalAccessState: (next: unknown) => { applied = next; },
-      ensureLocalAccessEntryVisible: async () => {},
+      applyAccountServiceState: (next: unknown) => { applied = next; },
       Event,
       window: { dispatchEvent: (event: Event) => events.push(event.type) },
       setMessage: (message: { text: string }) => messages.push(message.text),
       t: (key: string) => key,
     });
-    await add(member);
+    await add([local]);
     assert.deepEqual(requested, [[member]]);
-    assert.deepEqual(progress, [member, null]);
+    assert.deepEqual(progress, [local.id, null]);
     assert.equal(applied, state);
     assert.deepEqual(events, ['codex-local-access-state-updated']);
-    assert.deepEqual(messages, ['codex.localAccess.saveSuccess']);
+    assert.deepEqual(messages, ['已将 1 个账号加入默认池']);
   }
+});
+
+test('removing selected members respects filtered endpoints, warns about independent routes and supports cancel', async () => {
+  const account = { id: 'local' };
+  const rows = new Map([[account.id, { endpoints: ['local', 'direct'] }]]);
+  const state = { collection: { accountIds: ['official', 'other'] } };
+  const removed: string[][] = [];
+  const messages: string[] = [];
+  const warnings: string[] = [];
+  let confirmed = false;
+  let applied: unknown;
+  const remove = handler('./useCodexAccountsLocalAccessController.tsx', 'removeFromDefaultPool', {
+    accountServiceSourceId, defaultServiceRemovalIds, poolImpact, addingLocalAccessAccountId: null,
+    localAccessAccountIdSet: new Set(['local', 'official', 'other']),
+    accountServiceMembership: { defaultBySource: new Map([[account.id, ['local', 'official']]]) },
+    localAccessCollection: {
+      accountIds: ['local', 'official', 'other'], accountPools: [{ id: 'named', accountIds: ['local'] }],
+      apiKeys: [{ id: 'default', label: 'private-key-label', inheritAccountPool: true, allowedModels: ['private-model'] }],
+      accountModelRules: [], excludedModels: [], pausedAccountIds: [],
+    },
+    maskAccountText: (text: string) => text.replace('private', '***'),
+    resolvePresentation: () => ({ displayName: 'private-account' }),
+    confirmDialog: (warning: string) => { warnings.push(warning); return confirmed; },
+    codexLocalAccessService: {
+      removeCodexLocalAccessAccounts: (ids: string[]) => { removed.push(Array.from(ids)); return state; },
+    },
+    setAddingLocalAccessAccountId() {}, applyAccountServiceState: (next: unknown) => { applied = next; },
+    setMessage: (message: { text: string }) => messages.push(message.text), Event, window: { dispatchEvent() {} },
+  });
+  await remove([account], rows);
+  assert.equal(removed.length, 0);
+  assert.equal(messages.length, 0);
+  assert.match(warnings[0], /本机账号会保留/);
+  assert.match(warnings[0], /独立命名池/);
+  assert.doesNotMatch(warnings[0], /private/);
+  assert.match(warnings[0], /-account/);
+  assert.match(warnings[0], /-key-label/);
+  assert.match(warnings[0], /-model/);
+  confirmed = true;
+  await remove([account], rows);
+  assert.deepEqual(removed, [['local']]);
+  assert.equal(applied, state);
+  assert.match(messages[0], /独立授权仍保留/);
 });
 
 test('saving affinity during a partial read keeps saved members and routing, but never adds unknown accounts', async () => {
@@ -288,7 +380,12 @@ test('saving affinity during a partial read keeps saved members and routing, but
     saveCodexLocalAccessAccounts: async (...args: unknown[]) => requests.push(args),
   });
   const t = (key: string) => key;
+  let preview: string | undefined;
   const submit = handler('../components/CodexLocalAccessModal.tsx', 'handleSaveMembers', {
+    get filteredMembers() { return filterCodexLocalAccessAccountIds([...selected], accounts, collection); },
+    get removalKey() { return selected.has('b') ? null : 'remove-b'; },
+    get reviewingRemoval() { return preview === 'remove-b'; },
+    setRemovalPreview: (value: string) => { preview = value; },
     accountsLoaded: true, memberSaveInFlight: { current: false }, memberSaveEpoch: { current: 1 },
     setError: (error: string) => { if (error) errors.push(error); },
     setNotice() {}, setSessionAffinityTtlError() {}, setMemberSavePending() {}, onClose() {},
@@ -305,6 +402,9 @@ test('saving affinity during a partial read keeps saved members and routing, but
   assert.equal(requests[0][8], 'off');
   selected.delete('b');
   await submit();
+  assert.equal(preview, 'remove-b');
+  assert.equal(requests.length, 1);
+  await submit();
   assert.deepEqual(requests[1][0], ['a', 'paused']);
   selected.add('unknown');
   await submit();
@@ -312,7 +412,7 @@ test('saving affinity during a partial read keeps saved members and routing, but
   assert.equal(requests.length, 2);
 });
 
-test('both member entry points save selected Free accounts regardless of the legacy flag', async () => {
+test('member selection preserves selected Free accounts regardless of the legacy flag', async () => {
   const memberIds = ['codex-member', 'antigravity-oauth:existing', 'antigravity-oauth:new', 'codex-free', 'workbuddy-oauth:free'];
   const accounts = [
     ...memberIds.slice(0, 3).map((id) => ({ id, auth_mode: 'apikey' })),
@@ -339,29 +439,31 @@ test('both member entry points save selected Free accounts regardless of the leg
       return savedState;
     },
   });
-  const applied: unknown[] = [];
-  const handlers = {
-    accounts, collection, saveCodexApiServiceMembers,
-    localAccessMemberAccounts: accounts, localAccessCollection: collection,
-    setLocalAccessSaving() {}, setMessage() {}, fetchAccounts: async () => {},
-    setLocalAccessState: (next: unknown) => applied.push(next),
-    setState: (next: unknown) => applied.push(next),
-    t: (key: string) => key,
-  };
-  const card = handler('./useCodexAccountsLocalAccessController.tsx', 'handleSaveLocalAccessAccounts', handlers);
-  const page = handler('./CodexApiServicePage.tsx', 'saveMembers', handlers);
-  await card(memberIds, options);
-  await page(
-    memberIds, options.backupAccountIds, options.preferredAccountIds,
-    options.imageGenerationAccountPolicies, options.officialAccountBindings,
-    options.sessionAffinity, options.sessionAffinityTtlMs, options.sessionIdentityMappingEnabled,
-  );
-  assert.equal(requests.length, 2);
-  assert.equal(requests[0], requests[1]);
+  const result = await saveCodexApiServiceMembers(memberIds, accounts, collection, options, (key: string) => key);
+  assert.equal(result, savedState);
+  assert.equal(requests.length, 1);
   assert.deepEqual(JSON.parse(requests[0]).slice(0, 3), [
     memberIds, ['antigravity-oauth:existing'], ['antigravity-oauth:new'],
   ]);
-  assert.deepEqual(applied, [savedState, savedState]);
+});
+
+test('editing a routing rule sends only the chosen account and never resubmits stale pool membership', async () => {
+  const requests: unknown[][] = [];
+  const state = { collection: { accountIds: ['other', 'chosen', 'just-added'] } };
+  const applied: unknown[] = [];
+  const save = handler('./CodexApiServicePage.tsx', 'handleSaveRoutingMember', {
+    runAction: async (run: () => Promise<void>) => run(),
+    setState: (next: unknown) => applied.push(next),
+    codexLocalAccessService: {
+      updateCodexLocalAccessMemberRule: async (...args: unknown[]) => {
+        requests.push(args);
+        return state;
+      },
+    },
+  });
+  await save('chosen', 'highest', 'inherit');
+  assert.deepEqual(requests, [['chosen', 'highest', 'inherit']]);
+  assert.deepEqual(applied, [state]);
 });
 
 test('batch import passes normalized tags once, refreshes once and reports tag errors without skipping API sync', async () => {
@@ -494,27 +596,69 @@ test('a successful default switch patches just the target and leaves concurrent 
   }
 });
 
-test('API service preview never prebinds a non-default instance before confirming activation', async () => {
+function previewHarness(instanceId: string, enabled: boolean, confirm = true, firstError?: Error) {
   const file = './useCodexAccountsLocalAccessController.tsx';
-  for (const confirm of [false, true]) {
-    const h = harness(file, 'handleActivateLocalAccess', false, confirm);
-    const changes: string[] = [];
-    const run = handler(file, 'handleExecuteLocalAccessLaunchPreview', {
-      launchPreviewInstanceId: 'second', DEFAULT_CODEX_INSTANCE_ID: '__default__',
-      CODEX_LAUNCH_PREVIEW_API_SERVICE_CARD_KEY: 'service', CODEX_API_SERVICE_BIND_ID: 'api',
-      handleActivateLocalAccess: h.action,
-      persistCodexLaunchPreviewLastInstanceId: () => changes.push('remember'),
-      codexInstanceStore: {
-        updateInstance: () => changes.push('prebind'),
-        fetchInstances: () => changes.push('read'),
-      },
-      setLocalAccessLaunchPreviewOpen: () => changes.push('closed'),
+  const h = harness(file, 'handleActivateLocalAccess', enabled, confirm, firstError);
+  const changes: string[] = [];
+  const run = handler(file, 'handleExecuteLocalAccessLaunchPreview', {
+    ...h.context,
+    launchPreviewInstanceId: instanceId,
+    reloadLocalAccessState: async () => { changes.push('reload'); },
+    CODEX_LAUNCH_PREVIEW_API_SERVICE_CARD_KEY: 'service', CODEX_API_SERVICE_BIND_ID: 'api',
+    handleActivateLocalAccess: h.action,
+    persistCodexLaunchPreviewLastInstanceId: () => changes.push('remember'),
+    codexInstanceStore: {
+      updateInstance: () => changes.push('prebind'),
+      fetchInstances: () => changes.push('read'),
+    },
+    setLocalAccessLaunchPreviewOpen: () => changes.push('closed'),
+  });
+  return { ...h, changes, run };
+}
+
+test('API service preview sends the chosen action and instance only after confirmation', async () => {
+  for (const id of ['__default__', 'second']) {
+    for (const launch of [false, true]) {
+      for (const confirm of [false, true]) {
+        const h = previewHarness(id, false, confirm);
+        assert.equal(await h.run(launch, {
+          saveAfterConfirmation: async () => { h.changes.push('save'); return true; },
+        }), confirm);
+        assert.deepEqual(h.calls.activate, confirm ? [[id, launch]] : []);
+        assert.deepEqual(h.changes, confirm ? ['save', 'remember', 'read', 'closed'] : []);
+      }
+    }
+  }
+});
+
+test('unconfirmed instance launch requests a state refresh without announcing success or replaying', async () => {
+  const h = previewHarness('__default__', true, true, new Error('CODEX_START_CONFIRMATION_UNCERTAIN:{}'));
+  assert.equal(await h.run(true), false);
+  assert.deepEqual(h.calls.activate, [['__default__', true]]);
+  assert.deepEqual(h.notifications, ['unconfirmed']);
+  assert.deepEqual(h.messages, []);
+  assert.deepEqual(h.changes, ['read', 'closed', 'reload']);
+});
+
+test('API service retry preserves the original target and launch flag without saving the preview again', async () => {
+  for (const launch of [false, true]) {
+    const error = new Error('sidecar failed');
+    const page = harness('./CodexApiServicePage.tsx', 'handleActivateService', true, true, error);
+    await page.action(launch);
+    assert.equal(page.retries.length, 1);
+    await page.retries[0]();
+    assert.deepEqual(page.calls.activate, [[null, launch], [null, launch]]);
+    assert.equal(page.state.value, page.next);
+
+    const preview = previewHarness('second', true, true, error);
+    await preview.run(launch, {
+      saveAfterConfirmation: async () => { preview.changes.push('save'); return true; },
     });
-    assert.equal(await run(true, {
-      saveAfterConfirmation: async () => { changes.push('save'); return true; },
-    }), confirm);
-    assert.deepEqual(h.calls.activate, confirm ? ['second'] : []);
-    assert.deepEqual(changes, confirm ? ['save', 'remember', 'read', 'closed'] : []);
+    assert.equal(preview.retries.length, 1);
+    await preview.retries[0]();
+    assert.deepEqual(preview.calls.activate, [['second', launch], ['second', launch]]);
+    assert.deepEqual(preview.changes, ['save', 'read', 'closed', 'remember', 'read']);
+    assert.equal(preview.state.value, preview.next);
   }
 });
 
@@ -522,29 +666,42 @@ test('API service activation keeps the switched profile and reports terminal err
   const expected = 'codex.localAccess.terminalLaunchFailed terminal unavailable';
   const page = harness('./CodexApiServicePage.tsx', 'handleActivateService', false);
   Object.assign(page.next, { terminalLaunchError: 'terminal unavailable' });
-  await page.action();
+  await page.action(true);
   assert.equal(page.state.value, page.next);
-  assert.deepEqual(page.calls.activate, [undefined]);
+  assert.deepEqual(page.calls.activate, [[null, true]]);
+  assert.deepEqual(page.retries, []);
   assert.deepEqual(page.errors, [expected]);
   assert.deepEqual(page.messages, []);
 
-  const file = './useCodexAccountsLocalAccessController.tsx';
-  const preview = harness(file, 'handleActivateLocalAccess', false);
+  const preview = previewHarness('second', false);
   Object.assign(preview.next, { terminalLaunchError: 'terminal unavailable' });
-  const changes: string[] = [];
-  const run = handler(file, 'handleExecuteLocalAccessLaunchPreview', {
-    launchPreviewInstanceId: 'second', CODEX_LAUNCH_PREVIEW_API_SERVICE_CARD_KEY: 'service',
-    handleActivateLocalAccess: preview.action, t: preview.t,
-    persistCodexLaunchPreviewLastInstanceId: () => changes.push('remember'),
-    codexInstanceStore: { fetchInstances: () => changes.push('read') },
-    setLocalAccessLaunchPreviewOpen: () => changes.push('closed'),
-    presentWindowsOperationError: () => assert.fail('a terminal error must not retry activation'),
-  });
-  await assert.rejects(run(true), { message: expected });
+  await assert.rejects(preview.run(true), { message: expected });
   assert.equal(preview.state.value, preview.next);
-  assert.deepEqual(preview.calls.activate, ['second']);
+  assert.deepEqual(preview.calls.activate, [['second', true]]);
+  assert.deepEqual(preview.retries, []);
   assert.deepEqual(preview.messages, []);
-  assert.deepEqual(changes, ['remember', 'read']);
+  assert.deepEqual(preview.changes, ['remember', 'read']);
+});
+
+test('API service invoke sends an explicit launch choice for the default and additional instances', async (test) => {
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+  test.after(() => {
+    clearMocks();
+    Reflect.deleteProperty(globalThis, 'window');
+  });
+  const calls: unknown[] = [];
+  mockIPC((command, args) => {
+    calls.push([command, args]);
+    return { running: true };
+  });
+  for (const instanceId of [null, '__default__', 'second']) {
+    for (const launchAfterSwitch of [false, true]) {
+      await activateCodexLocalAccess(instanceId, launchAfterSwitch);
+      assert.deepEqual(calls.splice(0), [['codex_local_access_activate', {
+        autoRepairMode: null, pathRecoveryManaged: true, instanceId, launchAfterSwitch,
+      }]]);
+    }
+  }
 });
 
 test('removing a shared tag reloads once, continues on failure, then retries only the remaining account', async () => {
@@ -602,6 +759,7 @@ test('partial ACP saves show masked account errors in the open member picker and
   const pending: boolean[] = [];
   const submit = handler('../components/CodexLocalAccessModal.tsx', 'handleSaveMembers', {
     setFailedRuntimes() {}, acpRuntimeIssue: () => undefined,
+    removalKey: null, filteredMembers: members.map(item => item.id),
     accountsLoaded: true, memberSaveInFlight: {current: false}, memberSaveEpoch: {current: 1},
     setError: (message: string) => { error = message; }, onClose() { closed = true; },
     setNotice() {}, setSessionAffinityTtlError() {}, setMemberSavePending: (value: boolean) => pending.push(value),
@@ -636,5 +794,5 @@ test('API service activation displays the bound account error without exposing t
       throw new Error('CODEX_SWITCH_AUTH_REQUIRED:' + JSON.stringify({accountId: 'linked', message: 'expired'}));
     },
   });
-  await assert.rejects(activate('second'), {message: 'expired'});
+  await assert.rejects(activate('second', true), {message: 'expired'});
 });

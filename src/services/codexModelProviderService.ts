@@ -624,6 +624,61 @@ export async function listCodexModelProviders(): Promise<CodexModelProvider[]> {
   return serializeProviderMutation(async () => (await ensureProvidersLoaded()).filter(provider => !provider.deletedAt));
 }
 
+export function providerBackupSettings(provider: CodexModelProvider): CodexModelProvider {
+  // Keys, custom auth headers and account/instance bindings stay on this machine.
+  const { customUsage, boundInstanceId, boundOauthAccountId, ...portable } = provider;
+  return { ...portable, apiKeys: [] };
+}
+
+function checkBackupTargets(incoming: CodexModelProvider[], local: Map<string, CodexModelProvider>) {
+  for (const provider of incoming) {
+    const existing = local.get(provider.id);
+    if (existing && !existing.deletedAt && normalizeCodexModelProviderBaseUrl(existing.baseUrl)
+      !== normalizeCodexModelProviderBaseUrl(provider.baseUrl)) {
+      throw new Error(`供应商「${existing.name}」地址与本机不同，已停止恢复。`);
+    }
+  }
+}
+
+export const checkCodexProviderBackupTargets = serializedProviderMutation(async function (
+  incoming: CodexModelProvider[],
+) {
+  const local = cachedProviders ?? (await loadProvidersFromDisk()).providers;
+  checkBackupTargets(incoming, new Map(local.map(provider => [provider.id, provider])));
+});
+
+// Keep the complete local list inside the provider mutation queue. The public
+// list omits deletion markers that prevent account scans recreating providers.
+export const restoreCodexModelProvidersFromBackup = serializedProviderMutation(async function (
+  incoming: CodexModelProvider[], withAccounts: boolean,
+): Promise<number> {
+  const validated = toValidProviderList(incoming);
+  if (validated.length !== incoming.length || validated.some((provider, i) =>
+    provider.deletedAt || provider.apiKeys.length !== incoming[i].apiKeys.length)) {
+    throw new Error('备份中的供应商或密钥无效，已停止恢复。');
+  }
+  const localProviders = await ensureProvidersLoaded();
+  let skippedDeletions = 0;
+  const providers = new Map(localProviders.map(provider => [provider.id, provider]));
+  checkBackupTargets(validated, providers);
+  for (const provider of validated) {
+    const local = providers.get(provider.id);
+    if (local?.deletedAt) {
+      skippedDeletions++;
+      continue;
+    }
+    providers.set(provider.id, withAccounts ? provider : {
+      ...providerBackupSettings(provider),
+      apiKeys: local?.apiKeys ?? [],
+      customUsage: local?.customUsage,
+      boundInstanceId: local?.boundInstanceId,
+      boundOauthAccountId: local?.boundOauthAccountId,
+    });
+  }
+  await writeProviders([...providers.values()]);
+  return skippedDeletions;
+});
+
 function providerCredentialForMerge(account: CodexAccount) {
   if ((account.auth_mode ?? '').trim().toLowerCase() !== 'apikey'
     || account.api_provider_id === 'cockpit_chatgpt_plan' || account.upstream_grok_account_id?.trim()) return null;

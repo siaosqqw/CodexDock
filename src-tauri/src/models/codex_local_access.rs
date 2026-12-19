@@ -162,6 +162,7 @@ pub enum CodexLocalAccessRoutingStrategy {
     PlanLowFirst,
     ExpirySoonFirst,
     FiveHourResetSoonFirst,
+    WeeklyResetSoonFirst,
     Custom,
 }
 
@@ -987,6 +988,8 @@ pub struct CodexLocalAccessCollection {
     pub chatgpt_plan_service_revision: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paused_account_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manual_paused_account_ids: Vec<String>,
     /// Display-only origins. Actual route and checkpoint IDs remain independent.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub official_account_source_ids: HashMap<String, String>,
@@ -1309,6 +1312,14 @@ pub struct CodexLocalAccessConnectionSource {
     pub kind: CodexLocalAccessSourceKind,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestRecovery {
+    Retried,
+    Switched,
+    Resent,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexLocalAccessUsageEvent {
@@ -1391,6 +1402,18 @@ pub struct CodexLocalAccessUsageEvent {
     /// Historical records remain None; this is not a generated-token metric.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_response_ms: Option<u64>,
+    /// Terminal phase from the indexed diagnostics row, when available on a log page.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub failure_phase: Option<String>,
+    /// Page-only count of recorded upstream sends after the initial dispatch.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub upstream_retry_count: Option<usize>,
+    /// Derived at read time from complete attempts or a matched resend chain.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<RequestRecovery>,
+    /// Gateway-observed timings for the client-facing Responses stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_timing: Option<crate::modules::codex_native_api::diagnostics::ResponseTiming>,
     /// Successful streaming attempt: first upstream fragment to executor completion.
     /// Approximate output timing; absent on historical and unsupported paths.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1615,6 +1638,26 @@ pub struct CodexSessionAffinity {
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexLocalAccessRequestAttempt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_wait_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation_source: Option<crate::modules::codex_native_api::diagnostics::ContinuationSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_state: Option<crate::modules::codex_native_api::diagnostics::CheckpointState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_text_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workload: Option<crate::modules::codex_native_api::diagnostics::AttemptWorkload>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<Box<crate::modules::codex_native_api::contract::RouteAvailability>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_blocked_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub overload_detected: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quota_exhausted: bool,
     /// Derived for the local detail dialog only, never part of request storage.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub account_quota_note: Option<String>,
@@ -1717,9 +1760,35 @@ pub struct CodexLocalAccessRequestPayload {
     pub sha256: String,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RequestResendEntry {
+    pub started_at_ms: i64,
+    pub latency_ms: u64,
+    pub first_text_ms: Option<u64>,
+    pub success: bool,
+    pub canceled: bool,
+    pub http_status: Option<u16>,
+    pub switches: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RequestResendChain {
+    pub current_index: usize,
+    pub entries: Vec<RequestResendEntry>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexLocalAccessRequestDetail {
+    /// Local correlation evidence never crosses the diagnostic API or sidecar boundary.
+    #[serde(skip)]
+    pub(crate) resend: Option<crate::modules::codex_native_api::ResendEvidence>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(crate) resend_chain: Option<RequestResendChain>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<Box<crate::modules::codex_native_api::contract::RouteAvailability>>,
     pub request_id: String,
     #[serde(default)]
     pub client_identity_metadata_captured: bool,
@@ -1745,6 +1814,9 @@ pub struct CodexLocalAccessRequestDetail {
     pub payloads: Vec<CodexLocalAccessRequestPayload>,
     #[serde(default)]
     pub captured_at_ms: i64,
+    /// Older diagnostics only carried the aggregate truncation flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempts_truncated: Option<bool>,
     #[serde(default)]
     pub truncated: bool,
 }
@@ -1769,7 +1841,20 @@ pub struct CodexLocalAccessAccountCooldown {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CodexAccountPerformance {
+    pub score: Option<u8>,
+    pub samples: usize,
+    pub median_ms: Option<u64>,
+    pub success_rate: Option<u8>,
+    pub overloads: usize,
+    pub slow: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CodexLocalAccessAccountHealth {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub performance: Option<CodexAccountPerformance>,
     pub account_id: String,
     pub email: String,
     pub available: bool,
@@ -1847,9 +1932,44 @@ pub struct CodexLocalAccessProfileAttachment {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CodexOverloadReason {
+    Manual,
+    Overload,
+    RateLimit,
+    ModelCapacity,
+    TrialFailed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexOverloadEntry {
+    pub account_id: String,
+    pub reason: CodexOverloadReason,
+    pub model: Option<String>,
+    pub entered_at: i64,
+    pub retry_at: i64,
+    pub retry_after_until: Option<i64>,
+    #[serde(default, skip_deserializing)]
+    pub testing: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexOverloadPoolState {
+    pub identity_ids: HashMap<String, String>,
+    pub speed_dispatch: bool,
+    pub auto_enabled: bool,
+    pub cooldown_minutes: u16,
+    pub entries: Vec<CodexOverloadEntry>,
+    pub persistence_error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexLocalAccessState {
+    pub overload_pool: CodexOverloadPoolState,
     pub project_state_deferred: bool,
     /// Only set on the activation response. The service and profile were already switched.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1988,6 +2108,7 @@ pub struct CodexInstanceGatewayView {
 #[serde(rename_all = "camelCase")]
 pub struct CodexLocalAccessQuotaReserveStatus {
     pub account_id: String,
+    pub shared_account_ids: Vec<String>,
     pub snapshot_updated_at: Option<i64>,
     pub snapshot_fresh: bool,
     pub blocked: bool,

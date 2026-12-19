@@ -47,5 +47,6 @@ pub(super) fn delegate_route(
         websocket_endpoint: None,
         default_service_tier: None,
         permit: None,
+        overload: None,
     })
 }

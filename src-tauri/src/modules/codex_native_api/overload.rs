@@ -15,6 +15,56 @@ use super::{
 pub(super) const MAX_RETRIES: u8 = 3;
 pub(super) const RECOVERY_WINDOW: Duration = Duration::from_secs(25);
 
+/// Only explicit upstream admission failures enter the account-wide pool.
+/// The older recovery path also covers generic 5xx and network outages.
+pub(super) fn pool_reason(status: u16, code: &str, details: Option<&Value>) -> Option<&'static str> {
+    if matches!(status, 401..=404 | 407 | 413 | 422 | 499)
+        || code == super::upstream_errors::REQUEST_SCOPED
+        || code == "upstream_model_unavailable"
+    {
+        return None;
+    }
+    let value = details.unwrap_or(&Value::Null);
+    if status == 429 && super::quota_exhaustion::with_status(status, value).is_some() {
+        return None;
+    }
+    let error = super::diagnostics::error_object(value);
+    let codes = [Some(code), error["code"].as_str(), error["type"].as_str(), value["code"].as_str()];
+    if codes.iter().flatten().any(|code| matches!(*code,
+        "usage_limit_reached" | "quota_exceeded" | "insufficient_quota"
+        | "subscription_sharing_usage_limit_exceeded" | "invalid_token" | "invalid_api_key"
+        | "authentication_error" | "account_disabled" | "account_deactivated"
+        | "account_suspended" | "organization_deactivated" | "model_not_found" | "invalid_argument"))
+        || super::upstream_errors::request_fault(503, value)
+    {
+        return None;
+    }
+    let message = error["message"].as_str().or_else(|| value.as_str()).unwrap_or_default();
+    if crate::modules::codex_device_restrictions::explicit_message(message)
+        || super::diagnostics::is_cloudflare_challenge(message)
+    {
+        return None;
+    }
+    let message = message.to_ascii_lowercase();
+    if codes.iter().flatten().any(|code| matches!(*code,
+        "model_at_capacity" | "model_is_at_capacity" | "turn_rate_limit_exceeded"))
+        || message == "model_at_capacity" || (message.contains("model") && message.contains("at capacity"))
+    {
+        Some("modelCapacity")
+    } else if codes.iter().flatten().any(|code| matches!(*code,
+        "queue_full" | "server_overloaded" | "server_is_overloaded" | "flex_unavailable" | "overloaded_error"))
+        || message.contains("overloaded") || message.contains("queue is full") || message == "queue_full"
+    {
+        Some("overload")
+    } else if status == 429 || codes.iter().flatten().any(|code| matches!(*code,
+        "rate_limit_error" | "rate_limit_exceeded"))
+    {
+        Some("rateLimit")
+    } else {
+        None
+    }
+}
+
 pub(super) fn capacity_code(value: &str) -> bool {
     matches!(
         value.trim().to_ascii_lowercase().as_str(),
@@ -60,7 +110,9 @@ pub(super) fn excluded(event: &Value) -> bool {
 }
 
 pub(super) fn event(event: &Value) -> bool {
-    if excluded(event) || super::upstream_errors::request_fault(503, event) {
+    if excluded(event) || super::quota_exhaustion::code(event).is_some()
+        || super::upstream_errors::request_fault(503, event)
+    {
         return false;
     }
     let error = super::diagnostics::error_object(event);
@@ -91,6 +143,7 @@ pub(super) fn failure(error: &ServiceError) -> bool {
     let capacity = capacity_code(error.code);
     error.response_error.as_ref().map_or(capacity, |value| {
         !excluded(value)
+            && super::quota_exhaustion::with_status(error.status, value).is_none()
             && !super::upstream_errors::request_fault(503, value)
             && (capacity || event(value))
     })
@@ -208,7 +261,7 @@ pub(super) fn retry<'a>(
                     tokio::time::sleep(delay).await;
                     waited = waited.saturating_add(delay);
                     if credential_limit_allows(policy, 0) && can_switch_account(prepared) {
-                        prepared.request.excluded_account_ids.retain(|id| tracker.quota_exhausted_accounts.contains(id));
+                        prepared.request.excluded_account_ids.retain(|id| tracker.quota_exhausted_accounts.contains(id) || tracker.overloaded_accounts.contains(id));
                         // Route preparation has a large future; keep it out of the timeout's poll frame.
                         match Box::pin(mapping::retry_other_account(state, prepared)).await {
                             Ok(()) => return Ok(Some(RetryRoute::Alternate)),
@@ -298,4 +351,46 @@ pub(super) fn retry<'a>(
             Ok(Ok(None)) => Ok(None),
         }
     })
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct TestAdmission {
+    pub rejections: std::sync::Mutex<Vec<(&'static str, Option<Duration>)>>,
+    pub outcomes: std::sync::Mutex<Vec<(u16, bool)>>,
+    pub trial: bool,
+}
+
+#[cfg(test)]
+impl super::contract::OverloadGuard for TestAdmission {
+    fn reject(&self, reason: &'static str, retry_after: Option<Duration>) -> Option<Duration> {
+        self.rejections.lock().unwrap().push((reason, retry_after));
+        Some(retry_after.unwrap_or_default().max(Duration::from_secs(300)))
+    }
+
+    fn finish(&self, status: u16, success: bool) {
+        self.outcomes.lock().unwrap().push((status, success));
+    }
+
+    fn is_trial(&self) -> bool { self.trial }
+}
+
+#[test]
+fn overload_pool_classifies_only_explicit_upstream_admission_failures() {
+    use serde_json::json;
+    for (status, value, expected) in [
+        (503, json!({"error":{"code":"queue_full"}}), Some("overload")),
+        (503, json!({"error":{"code":"server_is_overloaded"}}), Some("overload")),
+        (502, json!({"response":{"error":{"code":"model_at_capacity"}}}), Some("modelCapacity")),
+        (429, json!({"error":{"code":"rate_limit_exceeded"}}), Some("rateLimit")),
+        (429, Value::Null, Some("rateLimit")),
+        (429, json!({"error":{"code":"insufficient_quota","type":"rate_limit_error"}}), None),
+        (429, json!({"error":{"code":"invalid_token"}}), None),
+        (503, json!({"error":{"type":"invalid_request_error","code":"queue_full"}}), None),
+        (503, json!({"error":{"code":"server_error","message":"Service unavailable"}}), None),
+        (504, json!({"error":{"code":"gateway_timeout"}}), None),
+        (401, json!({"error":{"code":"queue_full"}}), None),
+    ] {
+        assert_eq!(pool_reason(status, "", Some(&value)), expected, "{value}");
+    }
 }

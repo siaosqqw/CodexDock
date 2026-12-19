@@ -7,9 +7,9 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
-const BIN_DIR: &str = ".local/share/cockpit-tools/bin";
-const POSIX_PATH: &str = "case \":$PATH:\" in *\":$HOME/.local/share/cockpit-tools/bin:\"*) ;; *) export PATH=\"$PATH:$HOME/.local/share/cockpit-tools/bin\" ;; esac";
-const FISH_PATH: &str = "fish_add_path --path --append -- $HOME/.local/share/cockpit-tools/bin";
+const BIN_DIR: &str = ".local/share/codex-desk/bin";
+const POSIX_PATH: &str = "case \":$PATH:\" in *\":$HOME/.local/share/codex-desk/bin:\"*) ;; *) export PATH=\"$PATH:$HOME/.local/share/codex-desk/bin\" ;; esac";
+const FISH_PATH: &str = "fish_add_path --path --append -- $HOME/.local/share/codex-desk/bin";
 
 pub(super) fn install_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(BIN_DIR))
@@ -167,7 +167,7 @@ fn append_path(profile: &Path, line: &str) -> io::Result<()> {
     let mut existing = String::new();
     file.read_to_string(&mut existing)?;
     if !existing.lines().any(|old| old.trim() == line) {
-        file.write_all(format!("\n# Cockpit Tools\n{line}\n").as_bytes())?;
+        file.write_all(format!("\n# CodexDock\n{line}\n").as_bytes())?;
     }
     Ok(())
 }
@@ -185,7 +185,7 @@ mod tests {
         append_path(&file, POSIX_PATH).unwrap();
         assert_eq!(
             fs::read_to_string(file).unwrap(),
-            format!("export KEEP=1\n# Cockpit Tools\n{POSIX_PATH}\n")
+            format!("export KEEP=1\n# CodexDock\n{POSIX_PATH}\n")
         );
     }
 }

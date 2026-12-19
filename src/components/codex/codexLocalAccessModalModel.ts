@@ -15,6 +15,7 @@ import {
   type CodexQuotaPoolItem,
 } from "../../utils/codexQuotaPool";
 import { isBlockingCodexAccountQuotaError } from "../../utils/codexQuotaError";
+import { poolIdentity } from './codexPoolCapacity';
 import { getCodexServiceEndpoint, getCodexServiceSourceId } from "../../utils/chatgptPlanOverview";
 
 /** State-free calculations and display formatting shared by the API service modal. */
@@ -194,7 +195,7 @@ export function buildLocalAccessSummaryStats(
   t: TFunction,
   selectedTotals: CodexLocalAccessUsageStats | undefined,
   avgLatencyMs: number,
-  successRate: number,
+  successRate: number | null,
 ) {
   return [
     {
@@ -239,7 +240,7 @@ export function buildLocalAccessSummaryStats(
       key: "latency",
       label: t("codex.localAccess.stats.avgLatency", "平均延迟"),
       value: formatLatencyMs(avgLatencyMs),
-      detail: t("codex.localAccess.stats.successRate", {
+      detail: successRate == null ? "—" : t("codex.localAccess.stats.successRate", {
         rate: successRate,
         defaultValue: "成功率 {{rate}}%",
       }),
@@ -270,7 +271,8 @@ export function summarizeAccountPoolHealth(
   accountIds: string[],
   state: (Pick<CodexLocalAccessState, "accountHealth" | "accountPoolHealth" | "recoverySuppressedAccountIds">
     & { collection?: Pick<CodexLocalAccessCollection, 'pausedAccountIds' | 'officialAccountSourceIds' | 'officialAccountBindings'> | null;
-      serviceMembers?: CodexLocalAccessState['serviceMembers'] }) | null,
+      serviceMembers?: CodexLocalAccessState['serviceMembers'];
+      overloadPool?: CodexLocalAccessState['overloadPool'] }) | null,
   unconfirmedAccountIds?: ReadonlySet<string>,
 ): AccountPoolHealthSummary {
   const accountById = new Map(
@@ -280,6 +282,7 @@ export function summarizeAccountPoolHealth(
     (state?.accountHealth ?? []).map((health) => [health.accountId, health]),
   );
   const paused = new Set(state?.collection?.pausedAccountIds ?? []);
+  const isolated = new Set(state?.overloadPool?.entries.map(entry => entry.accountId));
   // 手动恢复后仍在抑制窗口内的账号：与账号状态弹框保持一致，
   // 不再计入异常，也暂不参与“可用/异常”统计。
   const suppressedAccountIds = new Set(
@@ -300,9 +303,11 @@ export function summarizeAccountPoolHealth(
     const account = accountById.get(accountId);
     const sourceId = memberSources.get(accountId) ?? state?.collection?.officialAccountSourceIds?.[accountId]
       ?? (account ? getCodexServiceSourceId(account) : accountId);
-    const members = sourceMembers.get(sourceId) ?? [];
+    const identity = sourceId === accountId && account
+      ? poolIdentity(account, state?.collection?.officialAccountBindings, state?.overloadPool?.identityIds) : sourceId;
+    const members = sourceMembers.get(identity) ?? [];
     members.push(accountId);
-    sourceMembers.set(sourceId, members);
+    sourceMembers.set(identity, members);
   }
   const summary: AccountPoolHealthSummary = {
     total: sourceMembers.size,
@@ -318,7 +323,7 @@ export function summarizeAccountPoolHealth(
   const memberStatus = (accountId: string) => {
     if (paused.has(accountId)) return 'paused';
     if (suppressedAccountIds.has(accountId)) {
-      return 'available';
+      return isolated.has(accountId) ? 'isolated' : 'available';
     }
     const account = accountById.get(accountId);
     const health = healthById.get(accountId);
@@ -343,7 +348,8 @@ export function summarizeAccountPoolHealth(
     if (poolUnavailableAccountIds.has(accountId)) {
       return 'unavailable';
     }
-    return account.service_source_issue === 'unconfirmed' ? 'unconfirmed' : 'available';
+    if (account.service_source_issue === 'unconfirmed') return 'unconfirmed';
+    return isolated.has(accountId) ? 'isolated' : 'available';
   };
   for (const memberIds of sourceMembers.values()) {
     const statuses = memberIds.map(memberStatus);
@@ -411,6 +417,10 @@ export function buildLocalAccessRoutingStrategyOptions(t: TFunction) {
     {
       value: "five_hour_reset_soon_first",
       label: t("codex.localAccess.routingStrategy.fiveHourResetSoonFirst"),
+    },
+    {
+      value: "weekly_reset_soon_first",
+      label: t("common.weeklyResetSoonFirst"),
     },
     {
       value: "custom",

@@ -368,3 +368,10 @@
 .codex-request-log-threshold input[aria-invalid="true"] {
   border-color: var(--danger);
 }
+
+.codex-log-recovered summary {
+  cursor: pointer;
+  color: var(--success);
+  font-weight: 600;
+}
+.codex-log-recovered[open] summary { margin-bottom: 4px; }

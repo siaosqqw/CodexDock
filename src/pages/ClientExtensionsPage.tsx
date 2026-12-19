@@ -24,7 +24,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useSideNavEntries } from '../components/layout/useSideNavEntries';
 import { SingleSelectDropdown } from '../components/SingleSelectDropdown';
 import {
   CheckBox,
@@ -47,7 +46,6 @@ import { useInventory } from '../components/client-extensions/useInventory';
 import {
   buildPlan,
   byPlatform,
-  menuOrder,
   expandImpact,
   filterRows,
   groupCounts,
@@ -73,6 +71,7 @@ type Modal =
   | { type: 'skills' };
 const PAGE_SIZE = 50;
 const noTargets: Target[] = [];
+const systemSkillsLabel = '系统技能（只读）';
 
 function Pager({
   index,
@@ -125,7 +124,7 @@ export default function ClientExtensionsPage({ kind }: { kind: Kind }) {
   const [page, setPage] = useState(0);
   const [start, setStart] = useState(0);
   const [limit, setLimit] = useState(5);
-  const storage = 'cockpit.extensions.layout.' + kind;
+  const storage = 'codex-dock.extensions.layout.' + kind;
   const [layout, setLayout] = useState(() => {
     try {
       return readLayout(localStorage.getItem(storage));
@@ -134,41 +133,46 @@ export default function ClientExtensionsPage({ kind }: { kind: Kind }) {
     }
   });
   const scroll = useRef<HTMLDivElement>(null);
-  const rows = useMemo(() => rowsFor(data), [data]);
-  const { sidebarMenuEntries, moreMenuEntries } = useSideNavEntries();
+  const rows = useMemo(() => {
+    const rows = rowsFor(data);
+    if (!data || mcp) return rows;
+    const instances = data.targets.filter((site) => site.isInstance && !site.skillsReadOnly);
+    return rows.map((row) => ({
+      ...row,
+      activeCount: instances.filter((site) => {
+        const placement = row.sites.get(site.targetId);
+        return placement && 'skillPath' in placement && !placement.disabled;
+      }).length,
+    }));
+  }, [data, mcp]);
   const inventory = data?.targets ?? noTargets;
-  const all = useMemo(
-    () =>
-      byPlatform(inventory, kind, menuOrder(sidebarMenuEntries, moreMenuEntries)).map((col) =>
-        col.key === 'plugin_cache' ? { ...col, title: t('clientExtensions.matrix.pluginCache') } : col,
-      ),
-    [inventory, kind, sidebarMenuEntries, moreMenuEntries, t],
-  );
+  const all = useMemo(() => {
+    const instances = inventory
+      .filter((site) => site.platformKey === 'codex' && site.isInstance)
+      .map((site) => site.isDefaultInstance
+        ? { ...site, displayName: t('clientExtensions.common.defaultInstance') }
+        : site);
+    const columns = physicalGroups(instances, kind).map((group) => ({
+      key: group[0].targetId,
+      targets: group,
+      detected: group.some((site) => site.detected),
+      title: group.map((site) => site.displayName).join(' / '),
+    }));
+    if (mcp) return columns;
+    const sources = inventory.filter((site) => site.skillsReadOnly && !site.isInstance);
+    return columns.concat(byPlatform(sources, kind, []).map((col) => ({
+      ...col,
+      title: col.key === 'agents' ? '共享技能' : col.key === 'plugin_cache' ? t('clientExtensions.matrix.pluginCache') : systemSkillsLabel,
+    })));
+  }, [inventory, kind, mcp, t]);
   const targets = useMemo(() => all.flatMap((col) => col.targets), [all]);
-  const focused = all.find((c) => c.key === scope);
-  const selectedLayout = useMemo(
-    () =>
-      layout ?? {
-        pinned: [],
-        hidden: all.some((c) => c.detected) ? all.filter((c) => !c.detected).map((c) => c.key) : [],
-      },
-    [all, layout],
-  );
-  const active = all.filter((c) => !selectedLayout.hidden.includes(c.key));
-  const visible = focused
-    ? physicalGroups(focused.targets, kind).map((group) => ({
-        key: group[0].targetId,
-        targets: group,
-        detected: group[0].detected,
-        title: group
-          .map((tg) =>
-            tg.isDefaultInstance && focused.targets.length > 1
-              ? t('clientExtensions.common.defaultInstance')
-              : tg.displayName,
-          )
-          .join(' / '),
+  const focused = all.find((col) => col.key === scope);
+  const selectedLayout = layout ?? { pinned: [], hidden: [] };
+  const visible = focused?.targets[0].skillsReadOnly
+    ? focused.targets.map((site) => ({
+        key: site.targetId, title: site.displayName, targets: [site], detected: site.detected,
       }))
-    : active;
+    : focused ? [focused] : all.filter((col) => !selectedLayout.hidden.includes(col.key));
   const windowed = visibleWindow(visible, focused ? [] : selectedLayout.pinned, limit, start);
   const columns = windowed.columns;
   const diffCount = rows.filter((r) => r.differs).length;
@@ -243,18 +247,20 @@ export default function ClientExtensionsPage({ kind }: { kind: Kind }) {
     const placement = row.sites.get(site.targetId);
     if (!placement)
       return t(mcp ? 'clientExtensions.matrix.unconfigured' : 'clientExtensions.status.notInstalled');
-    if ('skillPath' in placement)
-      return site.platformKey === 'plugin_cache'
-        ? t('clientExtensions.matrix.pluginCache')
-        : placement.disabled
-          ? t('clientExtensions.status.disabled')
-          : t('clientExtensions.matrix.installed');
+    if ('skillPath' in placement) {
+      if (placement.inheritedFrom === 'agents') return '继承自 ~/.agents/skills（只读）';
+      if (site.platformKey === 'agents') return '共享技能（只读）';
+      if (site.skillsReadOnly) return site.platformKey === 'plugin_cache'
+        ? t('clientExtensions.matrix.pluginCache') : systemSkillsLabel;
+      return t(placement.disabled ? 'clientExtensions.status.disabled' : 'clientExtensions.matrix.installed');
+    }
     return t(isActive(placement) ? 'common.enabled' : 'clientExtensions.status.disabled');
   };
   const control = (row: Row, site: Target) => {
     const placement = row.sites.get(site.targetId);
     const name = targetName(site, all) + ' · ' + row.title;
-    const locked = mcp ? site.mcpReadOnly : site.skillsReadOnly;
+    const inherited = placement && 'skillPath' in placement && placement.inheritedFrom;
+    const locked = mcp ? site.mcpReadOnly : site.skillsReadOnly || Boolean(inherited);
     const tip =
       placement && !placement.matchesCanonical
         ? t(
@@ -305,16 +311,13 @@ export default function ClientExtensionsPage({ kind }: { kind: Kind }) {
     if (locked)
       return (
         <span title={name + ' · ' + status(row, site)} className="cx-locked">
-          {placement ? <Check size={18} /> : '—'}
+          {inherited ? '继承' : placement ? <Check size={18} /> : '—'}
         </span>
       );
-    const inherited = placement && 'skillPath' in placement ? placement.inheritedFrom : null;
     const disabled = placement && 'skillPath' in placement && placement.disabled;
-    const installedAt = inherited ? (targets.find((t) => t.targetId === inherited) ?? site) : site;
     const label = [
       name,
       disabled ? t('clientExtensions.status.disabled') : '',
-      inherited ? '~/.agents/skills' : '',
       t(
         placement
           ? 'clientExtensions.library.removeFromClients'
@@ -333,12 +336,10 @@ export default function ClientExtensionsPage({ kind }: { kind: Kind }) {
         title={label}
         aria-label={label}
         disabled={busy}
-        onClick={() => (placement ? remove(row, installedAt) : void quickInstall(row, site))}
+        onClick={() => (placement ? remove(row, site) : void quickInstall(row, site))}
       >
         {disabled ? (
           <small className="cx-amber cx-truncate">{t('clientExtensions.status.disabled')}</small>
-        ) : inherited ? (
-          <FolderSymlink size={17} />
         ) : placement ? (
           <Check size={19} />
         ) : (
@@ -350,8 +351,7 @@ export default function ClientExtensionsPage({ kind }: { kind: Kind }) {
 
   const groupControl = (row: Row, col: Column) => {
     const { on, unknown, total } = groupCounts(row, col.targets);
-    const cache = col.key === 'plugin_cache';
-    if (cache && !on) return <span className="cx-locked">—</span>;
+    if (col.targets[0].skillsReadOnly && !on) return <span className="cx-locked">—</span>;
     const label =
       col.title + ' · ' + row.title + ' · ' + (unknown ? t('common.unknown') : on + '/' + total);
     return (
@@ -364,7 +364,7 @@ export default function ClientExtensionsPage({ kind }: { kind: Kind }) {
         onClick={() => expand(row, col.key)}
       >
         {unknown ? '?' : on}
-        {!cache && ' / ' + total}
+        {' / ' + total}
         <ChevronDown size={13} />
       </button>
     );
@@ -415,7 +415,7 @@ export default function ClientExtensionsPage({ kind }: { kind: Kind }) {
             const detail = site.readError || [status(row, site), path].filter(Boolean).join(' · ');
             return (
               <div className="cx-site" key={site.targetId}>
-                <PlatformIcon name={site.platformKey} size={17} />
+                <PlatformIcon size={17} />
                 <div className="cx-wide">
                   <span className="cx-truncate" title={names}>
                     {names}
@@ -454,7 +454,7 @@ export default function ClientExtensionsPage({ kind }: { kind: Kind }) {
     ...all.map((col) => ({
       value: col.key,
       label: col.title,
-      leadingIcon: <PlatformIcon name={col.key} size={16} />,
+      leadingIcon: <PlatformIcon size={16} />,
       badge: (
         <small>
           {col.detected
@@ -475,6 +475,7 @@ export default function ClientExtensionsPage({ kind }: { kind: Kind }) {
           {mcp ? <PlugZap size={22} /> : <Blocks size={22} />}
           <h1>{heading}</h1>
           <span>{rows.length}</span>
+          <small className="cx-truncate">{t('clientExtensions.common.scope')}</small>
         </div>
         <div className="cx-actions">
           <IconButton
@@ -484,7 +485,7 @@ export default function ClientExtensionsPage({ kind }: { kind: Kind }) {
           >
             <RefreshCw size={16} className={reading ? 'cx-spin' : ''} />
           </IconButton>
-          <button type="button" className="btn btn-primary" onClick={add} disabled={busy}>
+          <button type="button" className="btn btn-primary" onClick={add} disabled={busy || !data}>
             <Plus size={16} />
             <span className="cx-truncate">
               {t(mcp ? 'clientExtensions.mcp.addServer' : 'clientExtensions.matrix.addSkill')}
@@ -576,7 +577,7 @@ export default function ClientExtensionsPage({ kind }: { kind: Kind }) {
               onClick={() =>
                 deploy({
                   rows: selection,
-                  initial: focused?.targets.length === 1 ? focused.targets : [],
+                  initial: focused?.targets.length === 1 && !focused.targets[0].skillsReadOnly ? focused.targets : [],
                   replace: false,
                 })
               }
@@ -669,7 +670,7 @@ export default function ClientExtensionsPage({ kind }: { kind: Kind }) {
                           title={label + ' · ' + targetPath(col.targets[0], kind)}
                           onClick={() => focus(focused ? '' : col.key)}
                         >
-                          <PlatformIcon name={col.targets[0].platformKey} size={17} />
+                          <PlatformIcon size={17} />
                           <span className="cx-truncate">{label}</span>
                           {focused ? (
                             col.targets.length > 1 && <FolderSymlink size={14} />
@@ -854,7 +855,7 @@ function MatrixRow({
   const Icon = entry.isBuiltin ? PlugZap : type === 'stdio' ? Terminal : type ? Globe2 : FileCode2;
   const sub = [
     row.differs ? t('clientExtensions.matrix.different') : meta,
-    t('clientExtensions.matrix.platformCount', { count: row.platformCount }),
+    t('clientExtensions.matrix.platformCount', { count: row.activeCount }),
   ].join(' · ');
   return (
     <>

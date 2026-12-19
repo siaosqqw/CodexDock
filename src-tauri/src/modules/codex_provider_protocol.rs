@@ -1,4 +1,4 @@
-// Shared protocol resolution for provider connectivity and Pelican tests.
+// Protocol resolution for provider connectivity tests.
 pub(crate) fn normalize_model_provider_wire_api(value: Option<&str>, base_url: &str) -> String {
     if reqwest::Url::parse(base_url.trim()).ok().and_then(|url| url.host_str().map(str::to_string))
         .is_some_and(|host| host.eq_ignore_ascii_case("api.deepseek.com")) {

@@ -25,7 +25,7 @@ fn allocate_random_local_port(bind_host: &str) -> Result<u16, String> {
     allocate_random_local_port_excluding(bind_host, None)
 }
 
-fn allocate_random_local_port_excluding(
+pub(super) fn allocate_random_local_port_excluding(
     bind_host: &str,
     excluded_port: Option<u16>,
 ) -> Result<u16, String> {
@@ -130,7 +130,7 @@ fn has_active_chatgpt_plan_members(collection: &CodexLocalAccessCollection) -> b
             }))
 }
 
-fn apply_codex_local_only(collection: &mut CodexLocalAccessCollection) -> Result<bool, String> {
+pub(super) fn apply_codex_local_only(collection: &mut CodexLocalAccessCollection) -> Result<bool, String> {
     if !has_active_chatgpt_plan_members(collection) {
         return Ok(false);
     }
@@ -294,9 +294,15 @@ fn save_collection_to_path(
                             .map_err(|_| "CHATGPT_PLAN_STORAGE_FAILED")?;
                         next.paused_account_ids = paused
                             .into_iter()
-                            .filter(|id| next.account_ids.contains(id))
+                            .filter(|id| desk_pool_has_shared_grant(&next, id))
                             .collect();
                     }
+                    next.manual_paused_account_ids = match current.get("manualPausedAccountIds") {
+                        Some(ids) => serde_json::from_value(ids.clone())
+                            .map_err(|_| "CHATGPT_PLAN_STORAGE_FAILED")?,
+                        None => Vec::new(),
+                    };
+                    next.manual_paused_account_ids.retain(|id| next.paused_account_ids.contains(id));
                     if let Some(fingerprints) = current.get("serviceAccountIdentityFingerprints") {
                         next.service_account_identity_fingerprints =
                             serde_json::from_value(fingerprints.clone())
@@ -1371,7 +1377,7 @@ fn ensure_local_port_available(
     Ok(())
 }
 
-fn is_local_access_port_bindable(bind_host: &str, port: u16) -> Result<bool, std::io::Error> {
+pub(crate) fn is_local_access_port_bindable(bind_host: &str, port: u16) -> Result<bool, std::io::Error> {
     match StdTcpListener::bind((bind_host, port)) {
         Ok(listener) => {
             drop(listener);
@@ -2288,6 +2294,7 @@ async fn ensure_runtime_loaded_without_start_with_profile_restore(
                 chatgpt_plan_codex_image_policies: HashMap::new(),
                 chatgpt_plan_service_revision: 0,
                 paused_account_ids: Vec::new(),
+                manual_paused_account_ids: Vec::new(),
                 official_account_source_ids: HashMap::new(),
             official_account_bindings: HashMap::new(),
         service_account_identity_fingerprints: HashMap::new(),
@@ -2357,7 +2364,9 @@ async fn ensure_runtime_loaded_without_start_with_profile_restore(
         // Publish the usable configuration before reading statistics. The
         // existing single-flight maintenance task loads the snapshot separately.
         {
+            let desk_pool = DeskOverloadPool::load(account::get_data_dir()?.join("codex_local_access_overload.json"))?;
             let mut runtime = gateway_runtime().blocking_lock();
+            runtime.desk_pool = desk_pool;
             runtime.stats_snapshot_pending = true;
             runtime.stats = empty_stats_snapshot();
             if let Some(collection) = next_collection.clone() {
@@ -2757,7 +2766,7 @@ async fn refresh_bound_oauth_quota_if_due(reason: &'static str, min_interval: Du
         let runtime = quota_reserve_coordinator().lock().ok();
         runtime.as_ref().and_then(|runtime| runtime.watched_reserve.as_ref().map(|reserve|
             account.as_ref().is_none_or(|account| {
-                let decision = quota_reserve_decision(reserve, account, runtime.accounts.get(&account.id));
+                let decision = quota_reserve_decision(reserve, &account.id, account, runtime.accounts.get(&account.id));
                 decision.0 || decision.1
             }))).unwrap_or(true)
     };

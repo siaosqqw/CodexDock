@@ -205,7 +205,7 @@ exec /usr/bin/open -n -a "$bundle" --args "$@"
 "#;
 
 #[cfg(target_os = "macos")]
-fn macos_update_bundle(executable: &std::path::Path) -> Option<&std::path::Path> {
+pub(crate) fn macos_update_bundle(executable: &std::path::Path) -> Option<&std::path::Path> {
     let macos = executable.parent()?;
     let contents = macos.parent()?;
     let bundle = contents.parent()?;
@@ -214,40 +214,48 @@ fn macos_update_bundle(executable: &std::path::Path) -> Option<&std::path::Path>
         .then_some(bundle)
 }
 
+#[cfg(target_os = "macos")]
+use std::process::Command;
+
+// Wait for process exit (and release of the single-instance socket) via EOF.
+#[cfg(target_os = "macos")]
+pub(crate) fn schedule_macos_relaunch(mut command: Command) -> Result<bool, String> {
+    use std::process::{ChildStdin, Stdio};
+    use std::sync::Mutex;
+
+    static RELAUNCH_PIPE: Mutex<Option<ChildStdin>> = Mutex::new(None);
+    let mut pipe = RELAUNCH_PIPE.lock().map_err(|error| error.to_string())?;
+    if pipe.is_some() {
+        return Ok(false);
+    }
+    let _guard = crate::modules::app_lifecycle::acquire_process_spawn_guard("macOS 更新重启")
+        .map_err(|error| error.to_string())?;
+    let mut child = command
+        .env_remove("__CFBundleIdentifier")
+        .env_remove("XPC_SERVICE_NAME")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("无法安排 macOS 更新重启: {error}"))?;
+    *pipe = child.stdin.take();
+    Ok(true)
+}
+
 #[tauri::command]
 pub fn relaunch_after_update(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        use std::process::{ChildStdin, Command, Stdio};
-        use std::sync::Mutex;
         use tauri::Manager;
-
-        // Holding the writer until this process exits is more reliable than
-        // sleeping or checking whether a PID still exists.
-        static RELAUNCH_PIPE: Mutex<Option<ChildStdin>> = Mutex::new(None);
         let env = app.env();
         let exe = tauri::process::current_binary(&env).map_err(|error| error.to_string())?;
         if let Some(bundle) = macos_update_bundle(&exe) {
-            let mut pipe = RELAUNCH_PIPE.lock().map_err(|error| error.to_string())?;
-            if pipe.is_some() {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", MACOS_UPDATE_RELAUNCH, "cockpit-update-relaunch"])
+                .arg(bundle)
+                .args(env.args_os.iter().skip(1));
+            if !schedule_macos_relaunch(command)? {
                 return Ok(());
             }
-            let spawn_guard = crate::modules::app_lifecycle::acquire_process_spawn_guard(
-                "macOS 更新重启",
-            ).map_err(|error| error.to_string())?;
-            let mut child = Command::new("/bin/sh")
-                .args(["-c", MACOS_UPDATE_RELAUNCH, "cockpit-update-relaunch"])
-                .arg(bundle)
-                .args(env.args_os.iter().skip(1))
-                .env_remove("__CFBundleIdentifier")
-                .env_remove("XPC_SERVICE_NAME")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .spawn()
-                .map_err(|error| format!("无法安排 macOS 更新重启: {error}"))?;
-            *pipe = child.stdin.take();
-            drop(spawn_guard);
-            drop(pipe);
             crate::modules::floating_card_window::request_app_exit();
             app.exit(0);
             return Ok(());

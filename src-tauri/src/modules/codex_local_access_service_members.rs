@@ -130,19 +130,21 @@ pub(crate) async fn pause_chatgpt_plan_service_endpoint(
             let mut collection: CodexLocalAccessCollection =
                 serde_json::from_str(current.ok_or("CHATGPT_PLAN_SERVICE_CHANGED")?)
                     .map_err(|_| "CHATGPT_PLAN_STORAGE_FAILED")?;
-            if !collection.account_ids.contains(&id) || collection.paused_account_ids.contains(&id)
+            if !collection.account_ids.contains(&id)
+                || (collection.paused_account_ids.contains(&id)
+                    && !collection.manual_paused_account_ids.contains(&id))
             {
                 return Ok(current.unwrap().into());
             }
-            if collection.account_ids.contains(&id) && !collection.paused_account_ids.contains(&id)
-            {
+            collection.manual_paused_account_ids.retain(|entry| entry != &id);
+            if !collection.paused_account_ids.contains(&id) {
                 collection.paused_account_ids.push(id.clone());
-                collection.chatgpt_plan_service_revision = collection
-                    .chatgpt_plan_service_revision
-                    .checked_add(1)
-                    .ok_or("CHATGPT_PLAN_SERVICE_CHANGED")?;
-                collection.updated_at = now_ms();
             }
+            collection.chatgpt_plan_service_revision = collection
+                .chatgpt_plan_service_revision
+                .checked_add(1)
+                .ok_or("CHATGPT_PLAN_SERVICE_CHANGED")?;
+            collection.updated_at = now_ms();
             let content = serde_json::to_string_pretty(&collection)
                 .map_err(|_| "CHATGPT_PLAN_STORAGE_FAILED")?;
             next = Some(collection);
@@ -199,6 +201,7 @@ pub(crate) async fn pause_official_service_binding(
                 return Ok(current.unwrap().into());
             }
             collection.official_account_bindings.remove(&source);
+            collection.manual_paused_account_ids.retain(|entry| entry != &source);
             if collection.account_ids.contains(&source)
                 && !collection.paused_account_ids.contains(&source)
             {

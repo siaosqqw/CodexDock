@@ -54,7 +54,15 @@ fn instances_path() -> Result<PathBuf, String> {
 
 pub fn load_instance_store() -> Result<InstanceStore, String> {
     let path = instances_path()?;
-    instance_store::load_instance_store(&path, CODEX_INSTANCES_FILE)
+    let store = instance_store::load_instance_store(&path, CODEX_INSTANCES_FILE)?;
+    let default = get_default_codex_home()?;
+    for instance in &store.instances {
+        modules::data_paths::validate_instance_directory(
+            Path::new(&instance.user_data_dir),
+            &default,
+        )?;
+    }
+    Ok(store)
 }
 
 pub fn save_instance_store(store: &InstanceStore) -> Result<(), String> {
@@ -143,7 +151,9 @@ pub fn get_windows_app_user_data_dir(codex_home: &Path) -> Result<PathBuf, Strin
         .join(CODEX_WINDOWS_APP_DATA_DIR_NAME);
     let normalized = normalize_windows_codex_home_for_hash(codex_home);
     let digest = format!("{:x}", md5::compute(normalized.as_bytes()));
-    Ok(root.join(digest))
+    let app_dir = root.join(digest);
+    modules::data_paths::validate_desk_path(&app_dir)?;
+    Ok(app_dir)
 }
 
 #[cfg(target_os = "windows")]
@@ -713,6 +723,10 @@ pub fn create_instance(params: CreateInstanceParams) -> Result<InstanceProfile, 
         return Err("实例目录不能为空".to_string());
     }
 
+    modules::data_paths::validate_instance_directory(
+        Path::new(&user_data_dir),
+        &get_default_codex_home()?,
+    )?;
     instance_store::ensure_unique(&store, &name, &user_data_dir, None)?;
 
     let user_dir_path = PathBuf::from(&user_data_dir);

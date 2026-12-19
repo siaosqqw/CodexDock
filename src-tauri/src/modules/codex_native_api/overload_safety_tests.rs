@@ -1,4 +1,4 @@
-//! Buffered HTTP failures can recover before business output reaches the client.
+//! Only pre-execution HTTP failures are safe to replay, even before publication.
 use super::*;
 
 fn executed_rejections() -> Vec<Value> {
@@ -15,7 +15,7 @@ fn executed_rejections() -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn buffered_gateway_error_recovers_even_when_its_body_contains_output_evidence() {
+async fn buffered_gateway_error_with_execution_evidence_never_replays() {
     for error in executed_rejections() {
         for allow_alternates in [false, true] {
             let (host, mut handle, task, _temp) = fixture(Scenario {
@@ -34,17 +34,17 @@ async fn buffered_gateway_error_recovers_even_when_its_body_contains_output_evid
                 .send()
                 .await
                 .unwrap();
-            assert_eq!(response.status().as_u16(), 200);
+            assert_eq!(response.status().as_u16(), 503, "{error}");
             let output = response.text().await.unwrap();
-            assert!(output.contains("completed"), "{output}");
-            assert!(!output.contains("already-executed"), "{output}");
+            assert!(!output.contains("response.completed"), "{output}");
             handle.shutdown(Duration::from_secs(2)).await.unwrap();
             task.abort();
             let requests = host.inner.requests.lock().unwrap();
-            assert_eq!(requests.len(), 2, "{error}");
+            assert_eq!(requests.len(), 1, "{error}");
             assert_eq!(requests[0].0, 0);
-            assert_eq!(requests[1].0, usize::from(allow_alternates));
-            assert_eq!(host.inner.reports.lock().unwrap().len(), 1);
+            let reports = host.inner.reports.lock().unwrap();
+            assert_eq!(reports.len(), 1);
+            assert!(!reports[0].success);
         }
     }
 }

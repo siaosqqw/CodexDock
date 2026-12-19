@@ -29,7 +29,7 @@ interface StorageOverview {
   runtimePackages?: { path: string; bytes: number; referenced: boolean }[];
 }
 
-export function SettingsStorageOverviewSection({ active }: { active: boolean }) {
+export function SettingsStorageOverviewSection({ active, showAcp = true }: { active: boolean; showAcp?: boolean }) {
   const { t, i18n } = useTranslation();
   const [overview, setOverview] = useState<StorageOverview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -112,14 +112,14 @@ export function SettingsStorageOverviewSection({ active }: { active: boolean }) 
             </button>
           </div>
         </div>
-        <div className="settings-row storage-management-entry">
+        {showAcp && <div className="settings-row storage-management-entry">
           <span className="row-title">{t('settings.acpStorage.title')}</span>
           <div className="storage-management-entry-actions">
             <button type="button" className="btn btn-secondary" aria-haspopup="dialog" onClick={() => setDialog('acp')}>
               {t('common.open')}
             </button>
           </div>
-        </div>
+        </div>}
       </div>
       {active && dialog === 'overview' && (
         <SettingsStorageDialog title={t('settings.storageOverview.estimated')} onClose={close} actions={
@@ -220,7 +220,7 @@ export function SettingsStorageOverviewSection({ active }: { active: boolean }) 
           )}
         </SettingsStorageDialog>
       )}
-      <SettingsAcpStorageSection open={active && dialog === 'acp'} onClose={close} onCleanup={() => void refresh(true)} />
+      {showAcp && <SettingsAcpStorageSection open={active && dialog === 'acp'} onClose={close} onCleanup={() => void refresh(true)} />}
       <SettingsInstanceCleanupSection open={active && dialog === 'cleanup'} onClose={close} onCleanup={() => void refresh(true)} />
     </section>
   );

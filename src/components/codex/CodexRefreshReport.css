@@ -1,0 +1,31 @@
+.dock-refresh-report {
+  margin-block: 10px;
+  padding: 10px 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.dock-refresh-report .dock-refresh-heading,
+.dock-refresh-report details > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dock-refresh-report .dock-refresh-heading > span { flex: 1 1 210px; color: var(--text-primary); }
+.dock-refresh-report details > summary { cursor: pointer; font-size: 12px; margin-top: 4px; }
+.dock-refresh-report details[open] summary svg { transform: rotate(180deg); }
+.dock-refresh-report :is([role="alert"], [data-failed="true"]) { color: var(--text-error, var(--danger)); }
+.dock-refresh-items { max-height: 240px; overflow-y: auto; margin-top: 8px; }
+.dock-refresh-items > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 46px minmax(0, 1.4fr);
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+.dock-refresh-items > div > span:first-child { color: var(--text-primary); }

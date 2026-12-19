@@ -78,8 +78,10 @@ async function retry(t: TestContext, state: object, onlySwitch = false, launchRe
   request();
   const detail = takePendingCodexOpenAddAccountRequest();
   assert.equal(detail?.targetAccountId, account.id);
+  let activeTab = 'instances';
   const context: Record<string, any> = {
     window, CustomEvent, Error, isCodexLaunchUnconfirmed, shouldDispatchSwitchedCli,
+    setActiveTab: (tab: string) => { activeTab = tab; },
     codexAccountsRef: { current: [account] }, explicitApiServiceChoiceRef: {},
     oauthAttemptSeqRef: { current: 1 }, addStatusRef: { current: 'idle' },
     oauthLoginIdRef, showAddModalRef: { current: true }, addTabRef: { current: 'oauth' },
@@ -116,6 +118,7 @@ async function retry(t: TestContext, state: object, onlySwitch = false, launchRe
   ]) context['set' + name] = noop;
   context.openCodexAddModal = base('openCodexAddModal', context);
   await base('openFromRequest', context)(detail);
+  assert.equal(activeTab, 'overview');
   const pending = oauth('completeOauthSuccess', context)(account);
   await settlePromises();
   return {

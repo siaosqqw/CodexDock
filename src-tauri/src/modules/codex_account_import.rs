@@ -44,6 +44,7 @@ fn import_from_local_at_inner(codex_home: &Path) -> Result<CodexAccount, String>
             snapshot.account_id,
             snapshot.organization_id,
             snapshot.subscription_active_until,
+            false,
         )?;
         logger::log_info(&format!(
             "Codex 本机导入已采用官方凭据存储: account_id={}, home={}",
@@ -98,6 +99,7 @@ fn import_from_local_at_inner(codex_home: &Path) -> Result<CodexAccount, String>
                 snapshot.account_id,
                 snapshot.organization_id,
                 snapshot.subscription_active_until,
+                false,
             )?;
             logger::log_info(&format!(
                 "Codex 本机导入已采用官方凭据存储: account_id={}, home={}",
@@ -109,7 +111,7 @@ fn import_from_local_at_inner(codex_home: &Path) -> Result<CodexAccount, String>
     }
 
     if let Some(tokens) = auth_file.tokens.clone() {
-        return upsert_account_from_auth_tokens(tokens);
+        return upsert_account_from_auth_tokens(tokens, false);
     }
 
     if let Some(api_key) = fallback_api_key {
@@ -138,7 +140,14 @@ fn import_from_local_at_inner(codex_home: &Path) -> Result<CodexAccount, String>
     ))
 }
 
-fn import_account_struct(account: CodexAccount) -> Result<CodexAccount, String> {
+fn import_account_struct(
+    account: CodexAccount,
+    preview: Option<&CodexBatchImportItem>,
+) -> Result<CodexAccount, String> {
+    if preview.is_some() && (account.is_agent_identity_auth() || is_pending_oauth_account(&account)) {
+        let current = batch_import_target(&load_account_index_inner(false)?, &account)?;
+        check_batch_import_target(preview, current.as_ref())?;
+    }
     if let Some(identity) = account.agent_identity.clone() {
         let mut imported = upsert_agent_identity_account(identity)?;
         let mut changed = false;
@@ -171,7 +180,7 @@ fn import_account_struct(account: CodexAccount) -> Result<CodexAccount, String> 
     if account.is_api_key_auth() || account.openai_api_key.is_some() {
         let api_key = normalize_optional_ref(account.openai_api_key.as_deref())
             .ok_or("API Key 账号缺少 OPENAI_API_KEY")?;
-        let mut api_acc = upsert_api_key_account(
+        let mut api_acc = upsert_api_key_account_checked(
             api_key,
             account.api_base_url.clone(),
             Some(account.api_provider_mode),
@@ -187,6 +196,7 @@ fn import_account_struct(account: CodexAccount) -> Result<CodexAccount, String> 
             account.account_name.clone(),
             Some(account.api_model_context_windows.clone()),
             account.api_auth_scheme.clone(),
+            preview,
         )?;
         let mut changed = false;
         if !account.api_image_generation_account_ids.is_empty()
@@ -230,7 +240,10 @@ fn import_account_struct(account: CodexAccount) -> Result<CodexAccount, String> 
 
     let imported_auth_file_plan_type =
         normalize_auth_file_plan_type(account.auth_file_plan_type.as_deref());
-    let mut imported = upsert_account(account.tokens)?;
+    let web_session = account.is_web_session_auth();
+    let mut imported = upsert_account_with_hints_and_reauth_target(
+        account.tokens, None, None, None, OAuthWriteSource::Import { web_session, preview }, None,
+    )?;
     let mut changed = apply_auth_file_plan_type(&mut imported, imported_auth_file_plan_type);
 
     if let Some(tags) = account.tags {
@@ -265,7 +278,7 @@ fn import_account_struct(account: CodexAccount) -> Result<CodexAccount, String> 
     Ok(imported)
 }
 
-fn upsert_account_from_auth_tokens(tokens: CodexAuthTokens) -> Result<CodexAccount, String> {
+fn upsert_account_from_auth_tokens(tokens: CodexAuthTokens, web_session: bool) -> Result<CodexAccount, String> {
     let account_id_hint = tokens.account_id.clone();
     let tokens = CodexTokens {
         id_token: tokens.id_token,
@@ -282,10 +295,12 @@ fn upsert_account_from_auth_tokens(tokens: CodexAuthTokens) -> Result<CodexAccou
                 account_id: account_id_hint,
                 ..Default::default()
             },
+            web_session,
+            None,
         );
     }
 
-    upsert_account_with_hints(tokens, account_id_hint, None)
+    upsert_account_with_import_hints(tokens, account_id_hint, None, None, web_session)
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -331,6 +346,8 @@ static CODEX_IMPORTED_GROUP_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct CodexPortableAccountMetadata {
     #[serde(default)]
+    web_session: bool,
+    #[serde(default)]
     tags: Option<Vec<String>>,
     #[serde(default)]
     account_name: Option<String>,
@@ -343,6 +360,7 @@ struct CodexPortableAccountMetadata {
 impl CodexPortableAccountMetadata {
     fn from_value(value: &serde_json::Value) -> Self {
         Self {
+            web_session: is_web_session_import(value),
             tags: read_json_string_array(value, &["tags"]),
             account_name: read_json_string(value, &["account_name", "accountName"]),
             account_structure: read_json_string(value, &["account_structure", "accountStructure"]),
@@ -974,15 +992,9 @@ fn normalize_codex_session_value(
     None
 }
 
-fn mark_imported_web_session_account(mut account: CodexAccount) -> Result<CodexAccount, String> {
-    if account.is_api_key_auth() || account.is_agent_identity_auth() {
-        return Ok(account);
-    }
-    if account.token_source_mode.trim() != CODEX_TOKEN_SOURCE_WEB_SESSION {
-        account.token_source_mode = CODEX_TOKEN_SOURCE_WEB_SESSION.to_string();
-        save_account(&account)?;
-    }
-    Ok(account)
+fn is_web_session_import(value: &serde_json::Value) -> bool {
+    value.get("token_source_mode").and_then(serde_json::Value::as_str) == Some(CODEX_TOKEN_SOURCE_WEB_SESSION)
+        || normalize_codex_session_value(value, 0).is_some()
 }
 
 fn extract_codex_session_candidate_from_value(
@@ -1154,7 +1166,7 @@ async fn upsert_account_from_refresh_token(
     note_update: CodexAccountNoteUpdate,
 ) -> Result<CodexAccount, String> {
     let tokens = codex_oauth::refresh_access_token(&refresh_token).await?;
-    let mut account = upsert_account(tokens)?;
+    let mut account = upsert_imported_account(tokens)?;
     save_account_note_update_if_present(&mut account, note_update)?;
     Ok(account)
 }
@@ -1169,6 +1181,8 @@ fn upsert_account_from_access_token(
             account_note,
             ..Default::default()
         },
+        false,
+        None,
     )
 }
 
@@ -1192,12 +1206,126 @@ pub fn import_access_token_account(
             account_name: Some(account_name),
             ..Default::default()
         },
+        false,
+        None,
     )
+}
+
+// 导入时间和文件修改时间只能说明何时复制了备份，不能用于判断授权新旧。
+fn import_credential_issued_at(tokens: &CodexTokens) -> Option<i64> {
+    [&tokens.access_token, &tokens.id_token]
+        .into_iter()
+        .find_map(|token| decode_jwt_payload_value(token)?.get("iat")?.as_i64())
+}
+
+struct ImportCredentialAge {
+    issued: Option<i64>,
+    expires: Option<i64>,
+    renewable: bool,
+}
+
+impl ImportCredentialAge {
+    fn from_tokens(tokens: &CodexTokens) -> Self {
+        Self {
+            issued: import_credential_issued_at(tokens),
+            expires: codex_oauth::jwt_token_expiration_timestamp(&tokens.access_token),
+            renewable: tokens
+                .refresh_token
+                .as_ref()
+                .is_some_and(|value| !value.trim().is_empty()),
+        }
+    }
+
+    fn older_than(&self, other: &Self) -> bool {
+        // 有效登录优先于已过期的备份，其余只依据双方都提供的签发时间。
+        if let (Some(left), Some(right)) = (self.expires, other.expires) {
+            let now = now_timestamp();
+            if (left <= now) != (right <= now) {
+                return left <= now;
+            }
+        }
+        matches!((self.issued, other.issued), (Some(left), Some(right)) if left < right)
+    }
+}
+
+fn is_canonical_storage_id(id: &str, prefix: &str) -> bool {
+    id.strip_prefix(prefix).is_some_and(|suffix| {
+        suffix.len() == 32 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
+// 仅 access_token 的账号可能没有邮箱。此时仍须找到同一用户、工作区及组织，
+// 否则旧文件会绕过已存在账号检查。摘要没有身份字段，先按存储 ID 缩小读取范围。
+fn existing_oauth_import_id(
+    index: &CodexAccountIndex,
+    email: &str,
+    user_id: Option<&str>,
+    workspace: Option<&str>,
+    org: Option<&str>,
+) -> Option<String> {
+    if let Some(id) = find_existing_account_id(index, email, workspace, org) {
+        return Some(id);
+    }
+    let user = normalize_optional_ref(user_id)?;
+    let workspace = normalize_optional_ref(workspace)?;
+    for row in &index.accounts {
+        if row.email.eq_ignore_ascii_case(email)
+            || matches!(row.plan_type.as_deref(), Some(API_KEY_LOGIN_PLAN_TYPE | COCKPIT_API_LOGIN_PLAN_TYPE))
+        {
+            continue;
+        }
+        if is_canonical_storage_id(&row.id, "codex_")
+            && row.id != build_account_storage_id(&row.email, Some(&workspace), org)
+        {
+            continue;
+        }
+        let Some(saved) = load_account(&row.id) else { continue };
+        if confirmed_duplicate_key(&saved).is_some()
+            && saved.user_id.as_deref() == Some(user.as_str())
+            && saved.account_id.as_deref() == Some(workspace.as_str())
+            && saved.organization_id.as_deref() == org
+        {
+            return Some(row.id.clone());
+        }
+    }
+    None
+}
+
+fn oauth_import_issue(
+    saved: &CodexAccount,
+    tokens: &CodexTokens,
+    user_id: Option<&str>,
+    account_id: Option<&str>,
+    organization_id: Option<&str>,
+    web_session: bool,
+) -> Option<(&'static str, &'static str)> {
+    if web_session && !saved.is_web_session_auth() && !is_pending_oauth_account(saved) {
+        return Some(("invalid", "网页会话仅可查看额度，已保留本机正常授权"));
+    }
+    if !is_oauth_identity_candidate(saved)
+        || oauth_reauth_identity_conflicts(saved, user_id, account_id, organization_id)
+    {
+        return Some(("invalid", "与本机账号的用户或工作区不一致，已阻止覆盖"));
+    }
+    if saved.account_id.is_some()
+        && account_id.is_none()
+        && saved.tokens.access_token != tokens.access_token
+    {
+        return Some(("invalid", "缺少工作区信息，无法确认与本机账号相同"));
+    }
+    if ImportCredentialAge::from_tokens(tokens)
+        .older_than(&ImportCredentialAge::from_tokens(&saved.tokens))
+    {
+        return Some(("stale", "登录信息早于本机记录，已保留本机登录"));
+    }
+    None
 }
 
 fn upsert_account_from_access_token_with_hints(
     access_token: String,
     hints: CodexAccessTokenImportHints,
+    web_session: bool,
+    preview: Option<&CodexBatchImportItem>,
 ) -> Result<CodexAccount, String> {
     let note_update = codex_account_note_update_from_hints(&hints);
     let access_token =
@@ -1241,18 +1369,34 @@ fn upsert_account_from_access_token_with_hints(
         refresh_token: None,
     };
 
-    let mut index = load_account_index();
+    let initial_index = load_account_index_inner(false)?;
+    let _guard = CODEX_ACCOUNT_MUTATION_LOCK
+        .lock()
+        .map_err(|_| "Codex 账号写入锁已损坏".to_string())?;
+    let mut index = read_saved_account_index()?.unwrap_or(initial_index);
     let generated_id =
         build_account_storage_id(&email, account_id.as_deref(), organization_id.as_deref());
-    let existing_id = find_existing_account_id(
+    let existing_id = existing_oauth_import_id(
         &index,
         &email,
+        user_id.as_deref(),
         account_id.as_deref(),
         organization_id.as_deref(),
     )
     .unwrap_or_else(|| generated_id.clone());
 
-    let mut account = if let Some(mut acc) = load_account(&existing_id) {
+    let current = load_account_checked(&existing_id)?;
+    check_batch_import_target(preview, current.as_ref())?;
+    let mut account = if let Some(mut acc) = current {
+        if let Some((_, reason)) = oauth_import_issue(
+            &acc, &tokens, user_id.as_deref(), account_id.as_deref(), organization_id.as_deref(),
+            web_session,
+        ) {
+            return Err(reason.into());
+        }
+        if acc.tokens.access_token == tokens.access_token {
+            tokens.id_token.clone_from(&acc.tokens.id_token);
+        }
         tokens = retain_existing_refresh_token_if_missing(tokens, Some(&acc));
         acc.tokens = tokens;
         mark_token_chain_updated(&mut acc);
@@ -1266,11 +1410,11 @@ fn upsert_account_from_access_token_with_hints(
         acc.api_provider_name = None;
         acc.bound_oauth_account_id = None;
         acc.bound_oauth_use_local_gateway = false;
-        acc.user_id = user_id;
+        acc.user_id = user_id.or(acc.user_id);
         acc.plan_type = plan_type.clone();
         acc.subscription_active_until = subscription_active_until.clone();
-        acc.account_id = account_id.clone();
-        acc.organization_id = organization_id.clone();
+        acc.account_id = account_id.clone().or(acc.account_id);
+        acc.organization_id = organization_id.clone().or(acc.organization_id);
         if hints.account_name.is_some() {
             acc.account_name = hints.account_name.clone();
         }
@@ -1313,8 +1457,11 @@ fn upsert_account_from_access_token_with_hints(
         acc
     };
     apply_account_note_update_if_present(&mut account, note_update);
+    if web_session {
+        account.token_source_mode = CODEX_TOKEN_SOURCE_WEB_SESSION.to_string();
+    }
 
-    save_account_from_user_action(&mut account)?;
+    save_account_from_user_action_unlocked(&mut account)?;
 
     if let Some(summary) = index.accounts.iter_mut().find(|item| item.id == account.id) {
         summary.email = account.email.clone();
@@ -1344,6 +1491,7 @@ fn upsert_account_from_access_token_with_hints(
 
 async fn import_codex_candidate(
     candidate: CodexJsonImportCandidate,
+    web_session: bool,
 ) -> Result<CodexAccount, String> {
     match candidate {
         CodexJsonImportCandidate::FullToken {
@@ -1357,6 +1505,7 @@ async fn import_codex_candidate(
                 account_id_hint,
                 None,
                 subscription_active_until_hint,
+                web_session,
             )?;
             save_account_note_update_if_present(&mut account, note_update)?;
             Ok(account)
@@ -1364,7 +1513,7 @@ async fn import_codex_candidate(
         CodexJsonImportCandidate::AccessToken {
             access_token,
             hints,
-        } => upsert_account_from_access_token_with_hints(access_token, hints),
+        } => upsert_account_from_access_token_with_hints(access_token, hints, web_session, None),
         CodexJsonImportCandidate::RefreshToken {
             refresh_token,
             note_update,
@@ -1422,6 +1571,53 @@ fn try_parse_pending_oauth_delimited_line(line: &str) -> Option<(String, CodexAc
     ))
 }
 
+// 文本和旧文件入口没有预览页。按实际写入的本地账号统计，返回最后保存的版本。
+fn unique_imported_accounts(mut accounts: Vec<CodexAccount>) -> Vec<CodexAccount> {
+    let mut seen = HashSet::new();
+    accounts.reverse();
+    accounts.retain(|account| seen.insert(account.id.clone()));
+    accounts.reverse();
+    accounts
+}
+
+fn unique_import_rows<T>(
+    rows: Vec<T>,
+    mut preview: impl FnMut(&T) -> Result<Option<(CodexAccount, bool)>, String>,
+) -> Result<Vec<T>, String> {
+    let mut seen = ImportChoices::default();
+    let mut skipped = HashSet::new();
+    for (position, row) in rows.iter().enumerate() {
+        if let Some((account, web_session)) = preview(row)? {
+            if let Some(duplicate) = seen.duplicate_position(position, &account, web_session) {
+                skipped.insert(duplicate);
+            }
+        }
+    }
+    Ok(rows
+        .into_iter()
+        .enumerate()
+        .filter_map(|(position, row)| (!skipped.contains(&position)).then_some(row))
+        .collect())
+}
+
+fn unique_json_import_rows(
+    values: Vec<serde_json::Value>,
+) -> Result<Vec<serde_json::Value>, String> {
+    unique_import_rows(values, |value| {
+        if let Some(draft) = api_key_draft_from_value(value, None)? {
+            return preview_account_for_draft(&draft).map(|account| Some((account, false)));
+        }
+        let Some(candidate) = extract_codex_import_candidate_from_value(value) else {
+            return Ok(None);
+        };
+        if matches!(candidate, CodexJsonImportCandidate::RefreshToken { .. }) {
+            return Ok(None);
+        }
+        let account = preview_account_for_draft(&codex_batch_import_draft_from_candidate(candidate))?;
+        Ok(Some((account, is_web_session_import(value))))
+    })
+}
+
 async fn import_accounts_from_token_lines(content: &str) -> Result<Vec<CodexAccount>, String> {
     let lines: Vec<String> = content
         .lines()
@@ -1433,6 +1629,7 @@ async fn import_accounts_from_token_lines(content: &str) -> Result<Vec<CodexAcco
     }
 
     let mut accounts = Vec::new();
+    let mut candidates = Vec::new();
     for (index, line) in lines.into_iter().enumerate() {
         if let Some((email, update)) = try_parse_pending_oauth_delimited_line(&line) {
             accounts.push(
@@ -1448,20 +1645,21 @@ async fn import_accounts_from_token_lines(content: &str) -> Result<Vec<CodexAcco
             Err(_) => vec![serde_json::Value::String(line)],
         };
 
-        for value in values {
-            if let Some(identity) = parse_agent_identity_from_value(&value)? {
-                accounts.push(upsert_agent_identity_account(identity)?);
-                continue;
-            }
-            let candidate = extract_codex_import_candidate_from_value(&value).ok_or_else(|| {
-                "未找到有效的 Codex 凭据（需要 Agent Identity、session JSON、accessToken/access_token、id_token + access_token，或 refresh_token）"
-                    .to_string()
-            })?;
-            accounts.push(import_codex_candidate(candidate).await?);
+        candidates.extend(values);
+    }
+    for value in unique_json_import_rows(candidates)? {
+        if let Some(identity) = parse_agent_identity_from_value(&value)? {
+            accounts.push(upsert_agent_identity_account(identity)?);
+            continue;
         }
+        let candidate = extract_codex_import_candidate_from_value(&value).ok_or_else(|| {
+            "未找到有效的 Codex 凭据（需要 Agent Identity、session JSON、accessToken/access_token、id_token + access_token，或 refresh_token）"
+                .to_string()
+        })?;
+        accounts.push(import_codex_candidate(candidate, is_web_session_import(&value)).await?);
     }
 
-    Ok(accounts)
+    Ok(unique_imported_accounts(accounts))
 }
 
 fn is_sub2api_codex_oauth_account(value: &serde_json::Value) -> bool {
@@ -1499,11 +1697,8 @@ async fn import_sub2api_export_from_value(
         .and_then(|item| item.as_array())
         .ok_or("Sub2API JSON 缺少 accounts 数组")?;
     let mut imported = Vec::new();
-
-    for (index, item) in accounts.iter().enumerate() {
-        if !is_sub2api_codex_oauth_account(item) {
-            continue;
-        }
+    let rows = accounts.iter().filter(|item| is_sub2api_codex_oauth_account(item)).cloned().collect();
+    for (index, item) in unique_json_import_rows(rows)?.iter().enumerate() {
         if let Some(identity) = parse_agent_identity_from_value(item)? {
             imported.push(upsert_agent_identity_account(identity)?);
             continue;
@@ -1514,7 +1709,7 @@ async fn import_sub2api_export_from_value(
                 index + 1
             )
         })?;
-        let mut account = import_codex_candidate(candidate).await?;
+        let mut account = import_codex_candidate(candidate, is_web_session_import(item)).await?;
         account.codex_fingerprint_mode = read_codex_fingerprint_mode(item);
         account.codex_cli_only =
             read_codex_client_policy_bool(item, "codex_cli_only").unwrap_or(false);
@@ -1530,7 +1725,7 @@ async fn import_sub2api_export_from_value(
         );
     }
 
-    Ok(Some(imported))
+    Ok(Some(unique_imported_accounts(imported)))
 }
 
 async fn import_account_from_json_value(
@@ -1551,14 +1746,14 @@ async fn import_account_from_json_value(
 async fn import_account_core_from_json_value(
     value: serde_json::Value,
 ) -> Result<Option<CodexAccount>, String> {
-    let is_web_session = normalize_codex_session_value(&value, 0).is_some();
+    let is_web_session = is_web_session_import(&value);
 
     if let Some(identity) = parse_agent_identity_from_value(&value)? {
         return Ok(Some(upsert_agent_identity_account(identity)?));
     }
 
     if let Some(account) = pending_oauth_account_from_value(&value) {
-        return Ok(Some(import_account_struct(account)?));
+        return Ok(Some(import_account_struct(account, None)?));
     }
 
     if is_auth_mode_apikey(
@@ -1607,21 +1802,11 @@ async fn import_account_core_from_json_value(
     }
 
     if let Some(candidate) = extract_codex_import_candidate_from_value(&value) {
-        let account = import_codex_candidate(candidate).await?;
-        return Ok(Some(if is_web_session {
-            mark_imported_web_session_account(account)?
-        } else {
-            account
-        }));
+        return import_codex_candidate(candidate, is_web_session).await.map(Some);
     }
 
     if let Ok(account) = serde_json::from_value::<CodexAccount>(value) {
-        let account = import_account_struct(account)?;
-        return Ok(Some(if is_web_session {
-            mark_imported_web_session_account(account)?
-        } else {
-            account
-        }));
+        return import_account_struct(account, None).map(Some);
     }
 
     Ok(None)
@@ -1725,7 +1910,8 @@ pub async fn import_from_json(json_content: &str) -> Result<Vec<CodexAccount>, S
         }
 
         if let Some(tokens) = auth_file.tokens {
-            let mut account = upsert_account_from_auth_tokens(tokens)?;
+            let web_session = raw_value.as_ref().is_some_and(is_web_session_import);
+            let mut account = upsert_account_from_auth_tokens(tokens, web_session)?;
             if let Some(value) = raw_value.as_ref() {
                 save_account_note_update_if_present(
                     &mut account,
@@ -1781,14 +1967,14 @@ pub async fn import_from_json(json_content: &str) -> Result<Vec<CodexAccount>, S
             serde_json::Value::Array(items) => {
                 let mut result = Vec::new();
 
-                for item in items {
+                for item in unique_json_import_rows(items)? {
                     if let Some(account) = import_account_from_json_value(item).await? {
                         result.push(account);
                     }
                 }
 
                 if !result.is_empty() {
-                    return Ok(result);
+                    return Ok(unique_imported_accounts(result));
                 }
             }
             _ => {}
@@ -1798,7 +1984,7 @@ pub async fn import_from_json(json_content: &str) -> Result<Vec<CodexAccount>, S
     if let Some(items) = parse_line_delimited_json_values(json_content)? {
         let mut result = Vec::new();
 
-        for (index, item) in items.into_iter().enumerate() {
+        for (index, item) in unique_json_import_rows(items)?.into_iter().enumerate() {
             match import_account_from_json_value(item).await? {
                 Some(account) => result.push(account),
                 None => {
@@ -1811,7 +1997,7 @@ pub async fn import_from_json(json_content: &str) -> Result<Vec<CodexAccount>, S
         }
 
         if !result.is_empty() {
-            return Ok(result);
+            return Ok(unique_imported_accounts(result));
         }
     }
 
@@ -2055,7 +2241,7 @@ fn codex_batch_import_snapshot_from_session(
 fn codex_batch_import_session_from_snapshot(
     snapshot: CodexBatchImportSessionSnapshot,
 ) -> CodexBatchImportSession {
-    let status = if snapshot.status == "scanning" {
+    let status = if matches!(snapshot.status.as_str(), "scanning" | "importing") {
         "cancelled".to_string()
     } else {
         snapshot.status
@@ -2190,7 +2376,12 @@ fn load_codex_batch_import_session_snapshot(
                 error
             )
         })?;
-    Ok(Some(codex_batch_import_session_from_snapshot(snapshot)))
+    let mut session = codex_batch_import_session_from_snapshot(snapshot);
+    for item in &mut session.items {
+        item.preview.default_selected = item.preview.status == "ready";
+    }
+    index_batch_import_items(&mut session.items);
+    Ok(Some(session))
 }
 
 fn remove_codex_batch_import_session_snapshot(session_id: &str) {
@@ -2698,12 +2889,142 @@ fn codex_batch_import_account_type(account: &CodexAccount) -> String {
     }
 }
 
+fn batch_import_target(
+    index: &CodexAccountIndex,
+    account: &CodexAccount,
+) -> Result<Option<CodexAccount>, String> {
+    // 使用与实际保存相同的身份匹配规则。导出文件内的本地 ID 不能作为目标。
+    let target = if let Some(key) = account
+        .openai_api_key
+        .as_deref()
+        .and_then(normalize_api_key)
+    {
+        return existing_api_key_import(index, account, &key);
+    } else if let Some(identity) = &account.agent_identity {
+        return existing_agent_identity(identity);
+    } else if is_pending_oauth_account(account) {
+        index
+            .accounts
+            .iter()
+            .find(|item| item.email.eq_ignore_ascii_case(&account.email))
+            .map(|item| item.id.clone())
+            .unwrap_or_else(|| {
+                build_account_storage_id(&account.email, Some("pending_oauth"), None)
+            })
+    } else {
+        let workspace = account.account_id.as_deref();
+        let org = account.organization_id.as_deref();
+        existing_oauth_import_id(index, &account.email, account.user_id.as_deref(), workspace, org)
+            .unwrap_or_else(|| build_account_storage_id(&account.email, workspace, org))
+    };
+    load_account_checked(&target)
+}
+
+fn batch_import_key(account: &CodexAccount) -> String {
+    // 相同 Key 的不同供应商配置仍会写到同一条本地记录，不能在本批重复更新。
+    if let Some(key) = account
+        .openai_api_key
+        .as_deref()
+        .and_then(normalize_api_key)
+    {
+        return build_api_key_account_id(&key);
+    }
+    confirmed_duplicate_key(account).unwrap_or_else(|| {
+        if is_oauth_identity_candidate(account) && !is_pending_oauth_account(account) {
+            build_account_storage_id(
+                &account.email.to_ascii_lowercase(),
+                account.account_id.as_deref(),
+                account.organization_id.as_deref(),
+            )
+        } else {
+            account.id.clone()
+        }
+    })
+}
+
+const BATCH_IMPORT_DUPLICATE_REASON: &str = "同一批次中已有该账号，本次只导入一份";
+
+fn mark_batch_duplicate(item: &mut CodexBatchImportItem) {
+    item.status = "duplicate".into();
+    item.error = Some(BATCH_IMPORT_DUPLICATE_REASON.into());
+    item.selectable = false;
+    item.default_selected = false;
+}
+
+// 只在内存中记录位置和签发信息。相同身份优先保留较新的登录，无法区分时优先完整授权。
+#[derive(Default)]
+struct ImportChoices {
+    winners: HashMap<String, (usize, ImportCredentialAge, bool)>,
+}
+
+impl ImportChoices {
+    fn duplicate_position(
+        &mut self, position: usize, account: &CodexAccount, web_session: bool,
+    ) -> Option<usize> {
+        let key = batch_import_key(account);
+        let incoming = ImportCredentialAge::from_tokens(&account.tokens);
+        if let Some((previous, saved, read_only)) = self.winners.get_mut(&key) {
+            let replace = if *read_only != web_session {
+                !web_session
+            } else {
+                saved.older_than(&incoming)
+                    || (!incoming.older_than(saved) && incoming.renewable && !saved.renewable)
+            };
+            if replace {
+                *saved = incoming;
+                *read_only = web_session;
+                return Some(std::mem::replace(previous, position));
+            }
+            return Some(position);
+        }
+        self.winners.insert(key, (position, incoming, web_session));
+        None
+    }
+}
+
+fn index_batch_import_items(items: &mut [CodexBatchImportCachedItem]) -> ImportChoices {
+    let mut seen = ImportChoices::default();
+    for position in 0..items.len() {
+        let item = &mut items[position];
+        if !item.preview.selectable {
+            continue;
+        }
+        let account = item
+            .draft
+            .as_ref()
+            .ok_or_else(|| "导入预览缺少账号草稿".to_string())
+            .and_then(preview_account_for_draft);
+        match account {
+            Ok(account) => {
+                if let Some(duplicate) = seen.duplicate_position(position, &account, item.metadata.web_session) {
+                    mark_batch_duplicate(&mut items[duplicate].preview);
+                }
+            }
+            Err(error) => {
+                item.preview.status = "invalid".into();
+                item.preview.error = Some(error);
+                item.preview.selectable = false;
+                item.preview.default_selected = false;
+            }
+        }
+    }
+    seen
+}
+
+struct CodexBatchImportScan {
+    accounts: Result<CodexAccountIndex, String>,
+    seen: ImportChoices,
+    replaced: Option<usize>,
+}
+
 async fn build_codex_batch_import_item(
     session_id: &str,
     index: usize,
     source: String,
     value: serde_json::Value,
     check_quota: bool,
+    scan: &mut CodexBatchImportScan,
+    position: usize,
 ) -> CodexBatchImportCachedItem {
     let item_id = format!("{}-item-{}", session_id, index + 1);
     let metadata = CodexPortableAccountMetadata::from_value(&value);
@@ -2789,33 +3110,56 @@ async fn build_codex_batch_import_item(
     // 预览同样使用文件里的标签与账号名，列表标签与实际导入结果保持一致。
     apply_portable_account_metadata(&mut account, &metadata);
 
-    let existing = load_account(&account.id).is_some();
-    let (quota_status, quota_error, quota, status) = if check_quota
+    let target = scan.accounts.as_ref().map_err(Clone::clone)
+        .and_then(|index| batch_import_target(index, &account));
+    let existing = matches!(target, Ok(Some(_)));
+    let mut issue = match target {
+        Ok(Some(saved)) => {
+            account.id.clone_from(&saved.id);
+            if is_pending_oauth_account(&account) && !is_pending_oauth_account(&saved) {
+                Some(("invalid", "该邮箱已有授权账号".to_string()))
+            } else if is_oauth_identity_candidate(&account) {
+                oauth_import_issue(
+                    &saved, &account.tokens, account.user_id.as_deref(),
+                    account.account_id.as_deref(), account.organization_id.as_deref(),
+                    metadata.web_session,
+                ).map(|(status, reason)| (status, reason.to_string()))
+            } else {
+                None
+            }
+        }
+        Ok(None) => None,
+        Err(error) => Some(("invalid", error)),
+    };
+    if issue.is_none() {
+        if let Some(duplicate) = scan.seen.duplicate_position(position, &account, metadata.web_session) {
+            if duplicate == position {
+                issue = Some(("duplicate", BATCH_IMPORT_DUPLICATE_REASON.into()));
+            } else {
+                scan.replaced = Some(duplicate);
+            }
+        }
+    }
+    let (quota_status, quota_error, quota) = if issue.is_none() && check_quota
         && !account.is_agent_identity_auth()
         && !crate::modules::codex_quota::account_relay_balance_disabled(&account)
     {
-        let quota_result = crate::modules::codex_quota::probe_import_account_quota(&account).await;
-        let (quota_status, quota_error, quota) = match quota_result {
+        match crate::modules::codex_quota::probe_import_account_quota(&account).await {
             Ok(quota) => ("success".to_string(), None, Some(quota)),
             Err(error) if error == crate::modules::codex_quota::RELAY_BALANCE_DISABLED => {
                 ("skipped".to_string(), None, None)
             }
             Err(error) => ("failed".to_string(), Some(error), None),
-        };
-        let status = if quota_status == "failed" {
-            "quota_failed".to_string()
-        } else if existing {
-            "existing".to_string()
-        } else {
-            "ready".to_string()
-        };
-        (quota_status, quota_error, quota, status)
-    } else if existing {
-        ("skipped".to_string(), None, None, "existing".to_string())
+        }
     } else {
-        ("skipped".to_string(), None, None, "ready".to_string())
+        ("skipped".to_string(), None, None)
     };
-    let default_selected = status == "ready" || status == "existing";
+    let (status, error) = match issue {
+        Some((status, error)) => (status, Some(error)),
+        None if quota_status == "failed" => ("quota_failed", None),
+        None if existing => ("existing", None),
+        None => ("ready", None),
+    };
     CodexBatchImportCachedItem {
         preview: CodexBatchImportItem {
             item_id,
@@ -2835,10 +3179,10 @@ async fn build_codex_batch_import_item(
             quota_status,
             quota_error,
             quota_windows: Vec::new(),
-            status,
-            error: None,
-            default_selected,
-            selectable: true,
+            status: status.into(),
+            selectable: error.is_none(),
+            error,
+            default_selected: status == "ready",
             existing,
         },
         draft: Some(draft),
@@ -3008,6 +3352,11 @@ async fn run_codex_batch_import_resume(app: tauri::AppHandle, session_id: String
         ),
     );
 
+    let mut scan = CodexBatchImportScan {
+        accounts: load_account_index_inner(false),
+        seen: index_batch_import_items(&mut items),
+        replaced: None,
+    };
     let source_total = source_items.len();
     let started = std::time::Instant::now();
     let mut update_budget = CodexBatchImportUpdateBudget::new(start_index);
@@ -3021,8 +3370,14 @@ async fn run_codex_batch_import_resume(app: tauri::AppHandle, session_id: String
             source_item.source,
             source_item.value,
             check_quota,
+            &mut scan,
+            items.len(),
         )
         .await;
+        let replaced = scan.replaced.take();
+        if let Some(position) = replaced {
+            mark_batch_duplicate(&mut items[position].preview);
+        }
         let current_label = Some(cached.preview.label.clone());
         items.push(cached.clone());
         let elapsed = started.elapsed();
@@ -3032,6 +3387,9 @@ async fn run_codex_batch_import_resume(app: tauri::AppHandle, session_id: String
             let mut sessions = CODEX_BATCH_IMPORT_SESSIONS.lock().unwrap();
             if let Some(session) = sessions.get_mut(&session_id) {
                 session.next_index = index + 1;
+                if let Some(position) = replaced {
+                    session.items[position].preview = items[position].preview.clone();
+                }
                 session.items.push(cached);
                 if checkpoint_due {
                     Some(session.clone())
@@ -3153,7 +3511,9 @@ pub fn cancel_codex_batch_import(session_id: &str) -> Result<(), String> {
             .get_mut(session_id)
             .ok_or_else(|| "导入会话不存在".to_string())?;
         session.cancel.store(true, Ordering::SeqCst);
-        session.status = "cancelled".to_string();
+        if session.status != "importing" {
+            session.status = "cancelled".to_string();
+        }
         session.clone()
     };
     save_codex_batch_import_session_snapshot_best_effort(session_id, &session_snapshot);
@@ -3246,6 +3606,52 @@ fn batch_import_tags_preserve_existing_and_report_failed_writes() {
     merge_batch_import_tags(&mut account, &tags, |_| panic!("unchanged tags")).unwrap();
 }
 
+// 与真实写入共用同一把账号锁，预览时的新增不能在确认时变成覆盖。
+fn check_batch_import_target(
+    preview: Option<&CodexBatchImportItem>,
+    current: Option<&CodexAccount>,
+) -> Result<(), String> {
+    let Some(preview) = preview else { return Ok(()) };
+    let unchanged = match current {
+        Some(account) => preview.existing && preview.account_id.as_deref() == Some(account.id.as_str()),
+        None => !preview.existing,
+    };
+    if !unchanged {
+        return Err("预览后本机账号已变更，请重新检查后导入".into());
+    }
+    Ok(())
+}
+
+fn write_batch_import_draft(
+    draft: CodexBatchImportDraft,
+    preview: &CodexBatchImportItem,
+    web_session: bool,
+) -> Result<CodexAccount, String> {
+    match draft {
+        CodexBatchImportDraft::Account(account) => import_account_struct(account, Some(preview)),
+        CodexBatchImportDraft::FullToken {
+            tokens,
+            account_id_hint,
+            subscription_active_until_hint,
+            note_update,
+        } => {
+            let mut account = upsert_account_with_hints_and_reauth_target(
+                tokens,
+                account_id_hint,
+                None,
+                subscription_active_until_hint,
+                OAuthWriteSource::Import { web_session, preview: Some(preview) },
+                None,
+            )?;
+            save_account_note_update_if_present(&mut account, note_update)?;
+            Ok(account)
+        }
+        CodexBatchImportDraft::AccessToken { access_token, hints } => {
+            upsert_account_from_access_token_with_hints(access_token, hints, web_session, Some(preview))
+        }
+    }
+}
+
 pub fn confirm_codex_batch_import(
     app: &tauri::AppHandle,
     session_id: &str,
@@ -3260,13 +3666,19 @@ pub fn confirm_codex_batch_import(
         let session = sessions
             .get_mut(session_id)
             .ok_or_else(|| "导入会话不存在".to_string())?;
+        if session.status == "scanning" || session.status == "importing" {
+            return Err("导入会话仍在处理中".into());
+        }
+        if !session.items.iter().any(|item| item.preview.selectable && selected.contains(&item.preview.item_id)) {
+            return Err("请先选择可导入的账号".into());
+        }
         session.cancel.store(false, Ordering::SeqCst);
         session.status = "importing".to_string();
         (
             session
                 .items
                 .iter()
-                .filter(|cached| selected.contains(&cached.preview.item_id))
+                .filter(|cached| cached.preview.selectable && selected.contains(&cached.preview.item_id))
                 .cloned()
                 .collect::<Vec<_>>(),
             session.cancel.clone(),
@@ -3328,28 +3740,7 @@ pub fn confirm_codex_batch_import(
             continue;
         };
         let result = (|| -> Result<CodexAccount, String> {
-            let mut account = match draft {
-                CodexBatchImportDraft::Account(account) => import_account_struct(account)?,
-                CodexBatchImportDraft::FullToken {
-                    tokens,
-                    account_id_hint,
-                    subscription_active_until_hint,
-                    note_update,
-                } => {
-                    let mut account = upsert_account_with_import_hints(
-                        tokens,
-                        account_id_hint,
-                        None,
-                        subscription_active_until_hint,
-                    )?;
-                    save_account_note_update_if_present(&mut account, note_update)?;
-                    account
-                }
-                CodexBatchImportDraft::AccessToken {
-                    access_token,
-                    hints,
-                } => upsert_account_from_access_token_with_hints(access_token, hints)?,
-            };
+            let mut account = write_batch_import_draft(draft, &cached.preview, cached.metadata.web_session)?;
             if let Some(quota) = cached.quota.clone() {
                 account
                     .replace_quota_preserving_team_history(quota, chrono::Utc::now().timestamp());
@@ -3403,7 +3794,7 @@ pub fn confirm_codex_batch_import(
     remove_codex_batch_import_session_snapshot(session_id);
 
     Ok(CodexBatchImportConfirmResult {
-        imported,
+        imported: unique_imported_accounts(imported),
         failed,
         tag_failures,
         cancelled,
@@ -3573,3 +3964,7 @@ fn extract_codex_tokens_from_credentials_value(
 
     None
 }
+
+#[cfg(test)]
+#[path = "codex_account_import_duplicates_tests.rs"]
+mod import_duplicates_tests;

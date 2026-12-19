@@ -1,34 +1,9 @@
 // Codex 账号模块：Model catalog, quick config and provider catalog persistence。
 // 通过 include! 保持原 modules::codex_account 作用域，完整保留私有调用关系。
 include!("codex_account_model_config_transfer.rs");
-/// 获取 Codex 数据目录
+/// Official Codex profile, excluding inherited multi-instance environments.
 pub fn get_codex_home() -> PathBuf {
-    if let Some(from_env) = resolve_codex_home_from_env() {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        if crate::modules::codex_instance::is_inherited_managed_codex_home(&from_env) {
-            // A shell opened by a managed Codex instance inherits its profile.
-            // That profile is not the default client's credential directory.
-            return dirs::home_dir().expect("无法获取用户主目录").join(".codex");
-        }
-        return from_env;
-    }
-    dirs::home_dir().expect("无法获取用户主目录").join(".codex")
-}
-
-fn resolve_codex_home_from_env() -> Option<PathBuf> {
-    let raw = std::env::var("CODEX_HOME").ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-
-    // 兼容用户使用 setx / shell 时可能包裹的引号
-    let unquoted = trimmed.trim_matches('"').trim_matches('\'').trim();
-    if unquoted.is_empty() {
-        return None;
-    }
-
-    Some(PathBuf::from(unquoted))
+    crate::modules::data_paths::default_codex_home()
 }
 
 /// 获取官方 auth.json 路径
@@ -2123,15 +2098,14 @@ pub fn migrate_model_management_default_off_for_all_profiles() -> usize {
 }
 
 pub fn read_quick_config_from_config_toml(base_dir: &Path) -> Result<CodexQuickConfig, String> {
-    migrate_retired_chatgpt_default_for_dir(base_dir)?;
-    let config_path = get_config_toml_path(base_dir);
-    let content = fs::read_to_string(config_path).unwrap_or_default();
-    let doc = if content.trim().is_empty() {
-        Document::new()
-    } else {
-        crate::modules::codex_config_format::read_codex_config_doc_from_str(&content)
-            .map_err(|e| format!("解析 config.toml 失败: {}", e))?
-    };
+    // Startup also reads this view. Migrate the official selection only on write.
+    let official = base_dir == get_codex_home();
+    if !official {
+        migrate_retired_chatgpt_default_for_dir(base_dir)?;
+    }
+    let doc = crate::modules::codex_config_format::read_codex_config_doc(
+        &get_config_toml_path(base_dir),
+    )?;
     if let Err(error) = migrate_builtin_model_display_names(base_dir, &doc) {
         logger::log_warn(&format!(
             "[Codex实验模型] 迁移 GPT-6 Astra 显示名称失败，继续读取现有配置: {}",
@@ -3264,15 +3238,35 @@ fn cleanup_managed_model_catalog_for_dir(base_dir: &Path) -> Result<bool, String
     Ok(changed)
 }
 
+include!("codex_account_provider_catalog_repair.rs");
+
 /// 启动时按版本戳重建落后的受管模型目录。
 ///
 /// 目录内容用「旧目录里的模型清单 + 当前生成逻辑」重建，刷新结构/能力字段，
 /// 并为未自定义的默认清单补入新型号；展示名沿用旧目录，保留用户模型选择。
 pub(crate) fn rebuild_stale_managed_model_catalogs() -> usize {
     let mut rebuilt = 0usize;
-    for base_dir in managed_catalog_profile_dirs() {
+    let bindings = provider_repair_bindings();
+    let mut dirs = managed_catalog_profile_dirs();
+    dirs.extend(bindings.keys().cloned());
+    dirs.sort();
+    dirs.dedup();
+    for base_dir in dirs {
         let catalog_path = base_dir.join(CODEX_MANAGED_MODEL_CATALOG_FILE);
-        match rebuild_stale_managed_model_catalog(&base_dir) {
+        if !catalog_path.is_file() {
+            continue;
+        }
+        let result = (|| {
+            let _lease = try_acquire_profile_mutation_lease(&base_dir, "catalog-upgrade")?;
+            recover_model_config_import(&base_dir)?;
+            if crate::modules::codex_managed_model_catalog_version::needs_provider_route_check(&catalog_path)
+                && repair_provider_route(&base_dir, bindings.get(&base_dir))?
+            {
+                return Ok(true);
+            }
+            rebuild_stale_managed_model_catalog(&base_dir)
+        })();
+        match result {
             Ok(true) => {
                 rebuilt += 1;
                 logger::log_info(&format!(
@@ -3292,11 +3286,20 @@ pub(crate) fn rebuild_stale_managed_model_catalogs() -> usize {
 }
 
 pub(crate) fn rebuild_stale_managed_model_catalog(base_dir: &Path) -> Result<bool, String> {
+    use crate::modules::codex_managed_model_catalog_version::{self as version, CatalogRefresh};
     let catalog_path = base_dir.join(CODEX_MANAGED_MODEL_CATALOG_FILE);
-    if !crate::modules::codex_managed_model_catalog_version::managed_catalog_needs_rebuild(&catalog_path) {
-        return Ok(false);
+    match version::catalog_refresh(&catalog_path) {
+        CatalogRefresh::Current => return Ok(false),
+        CatalogRefresh::AcpInstructions(existing) => {
+            let mut catalog = serde_json::from_str(&existing).map_err(|e| e.to_string())?;
+            if !version::refresh_acp_instructions(&mut catalog) {
+                version::write_managed_catalog_meta(&catalog_path)?;
+                return Ok(false);
+            }
+            save_rebuilt_managed_model_catalog(&catalog_path, &existing, &catalog)?;
+        }
+        CatalogRefresh::Rebuild => rebuild_managed_catalog_from_existing(&catalog_path)?,
     }
-    rebuild_managed_catalog_from_existing(&catalog_path)?;
     Ok(true)
 }
 
@@ -3318,7 +3321,6 @@ fn managed_catalog_profile_dirs() -> Vec<PathBuf> {
 
 fn rebuild_managed_catalog_from_existing(catalog_path: &Path) -> Result<(), String> {
     use serde_json::Value as JsonValue;
-    use sha2::{Digest, Sha256};
 
     let existing =
         fs::read_to_string(catalog_path).map_err(|e| format!("读取现有模型目录失败: {}", e))?;
@@ -3466,7 +3468,16 @@ fn rebuild_managed_catalog_from_existing(catalog_path: &Path) -> Result<(), Stri
             Err(error) => return Err(error.to_string()),
         }
     }
-    let mut content = serde_json::to_string_pretty(&rebuilt)
+    save_rebuilt_managed_model_catalog(catalog_path, &existing, &rebuilt)
+}
+
+fn save_rebuilt_managed_model_catalog(
+    catalog_path: &Path,
+    existing: &str,
+    rebuilt: &serde_json::Value,
+) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    let mut content = serde_json::to_string_pretty(rebuilt)
         .map_err(|e| format!("序列化重建后的模型目录失败: {}", e))?;
     content.push('\n');
     let expected_hash: [u8; 32] = Sha256::digest(existing.as_bytes()).into();

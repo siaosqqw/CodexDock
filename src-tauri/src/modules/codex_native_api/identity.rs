@@ -15,7 +15,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{agent_communication, contract::ServiceError};
+use super::{agent_communication, contract::ServiceError, diagnostics::CheckpointState};
 
 #[path = "continuity.rs"]
 mod continuity;
@@ -75,8 +75,8 @@ pub struct RequestIdentity {
     canonical_metadata: Option<Value>,
     generation: Option<String>,
     rebuild_enabled: bool,
-    rebuild_input: Option<Vec<Value>>,
-    rebuild_parameters: Option<Value>,
+    rebuild_input: Option<Arc<Vec<Value>>>,
+    rebuild_parameters: Option<Arc<Value>>,
     rebuild_base_revision: Option<i64>,
     rebuild_new_generation: bool,
     portable_body: bool,
@@ -140,17 +140,27 @@ impl Binding {
 
     pub(super) fn repair_rejected_reasoning(&mut self, repair: &super::encrypted_reasoning::Repair) {
         if let Some(input) = self.generation.as_mut().and_then(|generation|generation.input.as_mut()) {
-            repair.apply_items(input);
+            repair.apply_items(Arc::make_mut(input));
         }
     }
     /// Steering has upstream-owned history. Preserve ownership references, but
     /// never advertise a partial control payload as a complete replay checkpoint.
     pub(super) fn steering_scope(&self) -> Self {
-        let mut binding = self.clone();
-        binding.generation = None;
-        binding.pending_input = None;
-        binding.input_blobs.clear();
-        binding
+        Self {
+            caller: self.caller.clone(),
+            session_identity_mapping_enabled: self.session_identity_mapping_enabled,
+            account_id: self.account_id.clone(),
+            owner_id: self.owner_id.clone(),
+            session_id: self.session_id.clone(),
+            thread_id: self.thread_id.clone(),
+            turn_id: self.turn_id.clone(),
+            parent_thread_id: self.parent_thread_id.clone(),
+            portable_body: self.portable_body,
+            input_blobs: Vec::new(),
+            generation: None,
+            pending_input: None,
+            partial_content_seen: self.partial_content_seen.clone(),
+        }
     }
     /// A provider projection may omit incompatible opaque state. A successful
     /// request cannot establish ownership of bytes that were never sent.
@@ -353,9 +363,9 @@ fn collect_encrypted(items: Option<&Value>, output: &mut Vec<OpaqueRef>) {
     }
 }
 
-fn collect_encrypted_item(item: &Value, output: &mut Vec<OpaqueRef>) {
-    if matches!(
-        item.get("type").and_then(Value::as_str),
+pub(super) fn carries_encrypted_content(kind: Option<&str>) -> bool {
+    matches!(
+        kind,
         Some(
             "message"
                 | "reasoning"
@@ -369,7 +379,20 @@ fn collect_encrypted_item(item: &Value, output: &mut Vec<OpaqueRef>) {
                 | "compaction_summary"
                 | "context_compaction"
         )
-    ) {
+    )
+}
+
+pub(super) fn encrypted_parts_field(kind: Option<&str>) -> Option<&'static str> {
+    match kind {
+        Some("message" | "agent_message") => Some("content"),
+        Some("function_call_output" | "custom_tool_call_output") => Some("output"),
+        _ => None,
+    }
+}
+
+fn collect_encrypted_item(item: &Value, output: &mut Vec<OpaqueRef>) {
+    let kind = item.get("type").and_then(Value::as_str);
+    if carries_encrypted_content(kind) {
         if let Some(value) = item
             .get("encrypted_content")
             .and_then(Value::as_str)
@@ -378,7 +401,7 @@ fn collect_encrypted_item(item: &Value, output: &mut Vec<OpaqueRef>) {
             output.push(digest("encrypted", value));
         }
     }
-    if item.get("type").and_then(Value::as_str) == Some("function_call") {
+    if kind == Some("function_call") {
         if let Some(arguments) = item
             .get("encrypted_function_args")
             .and_then(Value::as_array)
@@ -395,18 +418,7 @@ fn collect_encrypted_item(item: &Value, output: &mut Vec<OpaqueRef>) {
             output.push(digest("encrypted", &message));
         }
     }
-    if matches!(
-        item.get("type").and_then(Value::as_str),
-        Some("message" | "agent_message" | "function_call_output" | "custom_tool_call_output")
-    ) {
-        let content_field = if matches!(
-            item["type"].as_str(),
-            Some("function_call_output" | "custom_tool_call_output")
-        ) {
-            "output"
-        } else {
-            "content"
-        };
+    if let Some(content_field) = encrypted_parts_field(kind) {
         if let Some(content) = item.get(content_field).and_then(Value::as_array) {
             for part in content {
                 if part.get("type").and_then(Value::as_str) == Some("encrypted_content") {
@@ -1170,7 +1182,7 @@ impl IdentityStore {
     }
 
     pub fn observe_event(&self, binding: &Binding, event: &Value) -> Result<(), ServiceError> {
-        self.observe_event_with_partial_history(binding, event, None)
+        self.observe_event_with_partial_history(binding, event, None).map(|_| ())
     }
 
     pub(crate) fn observe_event_with_partial_history(
@@ -1178,7 +1190,7 @@ impl IdentityStore {
         binding: &Binding,
         event: &Value,
         replay: Option<&Value>,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<Option<CheckpointState>, ServiceError> {
         binding.note_partial_content(event);
         rebuild::observe_output(binding, event)?;
         automatic_history::observe_output(binding, event)?;
@@ -1213,7 +1225,7 @@ impl IdentityStore {
                 .is_some_and(|error| !error.is_null())
         {
             binding.abort_rebuild();
-            return Ok(());
+            return Ok(None);
         }
         let completed = successful_response_event(event).map_err(|error| {
             // A malformed terminal must never activate a new history generation.
@@ -1275,7 +1287,7 @@ impl IdentityStore {
             None => {
                 let response = event.get("response").unwrap_or(event);
                 if response.get("id").is_none() || response.get("output").is_none() {
-                    return Ok(());
+                    return Ok(None);
                 }
                 if let Some(value) = identity_value(response.get("id"))? {
                     references.push(digest("parent_response", &value));
@@ -1287,15 +1299,20 @@ impl IdentityStore {
                 }
                 collect_encrypted(response.get("output"), &mut references);
             }
-            _ => return Ok(()),
+            _ => return Ok(None),
         }
         self.record(binding, &references)?;
         if completed {
-            self.commit_rebuild(binding, event)?;
+            let durable = self.commit_rebuild(binding, event)?;
             self.commit_automatic_input(binding, event)?;
+            return Ok(Some(if durable {
+                CheckpointState::Durable
+            } else {
+                CheckpointState::Unavailable
+            }));
         }
 
-        Ok(())
+        Ok(None)
     }
 
     fn record(&self, binding: &Binding, references: &[OpaqueRef]) -> Result<(), ServiceError> {

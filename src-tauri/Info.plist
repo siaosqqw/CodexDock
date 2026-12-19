@@ -3,9 +3,20 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleDisplayName</key>
-  <string>Cockpit Tools</string>
+  <string>CodexDock</string>
   <key>CFBundleName</key>
-  <string>Cockpit Tools</string>
+  <string>CodexDock</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>local.abiao.codex-desk.import</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>codexdock</string>
+      </array>
+    </dict>
+  </array>
   <key>LSRequiresCarbon</key>
   <false/>
   <key>LSUIElement</key>

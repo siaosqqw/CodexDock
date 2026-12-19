@@ -1,5 +1,5 @@
 //! 本地网页查询服务
-//! 提供 /report?token=... 查询多平台账号用量摘要
+//! 提供 /report?token=... 查询 Codex 账号用量摘要
 
 use crate::models::codebuddy::CodebuddyAccount;
 use serde::Serialize;
@@ -92,72 +92,10 @@ pub fn get_actual_port() -> Option<u16> {
 }
 
 fn build_service_refresh_policies(cfg: &super::config::UserConfig) -> Vec<ServiceRefreshPolicy> {
-    vec![
-        ServiceRefreshPolicy {
-            key: "antigravity",
-            interval_minutes: cfg.auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "codex",
-            interval_minutes: cfg.codex_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "ghcp",
-            interval_minutes: cfg.ghcp_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "windsurf",
-            interval_minutes: cfg.windsurf_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "kiro",
-            interval_minutes: cfg.kiro_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "cursor",
-            interval_minutes: cfg.cursor_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "grok",
-            interval_minutes: cfg.grok_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "codebuddy",
-            interval_minutes: cfg.codebuddy_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "codebuddy_cn",
-            interval_minutes: cfg.codebuddy_cn_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "qoder",
-            interval_minutes: cfg.qoder_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "qoder_cn",
-            interval_minutes: cfg.qoder_cn_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "trae",
-            interval_minutes: cfg.trae_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "trae_solo",
-            interval_minutes: cfg.trae_solo_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "trae_cn",
-            interval_minutes: cfg.trae_cn_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "trae_solo_cn",
-            interval_minutes: cfg.trae_solo_cn_auto_refresh_minutes,
-        },
-        ServiceRefreshPolicy {
-            key: "zed",
-            interval_minutes: cfg.zed_auto_refresh_minutes,
-        },
-    ]
+    vec![ServiceRefreshPolicy {
+        key: "codex",
+        interval_minutes: cfg.codex_auto_refresh_minutes,
+    }]
 }
 
 fn needs_auth_refresh_trigger(now: chrono::DateTime<chrono::Utc>) -> bool {
@@ -370,7 +308,7 @@ fn format_data_collected_at_human(meta: &ReportMeta) -> String {
 pub async fn apply_server_config() -> Result<(), String> {
     let _apply = REPORT_SERVER_APPLY.lock().await;
     let cfg = super::config::get_user_config();
-    if cfg.report_enabled && cfg.report_token.trim().is_empty() {
+    if cfg.report_enabled && (cfg.report_token.trim().is_empty() || cfg.report_token == "change-this-token") {
         configure_listener(report_server_state(), None).await?;
         return Err(crate::modules::i18n::translate(
             &cfg.language, "settings.network.reportTokenRequired", &[],
@@ -410,7 +348,7 @@ async fn configure_listener(
                 return Ok(());
             }
         }
-        let listener = match TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).await {
+        let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
             Ok(listener) => listener,
             Err(error) => {
                 bind_error = Some(error);
@@ -544,7 +482,7 @@ async fn handle_connection(mut stream: TcpStream, port: u16) -> Result<(), Strin
 
 fn report_token_matches(enabled: bool, configured_token: &str, request_token: &str) -> bool {
     let configured_token = configured_token.trim();
-    enabled && !configured_token.is_empty() && request_token == configured_token
+    enabled && !configured_token.is_empty() && configured_token != "change-this-token" && request_token == configured_token
 }
 
 async fn write_response(
@@ -635,27 +573,7 @@ fn parse_bool_query(value: &str) -> bool {
 
 fn build_report_rows() -> Vec<ReportRow> {
     let mut rows = Vec::new();
-    append_antigravity_rows(&mut rows);
     append_codex_rows(&mut rows);
-    append_github_copilot_rows(&mut rows);
-    append_windsurf_rows(&mut rows);
-    append_kiro_rows(&mut rows);
-    append_cursor_rows(&mut rows);
-    append_codebuddy_rows(
-        &mut rows,
-        "CodeBuddy",
-        super::codebuddy_account::list_accounts(),
-    );
-    append_codebuddy_rows(
-        &mut rows,
-        "CodeBuddy CN",
-        super::codebuddy_cn_account::list_accounts(),
-    );
-    append_qoder_rows(&mut rows, "Qoder", super::qoder_account::list_accounts());
-    append_qoder_rows(&mut rows, "Qoder CN", super::qoder_native::list_accounts());
-    append_trae_rows(&mut rows);
-    append_workbuddy_rows(&mut rows);
-    append_zed_rows(&mut rows);
 
     if rows.is_empty() {
         rows.push(make_row(
@@ -2268,7 +2186,7 @@ fn render_markdown(meta: &ReportMeta, rows: &[ReportRow]) -> String {
     let now = chrono::Utc::now();
     let data_collected_at = format_data_collected_at(meta);
     let mut output = String::new();
-    output.push_str("# Cockpit Tools Usage Report\n\n");
+    output.push_str("# CodexDock Usage Report\n\n");
     output.push_str(&format!(
         "- Generated at: {}\n",
         markdown_cell(&meta.generated_at)
@@ -2381,12 +2299,12 @@ fn render_html(meta: &ReportMeta, rows: &[ReportRow]) -> String {
     output.push_str(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>",
     );
-    output.push_str("<title>Cockpit Tools Usage Report</title>");
+    output.push_str("<title>CodexDock Usage Report</title>");
     output.push_str(
         "<style>body{margin:0;background:#f6f8fb;color:#0f172a;font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}main{max-width:1120px;margin:24px auto;padding:0 16px 24px}h1{font-size:22px;margin:0 0 12px}table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;margin-top:16px}th,td{font-size:13px;padding:10px 12px;border-bottom:1px solid #e2e8f0;text-align:left;vertical-align:top}th{background:#e8eafe;color:#334155;font-weight:600;position:sticky;top:0}tr:last-child td{border-bottom:none}.meta-table{margin-top:0}.meta-key{width:360px;color:#334155;font-weight:600;background:#e8eafe}.group-even td{background:#ffffff}.group-odd td{background:#f0faff}.status-disabled{color:#b45309}.status-normal{color:#166534}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}.reset-friendly-col{min-width:240px;width:240px;white-space:nowrap}</style>",
     );
     output.push_str("</head><body><main>");
-    output.push_str("<h1>Cockpit Tools Usage Report</h1>");
+    output.push_str("<h1>CodexDock Usage Report</h1>");
     output.push_str("<table class=\"meta-table\"><tbody>");
     output.push_str(&format!(
         "<tr><th class=\"meta-key\">Generated at</th><td class=\"mono\">{}</td></tr>",
@@ -2572,4 +2490,32 @@ fn yaml_quote(value: &str) -> String {
             .replace('"', "\\\"")
             .replace('\n', "\\n")
     )
+}
+
+
+#[cfg(test)]
+mod desk_report_tests {
+    use super::*;
+
+    #[test]
+    fn disabled_and_placeholder_tokens_do_not_authorize_access() {
+        assert!(!report_token_matches(false, "example", "example"));
+        assert!(!report_token_matches(true, "change-this-token", "change-this-token"));
+        assert!(!report_token_matches(true, "example", "wrong"));
+        assert!(report_token_matches(true, "example", "example"));
+    }
+
+    #[tokio::test]
+    async fn loopback_report_starts_and_releases_its_port() {
+        let state = RwLock::new(None);
+        configure_listener(&state, Some(0)).await.unwrap();
+        let port = state.read().unwrap().as_ref().unwrap().actual_port;
+        let mut connection = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        connection.write_all(b"GET /report HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        let mut response = String::new();
+        connection.read_to_string(&mut response).await.unwrap();
+        assert!(response.starts_with("HTTP/1.1 401"));
+        configure_listener(&state, None).await.unwrap();
+        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.is_err());
+    }
 }

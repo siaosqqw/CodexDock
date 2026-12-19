@@ -118,7 +118,7 @@ mod webkit {
             }
         }
         read_database(
-            &root.join("LocalStorage/http_localhost_1420.localstorage"),
+            &root.join("LocalStorage/http_localhost_15320.localstorage"),
             vault,
         )
     }
@@ -129,7 +129,7 @@ pub fn read(
     vault: LegacyVault,
 ) -> Result<Option<Vec<serde_json::Value>>, String> {
     #[cfg(target_os = "macos")]
-    if identifier == "com.jlcodes.cockpit-tools.dev" {
+    if identifier == "local.abiao.codex-desk.dev" {
         let home = dirs::home_dir().ok_or("无法获取旧 WebView 的数据目录")?;
         let root = home
             .join("Library/WebKit")

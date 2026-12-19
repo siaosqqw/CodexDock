@@ -120,10 +120,9 @@ final class NativeMenuPopoverController: NSObject, ObservableObject {
             guard let platform = self.selectedPlatform, let viewedCard = self.viewedCard else { return }
             self.closePanel()
             dispatchRustMenuAction(action: "switch", platformId: platform.id, accountId: viewedCard.id)
-        case .openDetails:
-            guard let platform = self.selectedPlatform else { return }
+        case .apiService:
             self.closePanel()
-            dispatchRustMenuAction(action: "open_details", platformId: platform.id)
+            dispatchRustMenuAction(action: "api_service")
         case .viewAllAccounts:
             guard let platform = self.selectedPlatform else { return }
             self.closePanel()
@@ -556,7 +555,7 @@ final class NativeMenuPopoverController: NSObject, ObservableObject {
 enum NativeRustAction {
     case refresh
     case switchAccount
-    case openDetails
+    case apiService
     case viewAllAccounts
     case openCockpitTools
     case settings

@@ -20,7 +20,7 @@ fn codex_recycle_dir() -> Result<PathBuf, String> {
     Ok(account::get_data_dir()?.join("codex_account_recycle_bin"))
 }
 
-fn validate_recycle_account_id(id: &str) -> Result<(), String> {
+pub(super) fn validate_recycle_account_id(id: &str) -> Result<(), String> {
     if id.is_empty()
         || !id
             .bytes()

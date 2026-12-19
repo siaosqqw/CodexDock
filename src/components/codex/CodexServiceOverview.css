@@ -1,0 +1,153 @@
+.dock-api .dock-service-overview, .dock-api .dock-pool-maintenance {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.dock-api .dock-service-overview {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px 18px;
+  padding: 14px 18px 10px;
+}
+.dock-service-overview p, .dock-pool-maintenance p { margin: 8px 0 0; }
+.dock-service-overview [role="alert"], .dock-pool-maintenance [role="alert"] { color: var(--danger); }
+.dock-service-overview h2 { margin: 0; }
+.dock-service-health, .dock-service-recovery { min-width: 0; }
+.dock-service-recovery, .dock-service-metrics { border-top: 1px solid var(--border-light); padding-top: 8px; }
+.dock-service-metrics { margin-top: 10px; }
+.dock-service-health .dock-recent-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+  text-align: left;
+  width: 100%;
+  margin-top: 6px;
+  padding: 7px 0;
+}
+.dock-recent-switch strong { font-size: 13px; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.dock-recent-switch b { font-weight: 550; margin-left: auto; color: var(--danger); }
+.dock-recent-switch b[data-success="true"] { color: var(--text-positive); }
+.dock-service-line, .dock-service-alerts, .dock-service-alerts button,
+.dock-keys-input label, .dock-pool-maintenance li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.dock-service-health button {
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border: none;
+  border-radius: 7px;
+  padding: 0;
+  text-align: left;
+}
+.dock-service-health button:hover { color: var(--primary); background: var(--bg-hover); }
+.dock-service-health .dock-service-line button { margin-left: auto; display: inline-flex; padding: 4px; }
+.dock-service-health .dock-service-line button:disabled { opacity: .5; cursor: default; }
+.dock-service-kpis, .dock-recovery-windows {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1.15fr 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+.dock-service-kpis button, .dock-recovery-windows div { display: grid; gap: 2px; min-width: 0; padding: 5px 6px; }
+.dock-service-kpis b, .dock-recovery-windows b { color: var(--text-primary); font-size: 17px; font-weight: 650; }
+.dock-service-kpis small, .dock-recovery-windows small { font-size: 12px; color: var(--text-secondary); font-weight: 450; }
+.dock-service-alerts { margin-top: 6px; }
+.dock-service-alerts button { flex-wrap: nowrap; gap: 4px; padding: 2px 0; }
+.dock-service-alerts button:first-child { color: var(--primary); }
+.dock-service-alerts button:not(:first-child) { flex: 1 1 165px; }
+.dock-service-alerts button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-service-alerts button strong, .dock-service-alerts time { flex: none; }
+.dock-service-alerts button strong { font-weight: 550; color: var(--danger); }
+.dock-recovery-windows { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dock-recovery-windows div {
+  border-radius: 8px;
+  padding-inline: 10px;
+  background: color-mix(in srgb, var(--primary) 5%, var(--bg-card));
+}
+.dock-recovery-windows b { color: var(--desk-brand); }
+.dock-key-checks { grid-column: 1 / -1; padding-top: 7px; border-top: 1px solid var(--border-light); }
+.dock-keys-input input {
+  min-width: 0;
+  width: min(215px, 48cqi);
+  background: var(--bg-card);
+  height: 31px;
+  padding: 0 9px;
+  font: inherit;
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.dock-key-availability, .dock-pool-maintenance ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.dock-key-availability li, .dock-pool-maintenance li {
+  border-top: 1px solid var(--border-light);
+  justify-content: space-between;
+  padding: 8px 2px;
+}
+.dock-key-availability li {
+  display: grid;
+  gap: 4px 12px;
+  grid-template-columns: minmax(0,1.3fr) minmax(0,2fr) minmax(105px,1fr) minmax(0,1.5fr);
+  align-items: center;
+}
+.dock-key-availability strong, .dock-pool-maintenance li strong { font-weight: 550; color: var(--text-primary); }
+.dock-key-availability b { color: var(--desk-brand); font-weight: 600; }
+.dock-pool-maintenance { padding-bottom: 10px; margin-bottom: 9px; border-bottom: 1px solid var(--border-light); }
+@container (max-width: 990px) {
+  .dock-recovery-windows div { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
+}
+@container (max-width: 600px) {
+  .dock-service-kpis { grid-template-columns: 1fr 1.4fr; }
+  .dock-key-availability li { grid-template-columns: minmax(0,1fr) minmax(0,1.1fr); }
+  .dock-key-checks > summary small { display: none; }
+}
+@media (max-height: 700px) {
+  .dock-api .dock-service-overview { order: 1; }
+  .dock-api-overview .codex-api-service-compat-panel { order: 2; }
+}
+
+.dock-watch-action, .dock-key-watches li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 5px 12px;
+  overflow-wrap: anywhere;
+}
+.dock-watch-action button, .dock-key-watches button {
+  display: inline-flex;
+  border: none;
+  background: transparent;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font: inherit;
+  color: var(--desk-brand);
+  cursor: pointer;
+}
+.dock-watch-action button { margin-left: auto; }
+.dock-watch-action button:disabled { cursor: default; opacity: .5; }
+.dock-watch-action button:hover:not(:disabled), .dock-key-watches button:hover { background: var(--desk-wash); }
+.dock-key-watches { grid-column: 1 / -1; min-width: 0; }
+.dock-key-watches ul { display: grid; gap: 4px; list-style: none; margin: 6px 0 0; padding: 0; max-height: 205px; overflow-y: auto; }
+.dock-key-watches li { padding: 5px 8px; border-radius: 7px; background: var(--bg-hover); }
+.dock-key-watches b { font-weight: 550; margin-left: auto; }
+.dock-key-watches strong { font-weight: 550; color: var(--text-primary); }
+.dock-key-watches time { margin-left: auto; }
+.dock-key-watches li[data-alert="true"] { background: var(--desk-wash); }
+.dock-key-watches li[data-alert="true"] b { color: var(--desk-brand); }

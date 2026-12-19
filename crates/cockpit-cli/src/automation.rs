@@ -2,7 +2,7 @@ use anyhow::{anyhow, Context};
 use clap::Subcommand;
 use cockpit_core::modules::{
     automation_protocol::{
-        AccountPlatform, Operation, Outcome, Reply, Request, CODEBUDDY_CN_CLI_TARGET, REQUEST_TYPE,
+        AccountPlatform, Operation, Outcome, Reply, Request, REQUEST_TYPE,
         RESPONSE_TYPE, VERSION,
     },
     config, i18n,
@@ -17,7 +17,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 #[derive(Subcommand)]
 pub enum AccountCommand {
     Platforms,
-    /// List saved accounts, including cached credits for codebuddy_cn and codebuddy_cn_cli
+    /// List saved Codex accounts
     List {
         platform: String,
     },
@@ -28,7 +28,7 @@ pub enum AccountCommand {
         #[arg(long)]
         refresh: bool,
     },
-    /// Switch a desktop client account or use codebuddy_cn_cli to launch a CLI session
+    /// Switch the managed Codex account
     Switch {
         platform: String,
         account_id: String,
@@ -53,51 +53,6 @@ pub enum ApiServiceCommand {
     },
 }
 
-#[derive(Subcommand)]
-pub enum T3CodeCommand {
-    /// List local T3 Code instances and whether they are running
-    Instances,
-    /// List providers, bindings and eligible accounts with their saved quota windows
-    Providers {
-        #[arg(long)]
-        instance: Option<String>,
-        #[arg(long)]
-        driver: Option<String>,
-    },
-    /// Change a provider account. With no --provider, select the provider's default account
-    Switch {
-        driver: String,
-        account_id: String,
-        #[arg(long)]
-        instance: Option<String>,
-        #[arg(long)]
-        provider: Option<String>,
-    },
-}
-
-impl From<T3CodeCommand> for Operation {
-    fn from(command: T3CodeCommand) -> Self {
-        match command {
-            T3CodeCommand::Instances => Self::T3CodeInstances,
-            T3CodeCommand::Providers { instance, driver } => Self::T3CodeProviders {
-                t3_instance_id: instance,
-                driver,
-            },
-            T3CodeCommand::Switch {
-                driver,
-                account_id,
-                instance,
-                provider,
-            } => Self::T3CodeSwitchProvider {
-                t3_instance_id: instance,
-                driver,
-                provider_instance_id: provider,
-                account_id,
-            },
-        }
-    }
-}
-
 #[derive(Deserialize)]
 struct ServerStatus {
     ws_port: u16,
@@ -105,10 +60,6 @@ struct ServerStatus {
     auth_token: String,
     #[serde(default)]
     automation_version: u32,
-    #[serde(default)]
-    automation_switch_targets: Vec<String>,
-    #[serde(default)]
-    automation_query_targets: Vec<String>,
     #[serde(default)]
     automation_features: Vec<String>,
 }
@@ -143,7 +94,7 @@ impl std::error::Error for RequestError {
 }
 
 fn parse_platform(value: &str) -> Result<AccountPlatform, RequestError> {
-    AccountPlatform::ALL
+    [AccountPlatform::Codex]
         .iter()
         .copied()
         .find(|platform| platform.as_str() == value)
@@ -169,28 +120,16 @@ pub async fn run_account(command: AccountCommand, json: bool) -> anyhow::Result<
 pub(crate) async fn call_account(command: AccountCommand) -> Result<Outcome, RequestError> {
     let command = match command {
         AccountCommand::Platforms => {
-            let platforms: Vec<_> = AccountPlatform::ALL
+            let platforms: Vec<_> = [AccountPlatform::Codex]
                 .iter()
                 .map(|platform| platform.as_str())
-                .chain(std::iter::once(CODEBUDDY_CN_CLI_TARGET))
                 .collect();
             return Ok(Outcome::Ok {
                 data: serde_json::json!(platforms),
             });
         }
-        AccountCommand::List { platform } if platform == CODEBUDDY_CN_CLI_TARGET => {
-            Operation::ListCodebuddyCnCli
-        }
         AccountCommand::List { platform } => Operation::List {
             platform: parse_platform(&platform)?,
-        },
-        AccountCommand::Quota {
-            platform,
-            account_id,
-            refresh,
-        } if platform == CODEBUDDY_CN_CLI_TARGET => Operation::CodebuddyCnCliQuota {
-            account_id,
-            refresh,
         },
         AccountCommand::Quota {
             platform,
@@ -201,11 +140,6 @@ pub(crate) async fn call_account(command: AccountCommand) -> Result<Outcome, Req
             account_id,
             refresh,
         },
-        AccountCommand::Switch {
-            platform,
-            account_id,
-            ..
-        } if platform == CODEBUDDY_CN_CLI_TARGET => Operation::LaunchCodebuddyCnCli { account_id },
         AccountCommand::Switch {
             platform,
             account_id,
@@ -310,26 +244,6 @@ async fn request(server: ServerStatus, command: Operation) -> Result<Outcome, Re
                 message("common.automation.hostFeatureUnavailable")
             ),
         ));
-    }
-    let requirement = match &command {
-        Operation::ListCodebuddyCnCli | Operation::CodebuddyCnCliQuota { .. } => {
-            Some((&server.automation_query_targets, "unsupported_query_target"))
-        }
-        Operation::LaunchCodebuddyCnCli { .. } => Some((
-            &server.automation_switch_targets,
-            "unsupported_switch_target",
-        )),
-        _ => None,
-    };
-    if let Some((targets, error_code)) = requirement {
-        if !targets
-            .iter()
-            .any(|target| target == CODEBUDDY_CN_CLI_TARGET)
-        {
-            return Err(RequestError::new(error_code, anyhow!(
-                "{error_code} ({CODEBUDDY_CN_CLI_TARGET}): Update the Cockpit Tools desktop app and try again."
-            )));
-        }
     }
     let url = format!("ws://127.0.0.1:{}", server.ws_port);
     let (mut socket, _) = timeout(Duration::from_secs(5), connect_async(url))

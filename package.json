@@ -1,13 +1,13 @@
 {
-  "name": "cockpit-tools",
+  "name": "codex-desk",
   "private": true,
-  "version": "1.6.0",
+  "version": "0.11.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "test": "node scripts/run_node_tests.cjs",
     "test:scrollbars": "node scripts/test-scrollbars-browser.cjs",
-    "test:rust": "cargo test --package cockpit-tools --lib",
+    "test:rust": "cargo test --package codex-desk --lib",
     "clean:rust:debug": "cargo clean --profile dev",
     "test:all": "npm test && npm run test:release && npm run test:rust",
     "test:release": "node scripts/run_node_tests.cjs --release",

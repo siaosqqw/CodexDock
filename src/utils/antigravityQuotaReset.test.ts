@@ -5,7 +5,7 @@ import {
   resolveEffectiveAntigravityQuota,
   scheduleNextAntigravityQuotaReset,
 } from './antigravityQuotaReset';
-import { createImportQuotaSync, shouldSyncAntigravityAccountsOnChangedEvent } from './accountSyncEvents';
+import { createAccountReadQueue, shouldSyncAntigravityAccountsOnChangedEvent } from './accountSyncEvents';
 
 test('shouldSyncAntigravityAccountsOnChangedEvent accepts Antigravity quota sync reasons', () => {
   assert.equal(
@@ -61,7 +61,7 @@ test('slow import list reads keep the first result and merge queued updates into
   let persisted = 1;
   let release!: () => void;
   const pending = new Promise<void>((resolve) => { release = resolve; });
-  const sync = createImportQuotaSync(async () => {
+  const sync = createAccountReadQueue(async () => {
     const reading = persisted;
     await pending;
     reads.push(reading);

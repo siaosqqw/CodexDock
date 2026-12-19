@@ -4,9 +4,11 @@ import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
 
-function install() {
+function install(visible = true) {
+  let visibilityListener: (() => void) | undefined;
   const events = new Map<string, (event: object) => void>();
-  const frames: (() => void)[] = [];
+  const frames = new Map<number, () => void>();
+  let nextFrame = 0;
   let reads = 0, checks = 0;
   let mutate: (records: object[]) => void;
   class Element {
@@ -31,8 +33,9 @@ function install() {
     addEventListener: (name: string, fn: (e: object) => void) => events.set(name, fn),
     removeEventListener: (name: string) => events.delete(name),
     defaultView: {
-      HTMLElement: Element, addEventListener() {}, removeEventListener() {}, cancelAnimationFrame() {},
-      requestAnimationFrame: (fn: () => void) => frames.push(fn),
+      HTMLElement: Element, addEventListener() {}, removeEventListener() {},
+      cancelAnimationFrame: (id: number) => frames.delete(id),
+      requestAnimationFrame: (fn: () => void) => { frames.set(++nextFrame, fn); return nextFrame; },
       getComputedStyle() { reads++; return { overflowX: 'visible', overflowY: 'visible' }; },
     },
   };
@@ -42,7 +45,14 @@ function install() {
   }).outputText;
   const api: { installAppScrollbars?: (doc: object) => () => void } = {};
   runInNewContext(code, {
-    exports: api, require: () => ({}), HTMLElement: Element,
+    exports: api, HTMLElement: Element,
+    require: (name: string) => name === './mainWindowContentVisibility' ? {
+      isMainWindowContentVisible: () => visible,
+      subscribeMainWindowContentVisibility(listener: () => void) {
+        visibilityListener = listener;
+        return () => { visibilityListener = undefined; };
+      },
+    } : {},
     ResizeObserver: class { observe() {} disconnect() {} },
     MutationObserver: class {
       constructor(cb: typeof mutate) { mutate = cb; }
@@ -51,13 +61,20 @@ function install() {
   });
   const dispose = api.installAppScrollbars!(doc);
   function flush() {
-    while (frames.length) frames.shift()!();
+    for (const [id, fn] of frames) {
+      frames.delete(id);
+      fn();
+    }
     const stats = { reads, checks };
     reads = checks = 0;
     return stats;
   }
-  assert.equal(flush().reads, 1001);
-  return { root, events, flush, dispose, mutate: mutate!, Element };
+  assert.equal(flush().reads, visible ? 1001 : 0);
+  function setVisible(shown: boolean) {
+    visible = shown;
+    visibilityListener?.();
+  }
+  return { root, events, frames, flush, dispose, mutate: mutate!, Element, setVisible };
 }
 
 test('hover, animation and image loads stay local, a new stylesheet refreshes the document', () => {
@@ -90,4 +107,29 @@ test('sibling changes scale linearly and overlapping subtrees are enhanced once'
   mutate([{ type: 'childList', target: root, addedNodes: [added] }]);
   assert.ok(flush().reads <= 2);
   dispose();
+});
+
+test('hidden updates coalesce into one scan of the live tree on restore', () => {
+  const { root, events, frames, flush, dispose, mutate, Element, setVisible } = install(false);
+  mutate([{ type: 'attributes', attributeName: 'class', target: root }]);
+  assert.equal(frames.size, 0);
+  setVisible(true);
+  assert.equal(flush().reads, 1001);
+
+  const added = new Element();
+  root.append(added);
+  setVisible(false);
+  mutate([{ type: 'childList', target: root, addedNodes: [added] }]);
+  events.get('animationend')!({ target: added });
+  assert.equal(frames.size, 0);
+  setVisible(true);
+  assert.equal(flush().reads, 1002);
+
+  setVisible(false);
+  setVisible(true);
+  assert.equal(flush().reads, 0, 'a clean restore should not rescan the page');
+  dispose();
+  setVisible(false);
+  setVisible(true);
+  assert.equal(frames.size, 0);
 });

@@ -27,6 +27,7 @@ fn new_local_access_collection() -> Result<CodexLocalAccessCollection, String> {
         chatgpt_plan_codex_image_policies: HashMap::new(),
         chatgpt_plan_service_revision: 0,
         paused_account_ids: Vec::new(),
+        manual_paused_account_ids: Vec::new(),
         official_account_source_ids: HashMap::new(),
             official_account_bindings: HashMap::new(),
         service_account_identity_fingerprints: HashMap::new(),
@@ -412,6 +413,122 @@ pub async fn update_local_access_account_model_rules(
 
     ensure_gateway_matches_runtime().await?;
     snapshot_state().await
+}
+
+fn change_member_rule(
+    collection: &mut CodexLocalAccessCollection,
+    account_id: &str,
+    priority: AccountUsagePriority,
+    image_policy: CodexLocalAccessImageGenerationPolicy,
+) -> Result<(), String> {
+    if !collection.account_ids.iter().any(|id| id == account_id)
+        || is_hidden_chatgpt_plan_member(account_id)
+    {
+        return Err("账号已不在当前默认池，请刷新后重新选择。".into());
+    }
+    if (collection.official_account_bindings.contains_key(account_id)
+        || account_id.starts_with(codex_account::CHATGPT_PLAN_ACCOUNT_PREFIX))
+        && image_policy != CodexLocalAccessImageGenerationPolicy::Disabled
+    {
+        return Err("官方授权不支持图片生成。".into());
+    }
+    let is_backup = priority == AccountUsagePriority::Lowest;
+    let is_preferred = priority == AccountUsagePriority::Highest;
+    if let Some(rule) = collection.custom_routing_rules.iter_mut().find(|rule| rule.account_id == account_id) {
+        rule.is_backup = is_backup;
+        rule.is_preferred = is_preferred;
+    } else if is_backup || is_preferred {
+        collection.custom_routing_rules.push(CodexLocalAccessCustomRoutingRule {
+            account_id: account_id.to_owned(),
+            priority: CUSTOM_ROUTING_PRIORITY_MIN,
+            weight: CUSTOM_ROUTING_WEIGHT_MIN,
+            is_backup,
+            is_preferred,
+        });
+    }
+    collection.image_generation_account_policies.insert(account_id.to_owned(), image_policy);
+    collection.chatgpt_plan_service_revision = collection.chatgpt_plan_service_revision
+        .checked_add(1)
+        .ok_or("CHATGPT_PLAN_SERVICE_CHANGED")?;
+    Ok(())
+}
+
+pub(crate) async fn update_local_access_member_rule(
+    account_id: String,
+    priority: AccountUsagePriority,
+    image_policy: CodexLocalAccessImageGenerationPolicy,
+) -> Result<CodexLocalAccessState, String> {
+    // Read the latest persisted rules under the same transaction as pause/resume.
+    // Never submit a stale member list or toggle the global routing strategy.
+    let _guard = image_configuration_update_lock().lock().await;
+    change_named_account_pools(move |collection| {
+        change_member_rule(collection, &account_id, priority, image_policy)
+    })
+    .await
+}
+
+#[cfg(test)]
+mod desk_member_rule_tests {
+    use super::*;
+
+    fn collection() -> CodexLocalAccessCollection {
+        serde_json::from_value(json!({
+            "enabled": true, "port": 1455, "apiKey": "fixture", "createdAt": 1, "updatedAt": 1,
+            "accountIds": ["a", "b"], "pausedAccountIds": ["b"],
+            "customRoutingRules": [{"accountId": "a", "priority": 6, "weight": 8, "isBackup": true}],
+            "imageGenerationAccountPolicies": {"b": "enabled"}
+        })).unwrap()
+    }
+
+    #[test]
+    fn edit_preserves_new_members_other_rules_and_existing_weights() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("service.json");
+        let stale = collection();
+        let mut latest = stale.clone();
+        latest.account_ids.push("new".into());
+        latest.official_account_bindings.insert("b".into(), "grant".into());
+        latest.chatgpt_plan_service_revision = 7;
+        latest.account_pool_revision = 4;
+        fs::write(&path, serde_json::to_vec(&latest).unwrap()).unwrap();
+        let saved = save_named_pool_settings_at_path(&path, &stale, |next| {
+            change_member_rule(next, "a", AccountUsagePriority::Highest, CodexLocalAccessImageGenerationPolicy::Disabled)
+        }).unwrap();
+        assert_eq!(saved.account_ids, latest.account_ids);
+        assert_eq!(saved.official_account_bindings, latest.official_account_bindings);
+        assert_eq!(saved.paused_account_ids, latest.paused_account_ids);
+        assert_eq!(saved.routing_strategy, latest.routing_strategy);
+        assert_eq!(saved.image_generation_account_policies["b"], latest.image_generation_account_policies["b"]);
+        assert_eq!(saved.image_generation_account_policies["a"], CodexLocalAccessImageGenerationPolicy::Disabled);
+        let rule = &saved.custom_routing_rules[0];
+        assert!(rule.is_preferred && !rule.is_backup);
+        assert_eq!((rule.priority, rule.weight), (6, 8));
+        assert_eq!((saved.chatgpt_plan_service_revision, saved.account_pool_revision), (8, 5));
+    }
+
+    #[test]
+    fn invalid_members_and_locked_image_policy_cannot_modify_rules() {
+        let mut service = collection();
+        service.official_account_bindings.insert("b".into(), "grant".into());
+        let before = serde_json::to_value(&service).unwrap();
+        for id in ["removed", "b"] {
+            assert!(change_member_rule(&mut service, id, AccountUsagePriority::Highest,
+                CodexLocalAccessImageGenerationPolicy::Enabled).is_err());
+        }
+        assert_eq!(serde_json::to_value(&service).unwrap(), before);
+    }
+
+    #[test]
+    fn new_priority_and_reset_keep_sibling_unchanged() {
+        let mut service = collection();
+        let sibling = service.custom_routing_rules[0].clone();
+        for priority in [AccountUsagePriority::Lowest, AccountUsagePriority::Normal] {
+            change_member_rule(&mut service, "b", priority, CodexLocalAccessImageGenerationPolicy::Inherit).unwrap();
+            assert_eq!(account_usage_priority(service.custom_routing_rules.get(1)), priority);
+            assert_eq!(service.custom_routing_rules[0], sibling);
+            assert_eq!(service.paused_account_ids, ["b"]);
+        }
+    }
 }
 
 pub async fn update_local_access_account_quota_floor(
@@ -1046,37 +1163,22 @@ pub async fn remove_deleted_accounts_from_local_access_pool(
         return Ok(());
     }
 
-    let Some(mut collection) = load_collection_from_disk()? else {
-        return Ok(());
-    };
-
-    let removed_account_ids = collection
-        .account_ids
-        .iter()
-        .filter(|account_id| remove_ids.contains(*account_id))
-        .cloned()
-        .collect::<Vec<_>>();
-    if !removed_account_ids.is_empty() {
-        restore_removed_local_access_accounts(&removed_account_ids).await;
-    }
-
-    if !remove_account_refs_from_collection(&mut collection, &remove_ids) {
-        return Ok(());
-    }
-
-    collection.updated_at = now_ms();
-    save_collection_to_disk(&collection)?;
-
-    let runtime_loaded = {
-        let mut runtime = gateway_runtime().lock().await;
-        if runtime.loaded {
-            sync_runtime_collection(&mut runtime, collection);
-            true
-        } else {
-            false
+    let removed = tokio::task::spawn_blocking(move || {
+        let path = local_access_file_path()?;
+        let mut runtime = gateway_runtime().blocking_lock();
+        let Some((collection, removed)) = remove_deleted_pool_members_at_path(&path, &remove_ids)? else {
+            return Ok::<_, String>(None);
+        };
+        if !runtime.loaded {
+            return Ok(None);
         }
-    };
-    if runtime_loaded {
+        sync_runtime_collection(&mut runtime, collection);
+        Ok(Some(removed))
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    if let Some(removed) = removed {
+        restore_removed_local_access_accounts(&removed).await;
         reload_gateway_in_background(
             "删除账号后同步 API 服务账号池",
             ensure_gateway_matches_runtime(),
@@ -1247,68 +1349,149 @@ pub async fn create_local_access_api_key(
     snapshot_state().await
 }
 
-pub async fn set_local_access_api_key_account_priority(
-    api_key_id: String,
-    account_id: String,
+fn apply_account_priority(
+    collection: &mut CodexLocalAccessCollection,
+    api_key_id: &str,
+    account_ids: Vec<String>,
     pinned: bool,
-) -> Result<CodexLocalAccessState, String> {
-    ensure_runtime_loaded_without_start().await?;
-    let maybe_collection = {
-        let runtime = gateway_runtime().lock().await;
-        runtime.collection.clone()
-    };
-    let Some(mut collection) = maybe_collection else {
-        return Err("本地接入集合尚未创建".to_string());
-    };
-    normalize_collection_api_keys(&mut collection);
-    let api_key_id = api_key_id.trim();
-    let Some(index) = collection
+) -> Result<(), String> {
+    let index = collection
         .api_keys
         .iter()
-        .position(|item| item.id == api_key_id)
-    else {
-        return Err("API Key 不存在".to_string());
-    };
-
+        .position(|item| item.id == api_key_id.trim())
+        .ok_or("API Key 不存在")?;
     let api_key = &collection.api_keys[index];
-    if api_key_inherits_account_pool(api_key)
-        || api_key_has_fixed_account_scope(&collection, api_key)
+    if api_key.workbuddy_delegate.is_some()
+        || api_key_inherits_account_pool(api_key)
+        || api_key_has_fixed_account_scope(collection, api_key)
     {
         return Err("仅自定义账号池的 API Key 支持置顶账号".to_string());
     }
-    let account_id = normalize_optional_account_ref(Some(&account_id))
-        .ok_or_else(|| "请选择要置顶的账号".to_string())?;
-    if pinned
-        && !api_key
-            .account_ids
-            .iter()
-            .any(|selected_id| selected_id == &account_id)
-    {
-        return Err("置顶账号不在当前 API Key 的自定义账号池中".to_string());
+    let account_ids = normalize_account_id_list(account_ids);
+    if account_ids.is_empty() {
+        return Err("请选择要调整优先级的账号".to_string());
+    }
+    let members: HashSet<_> = api_key.account_ids.iter().collect();
+    if account_ids.iter().any(|id| !members.contains(id)) {
+        return Err("所选账号不在当前 API Key 的自定义账号池中".to_string());
+    }
+    let selected: HashSet<_> = account_ids.iter().collect();
+    let api_key = &mut collection.api_keys[index];
+    api_key.priority_account_ids.retain(|id| !selected.contains(id));
+    if pinned {
+        api_key.priority_account_ids.splice(..0, account_ids);
+    }
+    api_key.updated_at = now_ms();
+    Ok(())
+}
+
+pub async fn set_local_access_api_key_account_priority(
+    api_key_id: String,
+    account_ids: Vec<String>,
+    pinned: bool,
+) -> Result<CodexLocalAccessState, String> {
+    // Validate the scope inside the same disk transaction that publishes the new order.
+    change_named_account_pools(move |collection| {
+        apply_account_priority(collection, &api_key_id, account_ids, pinned)
+    })
+    .await
+}
+
+#[cfg(test)]
+mod desk_batch_priority_tests {
+    use super::*;
+
+    fn fixture() -> CodexLocalAccessCollection {
+        serde_json::from_value(serde_json::json!({
+            "enabled": true, "port": 1455, "apiKey": "fixture",
+            "accountIds": ["a", "b", "c", "d"], "createdAt": 1, "updatedAt": 1,
+            "apiKeys": [{
+                "id": "custom", "label": "test", "key": "fixture",
+                "accountIds": ["a", "b", "c", "d"], "priorityAccountIds": ["d", "a", "b"],
+                "inheritAccountPool": false, "createdAt": 1, "updatedAt": 1
+            }]
+        }))
+        .unwrap()
     }
 
-    let api_key = &mut collection.api_keys[index];
-    let mut priority_account_ids = normalize_account_id_list(api_key.priority_account_ids.clone());
-    priority_account_ids.retain(|priority_account_id| priority_account_id != &account_id);
-    if pinned {
-        priority_account_ids.insert(0, account_id);
+    #[test]
+    fn batch_pin_keeps_selected_order_and_unselected_priorities() {
+        let mut service = fixture();
+        apply_account_priority(
+            &mut service,
+            "custom",
+            vec![" b ".into(), "c".into(), "b".into()],
+            true,
+        )
+        .unwrap();
+        assert_eq!(service.api_keys[0].priority_account_ids, ["b", "c", "d", "a"]);
+        apply_account_priority(&mut service, "custom", vec!["a".into(), "b".into()], false)
+            .unwrap();
+        assert_eq!(service.api_keys[0].priority_account_ids, ["c", "d"]);
+        assert_eq!(service.api_keys[0].account_ids, ["a", "b", "c", "d"]);
     }
-    api_key.priority_account_ids = priority_account_ids;
-    api_key.preferred_account_id = None;
-    api_key.updated_at = now_ms();
-    collection.updated_at = now_ms();
-    save_collection_to_disk(&collection)?;
-    if collection.gateway_mode == CodexLocalAccessGatewayMode::Sidecar {
-        let base_dir = local_access_sidecar_dir()?;
-        std::fs::create_dir_all(&base_dir)
-            .map_err(|error| format!("创建 API 服务 sidecar 目录失败: {}", error))?;
-        write_sidecar_api_key_priority_state_in_dir(&collection, &base_dir)?;
+
+    #[test]
+    fn invalid_batch_cannot_partially_update_priorities() {
+        let mut service = fixture();
+        for pinned in [true, false] {
+            for ids in [vec![" ".into()], vec!["a".into(), "x".into()]] {
+                assert!(apply_account_priority(&mut service, "custom", ids, pinned).is_err());
+                assert_eq!(service.api_keys[0].priority_account_ids, ["d", "a", "b"]);
+                assert_eq!(service.api_keys[0].updated_at, 1);
+            }
+        }
     }
-    {
-        let mut runtime = gateway_runtime().lock().await;
-        sync_runtime_collection(&mut runtime, collection);
+
+    #[test]
+    fn stale_priority_request_cannot_restore_a_revoked_member() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("service.json");
+        let stale = fixture();
+        let mut latest = stale.clone();
+        latest.api_keys[0].account_ids.retain(|id| id != "a");
+        normalize_collection_api_keys(&mut latest);
+        save_collection_to_path(&path, &latest).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let result = save_named_pool_settings_at_path(&path, &stale, |service| {
+            apply_account_priority(service, "custom", vec!["b".into(), "a".into()], true)
+        });
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        let saved = save_named_pool_settings_at_path(&path, &stale, |service| {
+            apply_account_priority(service, "custom", vec!["b".into()], true)
+        })
+        .unwrap();
+        assert_eq!(saved.api_keys[0].account_ids, ["b", "c", "d"]);
+        assert_eq!(saved.api_keys[0].priority_account_ids, ["b", "d"]);
+        assert!(save_collection_to_path(&path, &stale).is_err());
     }
-    snapshot_state().await
+
+    #[test]
+    fn stale_priority_request_preserves_disabled_key_and_latest_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("service.json");
+        let stale = fixture();
+        let mut latest = stale.clone();
+        apply_local_access_key_settings(&mut latest, 0, Some("renamed".into()), Some(false), None, None)
+            .unwrap();
+        latest.api_keys[0].priority_account_ids = vec!["c".into(), "d".into()];
+        save_collection_to_path(&path, &latest).unwrap();
+        let published = save_named_pool_settings_at_path(&path, &stale, |service| {
+            apply_account_priority(service, "custom", vec!["b".into()], true)
+        })
+        .unwrap();
+        let restored = load_collection_from_path(&path).unwrap().unwrap();
+        for service in [&published, &restored] {
+            let key = &service.api_keys[0];
+            assert!(!key.enabled);
+            assert!(resolve_collection_api_key(service, &key.key).is_none());
+            assert_eq!(key.label, "renamed");
+            assert_eq!(key.priority_account_ids, ["b", "c", "d"]);
+            assert_eq!(service.account_pool_revision, stale.account_pool_revision + 1);
+        }
+    }
 }
 
 pub async fn update_local_access_api_key(
@@ -1646,7 +1829,6 @@ pub async fn update_local_access_bound_oauth_account(
     )
     .await?;
     let state = snapshot_state().await?;
-    crate::modules::t3code_provider_bindings::schedule_codex_proxy_sync();
     Ok(state)
 }
 
@@ -2037,9 +2219,6 @@ pub async fn set_local_access_enabled(enabled: bool) -> Result<CodexLocalAccessS
     }
     drop(runtime);
     emit_local_access_state_updated();
-    if result.is_ok() {
-        crate::modules::t3code_provider_bindings::schedule_codex_proxy_sync();
-    }
     result
 }
 
@@ -2050,7 +2229,6 @@ pub async fn restore_local_access_gateway() {
         logger::log_codex_api_warn(&format!("[CodexLocalAccess] 初始化失败: {}", err));
     } else {
         schedule_monthly_token_alert_check();
-        crate::modules::t3code_provider_bindings::schedule_codex_proxy_sync();
     }
 }
 
@@ -2133,7 +2311,10 @@ async fn stop_all_sidecar_processes_for_app_shutdown(
     if let Some(recovery) = update_recovery.as_deref_mut() {
         recovery.main |= GATEWAY_PREPARING.load(Ordering::SeqCst);
     }
-    let stopped_endpoint = stop_gateway().await;
+    let (stopped_endpoint, stopped) = stop_gateway_checked().await;
+    if let Err(error) = stopped {
+        errors.push(format!("停止 API 服务失败: {error}"));
+    }
     if let Some(endpoint) = stopped_endpoint {
         if let Some(recovery) = update_recovery.as_deref_mut() {
             recovery.main = true;
@@ -2146,6 +2327,7 @@ async fn stop_all_sidecar_processes_for_app_shutdown(
 
     let provider_endpoints = stop_all_provider_gateways_for_app_shutdown(
         update_recovery.map(|recovery| &mut recovery.instance_keys),
+        &mut errors,
     ).await;
     for endpoint in provider_endpoints {
         if let Err(error) = wait_for_gateway_port_release(&endpoint.bind_host, endpoint.port).await

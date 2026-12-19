@@ -49,6 +49,7 @@ function renderInstances(shown: boolean) {
     './FileCorruptedModal': {},
     './ModalErrorMessage': { useModalErrorState: () => ({}) },
     './codex/CodexExperimentalModelEditor': {},
+    './codex/CodexInstanceStatus': {},
     './codex/CodexModelRoutingFields': { createCodexModelSourceResolver: () => noop },
     './codex/CodexSpeedSelect': {},
     './SingleSelectDropdown': {},

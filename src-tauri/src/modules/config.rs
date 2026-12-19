@@ -34,9 +34,9 @@ pub(crate) fn parse_persisted_enum<T: serde::de::DeserializeOwned>(value: String
 }
 
 /// 默认 WebSocket 端口
-pub const DEFAULT_WS_PORT: u16 = 19528;
+pub const DEFAULT_WS_PORT: u16 = 21528;
 /// 默认网页查询服务端口
-pub const DEFAULT_REPORT_PORT: u16 = 18081;
+pub const DEFAULT_REPORT_PORT: u16 = 21081;
 
 /// 端口尝试范围（从配置端口开始，最多尝试 100 个）
 pub const PORT_RANGE: u16 = 100;
@@ -45,7 +45,7 @@ pub const PORT_RANGE: u16 = 100;
 const SERVER_STATUS_FILE: &str = "server.json";
 
 /// 用户配置文件名
-const USER_CONFIG_FILE: &str = "config.json";
+pub(crate) const USER_CONFIG_FILE: &str = "config.json";
 const USER_CONFIG_LOCK_FILE: &str = "config.json.lock";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,6 +342,9 @@ pub struct UserConfig {
     /// 自动备份是否包含配置数据
     #[serde(default = "default_auto_backup_include_config")]
     pub auto_backup_include_config: bool,
+    /// 旧版只备份账号。用户在新版选过备份范围之后才允许上传配置。
+    #[serde(default)]
+    pub codexdock_backup_scope_selected: bool,
     /// 自动备份保留天数
     #[serde(default = "default_auto_backup_retention_days")]
     pub auto_backup_retention_days: i32,
@@ -576,6 +579,8 @@ pub struct UserConfig {
     /// 是否启用自动切号
     #[serde(default = "default_auto_switch_enabled")]
     pub auto_switch_enabled: bool,
+    #[serde(default)]
+    pub auto_switch_weekly_reset_first: bool,
     /// 自动切号阈值（百分比），任意模型配额低于此值触发
     #[serde(default = "default_auto_switch_threshold")]
     pub auto_switch_threshold: i32,
@@ -618,6 +623,9 @@ pub struct UserConfig {
     /// 是否启用 Codex 自动切号
     #[serde(default = "default_codex_auto_switch_enabled")]
     pub codex_auto_switch_enabled: bool,
+    /// 仅在自动重启桌面实例时，允许中断并恢复运行中的回合。
+    #[serde(default)]
+    pub codex_auto_switch_while_running: bool,
     /// Codex 短周期自动切号阈值；缺少时长时用于 primary_window（百分比）
     #[serde(default = "default_codex_auto_switch_primary_threshold")]
     pub codex_auto_switch_primary_threshold: i32,
@@ -828,7 +836,7 @@ fn default_report_port() -> u16 {
     DEFAULT_REPORT_PORT
 }
 fn default_report_token() -> String {
-    "change-this-token".to_string()
+    uuid::Uuid::new_v4().simple().to_string()
 }
 fn default_global_proxy_enabled() -> bool {
     false
@@ -840,7 +848,7 @@ fn default_global_proxy_no_proxy() -> String {
     "127.0.0.1,localhost,::1".to_string()
 }
 fn default_diagnostics_error_reporting_enabled() -> bool {
-    true
+    false
 }
 fn default_diagnostics_error_reporting_debug() -> bool {
     false
@@ -858,7 +866,7 @@ fn default_theme_color() -> String {
     "default".to_string()
 }
 fn default_external_network_enabled() -> bool {
-    true
+    false
 }
 fn default_webdav_allowed_domains() -> String {
     String::new()
@@ -906,7 +914,7 @@ fn default_codex_sync_wsl() -> bool {
     false
 }
 fn default_codex_app_ui_injection_enabled() -> bool {
-    true
+    false
 }
 
 fn default_codex_app_enhancements_enabled() -> bool {
@@ -914,7 +922,7 @@ fn default_codex_app_enhancements_enabled() -> bool {
 }
 
 fn default_codex_app_native_predictions_enabled() -> bool {
-    true
+    false
 }
 
 fn default_codex_wsl_config_dir() -> String {
@@ -1062,6 +1070,9 @@ pub fn normalize_startup_page(value: &str) -> String {
         "workbuddy",
         "minimaxcode",
         "zed",
+        "mcp-manager",
+        "skills-manager",
+        "proxy-management",
         "instances",
         "wakeup",
         "verification",
@@ -1087,7 +1098,7 @@ fn default_app_auto_launch_enabled() -> bool {
     false
 }
 fn default_token_keeper_enabled() -> bool {
-    true
+    false
 }
 fn default_auto_import_from_local_enabled() -> bool {
     false
@@ -1108,13 +1119,13 @@ fn default_floating_card_confirm_on_close() -> bool {
     true
 }
 pub fn default_auto_backup_enabled() -> bool {
-    true
+    false
 }
 pub fn default_auto_backup_include_accounts() -> bool {
     true
 }
 pub fn default_auto_backup_include_config() -> bool {
-    true
+    false
 }
 pub fn default_auto_backup_retention_days() -> i32 {
     15
@@ -1139,7 +1150,7 @@ pub fn normalize_auto_backup_selection(
     }
 }
 pub fn default_webdav_sync_enabled() -> bool {
-    true
+    false
 }
 pub fn default_webdav_sync_url() -> String {
     "https://dav.jianguoyun.com/dav/".to_string()
@@ -1151,7 +1162,7 @@ pub fn default_webdav_sync_password() -> String {
     String::new()
 }
 pub fn default_webdav_sync_remote_dir() -> String {
-    "cockpit-tools".to_string()
+    "codexdock".to_string()
 }
 pub fn default_webdav_sync_retention_days() -> i32 {
     15
@@ -1268,10 +1279,10 @@ fn default_hermes_auth_overwrite_on_switch() -> bool {
     false
 }
 fn default_codex_launch_on_switch() -> bool {
-    true
+    false
 }
 fn default_codex_auto_restore_takeover_on_launch() -> bool {
-    true
+    false
 }
 fn default_antigravity_launch_on_switch() -> bool {
     true
@@ -1539,6 +1550,7 @@ impl Default for UserConfig {
             auto_backup_enabled: default_auto_backup_enabled(),
             auto_backup_include_accounts: default_auto_backup_include_accounts(),
             auto_backup_include_config: default_auto_backup_include_config(),
+            codexdock_backup_scope_selected: false,
             auto_backup_retention_days: default_auto_backup_retention_days(),
             auto_backup_retention_days_migrated: default_auto_backup_retention_days_migrated(),
             auto_backup_last_backup_at: None,
@@ -1630,6 +1642,7 @@ impl Default for UserConfig {
             antigravity_dual_switch_no_restart_enabled:
                 default_antigravity_dual_switch_no_restart_enabled(),
             auto_switch_enabled: default_auto_switch_enabled(),
+            auto_switch_weekly_reset_first: false,
             auto_switch_threshold: default_auto_switch_threshold(),
             auto_switch_claude_enabled: true,
             auto_switch_claude_threshold: None,
@@ -1645,6 +1658,7 @@ impl Default for UserConfig {
             auto_switch_account_scope_mode: default_auto_switch_account_scope_mode(),
             auto_switch_selected_account_ids: default_auto_switch_selected_account_ids(),
             codex_auto_switch_enabled: default_codex_auto_switch_enabled(),
+            codex_auto_switch_while_running: false,
             codex_auto_switch_primary_threshold: default_codex_auto_switch_primary_threshold(),
             codex_auto_switch_secondary_threshold: default_codex_auto_switch_secondary_threshold(),
             codex_auto_switch_account_scope_mode: default_codex_auto_switch_account_scope_mode(),
@@ -1747,6 +1761,12 @@ pub(crate) fn global_proxy_applies(config: &UserConfig, platform: Option<&str>) 
 }
 
 impl UserConfig {
+    pub(crate) fn allows_codex_active_switch(&self) -> bool {
+        self.codex_auto_switch_enabled
+            && self.codex_auto_switch_while_running
+            && self.codex_launch_on_switch
+    }
+
     pub(crate) fn platform_proxy_override(&self, platform: &str) -> Option<&PlatformProxyConfig> {
         self.platform_proxies.get(platform).filter(|proxy| proxy.enabled)
     }
@@ -2910,6 +2930,14 @@ pub fn get_user_config() -> UserConfig {
 }
 
 #[cfg(target_os = "macos")]
+pub(super) fn menu_bar_shows_service() -> bool {
+    get_runtime_state().read().is_ok_and(|state| {
+        let config = &state.user_config;
+        config.show_tray_icon && config.menu_bar_quota_enabled && config.menu_bar_quota_layout == "service"
+    })
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn menu_bar_left_click_opens_main_window() -> bool {
     get_runtime_state()
         .read()
@@ -2988,8 +3016,8 @@ pub fn init_server_status(actual_port: u16, auth_token: String) -> Result<(), St
         started_at: chrono::Utc::now().timestamp(),
         auth_token,
         automation_version: super::automation_protocol::VERSION,
-        automation_switch_targets: vec![super::automation_protocol::CODEBUDDY_CN_CLI_TARGET.into()],
-        automation_query_targets: vec![super::automation_protocol::CODEBUDDY_CN_CLI_TARGET.into()],
+        automation_switch_targets: vec!["codex".into()],
+        automation_query_targets: vec!["codex".into()],
         automation_features: vec![super::automation_protocol::CLIENT_ACTIONS_FEATURE.into()],
     };
 

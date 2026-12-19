@@ -3,6 +3,7 @@ import { emitAccountsChanged } from "../utils/accountSyncEvents";
 import { parseCodexSwitchAuthFailure } from "../utils/codexSwitchAuthFailure";
 import { CODEX_PATH_RECOVERY_CANCELLED, codexPathRecoveryKey, withCodexPathRecovery } from "../stores/useCodexPathRecoveryStore";
 import type {
+  CodexRoutePreview,
   CodexLocalAccessChatMessage,
   CodexLocalAccessChatResult,
   CodexLocalAccessCustomRoutingRule,
@@ -106,11 +107,17 @@ export async function removeCodexLocalAccessAccount(
   return await invoke("codex_local_access_remove_account", { accountId });
 }
 
-/** Both historical endpoints of one explicitly linked card may still be members. */
+/** Remove only current default-pool members in a single gateway update. */
 export async function removeCodexLocalAccessAccounts(accountIds: string[]): Promise<CodexLocalAccessState> {
-  let state: CodexLocalAccessState | undefined;
-  for (const id of new Set(accountIds)) state = await removeCodexLocalAccessAccount(id);
-  return state ?? getCodexLocalAccessState();
+  return await invoke("codex_local_access_remove_members", { accountIds });
+}
+
+export function updateCodexLocalAccessMemberRule(
+  accountId: string,
+  priority: import("../components/codex/codexLocalAccessModalModel").AccountUsagePriority,
+  imagePolicy: CodexLocalAccessImageGenerationPolicy,
+): Promise<CodexLocalAccessState> {
+  return invoke("codex_local_access_update_member_rule", { accountId, priority, imagePolicy });
 }
 
 export async function recoverCodexLocalAccessAccounts(
@@ -193,6 +200,7 @@ export async function queryCodexLocalAccessRequestLogs(
     gatewayMode: query.gatewayMode ?? null,
     requestKind: query.requestKind ?? null,
     success: query.success ?? null,
+    diagnosticFilter: query.diagnosticFilter ?? null,
     errorCategory: query.errorCategory ?? null,
     minTotalTokens: query.minTotalTokens ?? null,
   });
@@ -504,12 +512,12 @@ export async function updateCodexLocalAccessApiKey(
 
 export async function setCodexLocalAccessApiKeyAccountPriority(
   apiKeyId: string,
-  accountId: string,
+  accountId: string | string[],
   pinned: boolean,
 ): Promise<CodexLocalAccessState> {
   return await invoke("codex_local_access_set_api_key_account_priority", {
     apiKeyId,
-    accountId,
+    ...(typeof accountId === "string" ? { accountId } : { accountIds: accountId }),
     pinned,
   });
 }
@@ -533,8 +541,8 @@ export async function setCodexLocalAccessEnabled(
 }
 
 export async function activateCodexLocalAccess(
-  instanceId?: string | null,
-  launchAfterSwitch?: boolean,
+  instanceId: string | null,
+  launchAfterSwitch: boolean,
 ): Promise<CodexLocalAccessState> {
   const startedAt = performance.now();
   console.info("[Codex API Service Switch][Service] invoke codex_local_access_activate started");
@@ -551,8 +559,8 @@ export async function activateCodexLocalAccess(
     const args = {
       autoRepairMode: null,
       pathRecoveryManaged: true,
-      instanceId: instanceId ?? null,
-      launchAfterSwitch: launchAfterSwitch ?? null,
+      instanceId,
+      launchAfterSwitch,
     };
     const state = await withCodexPathRecovery(
       () => {
@@ -614,6 +622,22 @@ export async function streamCodexLocalAccessChatTest(
   });
 }
 
+export function previewCodexRoute(keyId: string, model: string): Promise<CodexRoutePreview> {
+  return invoke("desk_route_preview", { keyId, model });
+}
+
+export function updateCodexSpeedDispatch(enabled: boolean): Promise<CodexLocalAccessState> {
+  return invoke("desk_speed_dispatch", { enabled });
+}
+
+export function updateCodexOverloadSettings(autoEnabled: boolean, cooldownMinutes: number): Promise<CodexLocalAccessState> {
+  return invoke('desk_overload_settings', { autoEnabled, cooldownMinutes });
+}
+
+export function updateCodexOverloadMembers(accountIds: string[], action: 'move' | 'tryEarly'): Promise<CodexLocalAccessState> {
+  return invoke('desk_overload_members', { accountIds, action });
+}
+
 export interface CodexOverloadAttempt {
   id: number;
   requestId: string;
@@ -622,7 +646,9 @@ export interface CodexOverloadAttempt {
   sequence: number;
   timestamp: number;
   outcome?: 'recovered' | 'cancelled' | 'failed';
-  finalAccountId?: string;
+  finalAccountId?: string | null;
+  nextAccountId?: string | null;
+  switchMs?: number | null;
 }
 
 export function queryCodexOverloadCounts(startAt: number, endAt: number): Promise<Record<string, number>> {

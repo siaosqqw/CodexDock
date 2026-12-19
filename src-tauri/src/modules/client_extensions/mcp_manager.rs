@@ -23,13 +23,10 @@ use super::config_file::Source;
 mod native;
 use native::{Config, Edit};
 
-pub(super) fn local_disable(key: &str) -> bool {
-    native::needs_local_copy(key)
-}
 use crate::modules::client_extensions::{discover_targets, ExtensionClientTarget};
 
-/// 内置的 Cockpit Tools MCP 服务 ID。
-pub const BUILTIN_MCP_SERVER_ID: &str = "cockpit-tools";
+/// 内置的 Codex Desk MCP 服务 ID。
+pub const BUILTIN_MCP_SERVER_ID: &str = "codex-desk";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -150,15 +147,15 @@ pub struct RemoveMcpTargetsRequest {
     pub target_ids: Vec<String>,
 }
 
-/// 解析 Cockpit Tools CLI 的已安装可执行文件路径（与 desktop_cli 保持一致）。
+/// 解析 Codex Desk CLI 的已安装可执行文件路径（与 desktop_cli 保持一致）。
 pub(crate) fn default_cli_installed_path() -> Option<PathBuf> {
     #[cfg(windows)]
     {
         return dirs::data_local_dir().map(|directory| {
             directory
-                .join("Cockpit Tools")
+                .join("Codex Desk")
                 .join("bin")
-                .join("cockpit-cli.exe")
+                .join("codex-desk-cli.exe")
         });
     }
     #[cfg(not(windows))]
@@ -166,16 +163,16 @@ pub(crate) fn default_cli_installed_path() -> Option<PathBuf> {
         return dirs::home_dir().map(|home| {
             home.join(".local")
                 .join("share")
-                .join("cockpit-tools")
+                .join("codex-desk")
                 .join("bin")
-                .join("cockpit-cli")
+                .join("codex-desk-cli")
         });
     }
 }
 
 fn cockpit_profile_env() -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
-    for key in ["COCKPIT_TOOLS_PROFILE", "COCKPIT_TOOLS_DATA_DIR"] {
+    for key in ["CODEX_DESK_PROFILE", "CODEX_DESK_DATA_DIR"] {
         if let Ok(value) = std::env::var(key) {
             if !value.is_empty() {
                 env.insert(key.to_string(), value);
@@ -246,15 +243,15 @@ fn validate_spec(spec: &McpServerSpec) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 pub fn build_snapshot() -> Result<McpSnapshot, String> {
-    let (targets, warnings) = discover_targets();
-    rebuild_snapshot(targets, warnings)
+    let targets = discover_targets()?;
+    rebuild_snapshot(targets, Vec::new())
 }
 
 pub fn save_mcp_library(mut request: SaveMcpLibraryRequest) -> Result<McpSnapshot, String> {
     validate_server_id(&request.server_id)?;
     validate_spec(&request.spec)?;
     if request.server_id == BUILTIN_MCP_SERVER_ID {
-        return Err("内置 MCP 配置由 Cockpit 管理".to_owned());
+        return Err("内置 MCP 配置由 CodexDock 管理".to_owned());
     }
     request.spec.disabled = false;
     super::with_extension_write_lock(|| {
@@ -341,6 +338,9 @@ fn collect_entries(
 
     for target in targets {
         if !target.supports_mcp {
+            if let Some(error) = &target.read_error {
+                warnings.push(format!("{}: {error}", target.display_name));
+            }
             continue;
         }
         let servers = match read_target(target) {
@@ -945,7 +945,7 @@ fn find_target<'a>(
 }
 
 pub fn sync_mcp(requests: Vec<SyncMcpRequest>) -> Result<McpSnapshot, String> {
-    let (targets, warnings) = discover_targets();
+    let targets = discover_targets()?;
     let mut errors = Vec::new();
     let mut changed = BTreeSet::new();
     for request in requests {
@@ -960,7 +960,7 @@ pub fn sync_mcp(requests: Vec<SyncMcpRequest>) -> Result<McpSnapshot, String> {
             }),
         }
     }
-    let mut snapshot = rebuild_snapshot(targets, warnings)?;
+    let mut snapshot = rebuild_snapshot(targets, Vec::new())?;
     snapshot.sync_errors = errors;
     snapshot.changed_target_ids = changed;
     Ok(snapshot)
@@ -1055,7 +1055,7 @@ pub(crate) fn sync_mcp_to_targets(
                 .mcp
                 .get(&request.server_id)
                 .cloned()
-                .ok_or_else(|| "MCP 已从 Cockpit 库移除".to_owned())?,
+                .ok_or_else(|| "MCP 已从 CodexDock 库移除".to_owned())?,
             _ => request.spec.clone(),
         };
         let synced_fingerprint = fingerprint(&spec);
@@ -1114,7 +1114,8 @@ pub(crate) fn sync_mcp_to_targets(
 
 pub fn toggle_mcp(request: ToggleMcpTargetRequest) -> Result<McpSnapshot, String> {
     validate_server_id(&request.server_id)?;
-    let (targets, mut warnings) = discover_targets();
+    let targets = discover_targets()?;
+    let mut warnings = Vec::new();
     toggle_mcp_for_targets(&request, &targets, &mut warnings)?;
     let mut snapshot = rebuild_snapshot(targets, warnings)?;
     snapshot.changed_target_ids.insert(request.target_id);
@@ -1137,7 +1138,7 @@ pub(crate) fn toggle_mcp_for_targets(
 
 pub fn remove_mcp(request: RemoveMcpTargetsRequest) -> Result<McpSnapshot, String> {
     validate_server_id(&request.server_id)?;
-    let (targets, warnings) = discover_targets();
+    let targets = discover_targets()?;
     let mut errors = vec![];
     let mut changed = BTreeSet::new();
     super::with_extension_write_lock(|| {
@@ -1156,7 +1157,7 @@ pub fn remove_mcp(request: RemoveMcpTargetsRequest) -> Result<McpSnapshot, Strin
         }
         Ok(())
     })?;
-    let mut snapshot = rebuild_snapshot(targets, warnings)?;
+    let mut snapshot = rebuild_snapshot(targets, Vec::new())?;
     snapshot.sync_errors = errors;
     snapshot.changed_target_ids = changed;
     Ok(snapshot)
@@ -1223,7 +1224,7 @@ mod tests {
     fn stdio_spec() -> McpServerSpec {
         McpServerSpec {
             transport: "stdio".to_string(),
-            command: Some("cockpit-cli".to_string()),
+            command: Some("codex-desk-cli".to_string()),
             cwd: None,
             bearer_token_env_var: None,
             args: vec!["mcp".to_string()],
@@ -1306,7 +1307,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&bad).unwrap(), "{ broken");
         assert_eq!(
             read_json(&good)["mcpServers"]["fixture"]["command"],
-            "cockpit-cli"
+            "codex-desk-cli"
         );
     }
 
@@ -1333,7 +1334,7 @@ mod tests {
         );
         assert_eq!(value["mcpServers"]["existing"]["command"], "old");
         assert_eq!(value["mcpServers"]["existing"]["timeout"], 30);
-        assert_eq!(value["mcpServers"]["test-server"]["command"], "cockpit-cli");
+        assert_eq!(value["mcpServers"]["test-server"]["command"], "codex-desk-cli");
         assert_eq!(value["mcpServers"]["test-server"]["args"][0], "mcp");
         assert_eq!(value["mcpServers"]["test-server"]["env"]["PROFILE"], "dev");
 
@@ -1562,7 +1563,7 @@ mod tests {
     #[test]
     fn builtin_entry_uses_installed_cli_path() {
         let dir = tempfile::tempdir().unwrap();
-        let cli = dir.path().join("cockpit-cli");
+        let cli = dir.path().join("codex-desk-cli");
         fs::write(&cli, b"binary").unwrap();
         let targets: Vec<ExtensionClientTarget> = Vec::new();
         let mut warnings = Vec::new();
@@ -1836,7 +1837,7 @@ mod tests {
             let server_id = format!("server-{index}");
             initial.insert(
                 server_id.clone(),
-                serde_json::json!({ "command": "cockpit-cli", "args": ["mcp"] }),
+                serde_json::json!({ "command": "codex-desk-cli", "args": ["mcp"] }),
             );
         }
         let root = serde_json::json!({ "mcpServers": initial });
@@ -1908,7 +1909,7 @@ mod tests {
         );
         assert_eq!(
             read_toml(&b)["mcp_servers"]["demo"]["command"].as_str(),
-            Some("cockpit-cli")
+            Some("codex-desk-cli")
         );
         assert!(fs::read_to_string(a).unwrap().starts_with("# untouched"));
         assert!(read_target(&targets[0])

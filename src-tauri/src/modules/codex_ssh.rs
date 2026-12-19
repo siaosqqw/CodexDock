@@ -76,10 +76,7 @@ struct CodexSshStore {
 }
 
 fn store_path() -> Result<PathBuf, String> {
-    let dir = dirs::data_local_dir()
-        .or_else(dirs::data_dir)
-        .ok_or("无法定位应用数据目录")?;
-    Ok(dir.join("cockpit-tools").join(STORE_FILE))
+    Ok(super::data_paths::resolve_data_dir()?.join(STORE_FILE))
 }
 
 fn load_store() -> Result<CodexSshStore, String> {
@@ -234,7 +231,7 @@ pub fn test_connection(id: &str) -> Result<String, String> {
     Ok("连接成功".to_string())
 }
 
-/// Copy local ~/.codex/auth.json for the active account projection to the remote host.
+/// Copy the managed Codex Desk auth.json for the active account projection to the remote host.
 pub fn sync_current_account(id: &str) -> Result<String, String> {
     let store = load_store()?;
     let server = store
@@ -247,8 +244,8 @@ pub fn sync_current_account(id: &str) -> Result<String, String> {
     let account = codex_account::get_current_account()
         .ok_or_else(|| "当前没有激活的 Codex 账号".to_string())?;
 
-    let home = dirs::home_dir().ok_or("无法获取 Home")?;
-    let local_auth = home.join(".codex").join("auth.json");
+    let home = codex_account::get_codex_home();
+    let local_auth = home.join("auth.json");
     if !local_auth.exists() {
         return Err(format!("本地 {} 不存在，请先切号", local_auth.display()));
     }
@@ -288,7 +285,7 @@ pub fn sync_current_account(id: &str) -> Result<String, String> {
 
     scp_file(&local_auth, "auth.json")?;
     // #1404: also project config.toml when present (best-effort).
-    let local_config = home.join(".codex").join("config.toml");
+    let local_config = home.join("config.toml");
     let mut synced = vec!["auth.json".to_string()];
     if local_config.exists() {
         scp_file(&local_config, "config.toml")?;

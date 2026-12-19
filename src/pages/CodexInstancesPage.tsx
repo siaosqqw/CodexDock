@@ -1,8 +1,9 @@
 import type { CodexServiceModelScope } from "../utils/codexModelRoutingValue";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Play, RefreshCw, Settings, X } from "lucide-react";
+import { Play, RefreshCw, Settings, Waypoints, X } from "lucide-react";
 import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
+import { useCodexInstanceActivity } from "../components/codex/CodexInstanceStatus";
 import { PlatformInstancesContent } from "../components/platform/PlatformInstancesContent";
 import { useCodexInstanceAccountPlans } from "../components/codex/CodexPlatformAccount";
 import { CodexCliLaunchDialog } from "../components/codex/CodexCliLaunchDialog";
@@ -59,6 +60,8 @@ import {
  * 用于嵌入到 CodexAccountsPage 中
  */
 interface CodexInstancesContentProps {
+  onOpenGateways: () => void;
+  active?: boolean;
   accountsForSelect?: CodexAccount[];
   serviceModelScope?: CodexServiceModelScope;
   resolveLaunchPreviewSummary?: (
@@ -98,13 +101,15 @@ function normalizeCodexApiBaseUrl(rawValue?: string | null): string {
 }
 
 export function CodexInstancesContent({
+  onOpenGateways,
+  active = true,
   accountsForSelect,
   serviceModelScope,
   resolveLaunchPreviewSummary,
   resolveLaunchPreviewActions,
   localAccessLaunchPreviewSummary,
   localAccessLaunchPreviewActions,
-}: CodexInstancesContentProps = {}) {
+}: CodexInstancesContentProps) {
   const { t } = useTranslation();
   const instanceStore = useCodexInstanceStore();
   const {
@@ -117,6 +122,7 @@ export function CodexInstancesContent({
   const isMacOS = usePlatformRuntimeSupport("macos-only");
   const isWindows = usePlatformRuntimeSupport("windows-only");
   const isSupportedPlatform = isMacOS || isWindows;
+  const codexStatus = useCodexInstanceActivity(active, isMacOS);
   const [showCodeReviewQuota, setShowCodeReviewQuota] = useState<boolean>(
     isCodexCodeReviewQuotaVisibleByDefault,
   );
@@ -415,8 +421,8 @@ export function CodexInstancesContent({
       ? accountMap.get(boundAccountId)
       : undefined;
     const instanceName = instance.isDefault
-      ? t("instances.defaultName", "默认实例")
-      : instance.name || t("instances.defaultName", "默认实例");
+      ? t("instances.codexDefaultName", "默认实例（官方 Codex）")
+      : instance.name || instance.id;
 
     setLaunchModal({
       instanceId: instance.id,
@@ -626,6 +632,9 @@ export function CodexInstancesContent({
 
   const syncAllRecordsSettingsButton = (
     <div className="codex-sync-records-actions">
+      <button type="button" className="btn btn-secondary" onClick={onOpenGateways} aria-haspopup="dialog">
+        <Waypoints size={16} />{t("codex.instanceGateways.title", "实例网关")}
+      </button>
       <button type="button" className="btn btn-secondary icon-only"
         disabled={!instanceStore.instances.length}
         onClick={() => setShowResumeSettings(true)}
@@ -680,6 +689,7 @@ export function CodexInstancesContent({
         )}
         <PlatformInstancesContent
           instanceStore={instanceStore}
+          codexStatus={codexStatus}
           accounts={accountsWithDisplayName}
           serviceModelScope={serviceModelScope}
           fetchAccounts={fetchAccounts}
@@ -866,7 +876,7 @@ export function CodexInstancesContent({
           instanceId={launchPreview.instance.id}
           instanceLabel={
             launchPreview.instance.isDefault
-              ? t("instances.defaultName", "默认实例")
+              ? t("instances.codexDefaultName", "默认实例（官方 Codex）")
               : launchPreview.instance.name || launchPreview.instance.id
           }
           mode="instance"

@@ -55,8 +55,10 @@ pub(super) struct Generation {
     pub id: String,
     pub base_revision: i64,
     pub activate: bool,
-    pub input: Option<Vec<Value>>,
-    pub parameters: Option<Value>,
+    // Every reusable event clones Binding onto a blocking worker. Keep the
+    // immutable transcript and settings shared, including across retries.
+    pub input: Option<Arc<Vec<Value>>>,
+    pub parameters: Option<Arc<Value>>,
     pub output: Arc<std::sync::Mutex<std::collections::BTreeMap<u64, String>>>,
     pub cancelled: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -650,7 +652,10 @@ fn matches_checkpoint_prefix(previous: &[Value], incoming: &[Value]) -> bool {
         })
 }
 
-pub(super) fn merge_checkpoint(previous: Vec<Value>, incoming: &[Value]) -> Option<Vec<Value>> {
+pub(in crate::modules::codex_native_api) fn merge_checkpoint(
+    previous: Vec<Value>,
+    incoming: &[Value],
+) -> Option<Vec<Value>> {
     if !previous.iter().chain(incoming).all(Value::is_object) {
         return None;
     }
@@ -912,12 +917,34 @@ impl IdentityStore {
                 }
             }
         }
+        self.validate_continuation(context, headers, &candidate, incomplete)
+    }
+
+    pub(in crate::modules::codex_native_api) fn expand_socket_previous(
+        &self,
+        context: &mut RequestIdentity,
+        mut headers: HeaderMap,
+        mut candidate: Value,
+    ) -> Result<Plan, ServiceError> {
+        // Removing the previous response ID must not lose an implicit thread
+        // or create a new session when the client sent only a delta.
+        supplement_identities(context, &mut headers, &mut candidate)?;
+        self.validate_continuation(context, &headers, &candidate, automatic_history::incomplete)
+    }
+
+    fn validate_continuation(
+        &self,
+        context: &mut RequestIdentity,
+        headers: &HeaderMap,
+        candidate: &Value,
+        incomplete: fn() -> ServiceError,
+    ) -> Result<Plan, ServiceError> {
         // Revalidate the real request, including parameter inheritance and all
         // cached tool/cipher evidence, instead of trusting a planning preview.
-        let mut expanded = self.inspect_for_rebuild(&context.caller, headers, &candidate)?;
+        let mut expanded = self.inspect_for_rebuild(&context.caller, headers, candidate)?;
         expanded.session_identity_mapping_enabled = context.session_identity_mapping_enabled;
         let plan = self
-            .configure_rebuild(&mut expanded, headers, &candidate, true)?
+            .configure_rebuild(&mut expanded, headers, candidate, true)?
             .ok_or_else(incomplete)?;
         *context = expanded;
         Ok(plan)
@@ -1152,8 +1179,8 @@ impl IdentityStore {
         // Cache admission is checked when publishing a checkpoint, not when
         // validating a complete request that can already be sent upstream.
         context.rebuild_enabled = true;
-        context.rebuild_input = Some(transcript.clone());
-        context.rebuild_parameters = Some(Value::Object(checkpoint_parameters(body)));
+        context.rebuild_input = Some(Arc::new(transcript.clone()));
+        context.rebuild_parameters = Some(Arc::new(Value::Object(checkpoint_parameters(body))));
         let connection = self.checkpoint_reader()?;
         let base_revision = active(
             &connection,
@@ -1247,26 +1274,26 @@ impl IdentityStore {
         &self,
         binding: &Binding,
         event: &Value,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<bool, ServiceError> {
         let Some(generation) = &binding.generation else {
-            return Ok(());
+            return Ok(false);
         };
         if generation
             .cancelled
             .load(std::sync::atomic::Ordering::Acquire)
         {
-            return Ok(());
+            return Ok(false);
         }
 
         let Some(thread) = binding.thread_id.as_deref() else {
-            return Ok(());
+            return Ok(false);
         };
         let response = event.get("response").unwrap_or(event);
         if response.get("output").and_then(Value::as_array).is_none() {
-            return Ok(());
+            return Ok(false);
         }
         let Some(id) = response.get("id").and_then(Value::as_str) else {
-            return Ok(());
+            return Ok(false);
         };
         let output = response["output"].as_array().unwrap();
         let streamed = generation.output.lock().map_err(storage)?;
@@ -1290,7 +1317,7 @@ impl IdentityStore {
                     checkpoint_store::Encoded::prepare(
                         input,
                         output,
-                        generation.parameters.as_ref(),
+                        generation.parameters.as_deref(),
                     )
                 })
                 .transpose()?
@@ -1305,7 +1332,7 @@ impl IdentityStore {
             .cancelled
             .load(std::sync::atomic::Ordering::Acquire)
         {
-            return Ok(());
+            return Ok(false);
         }
         let mut activated = false;
         if generation.activate
@@ -1346,10 +1373,12 @@ impl IdentityStore {
                 transaction.execute("INSERT OR IGNORE INTO native_rebuild_blobs_v1(caller,thread,generation,digest,account,owner) VALUES(?1,?2,?3,?4,?5,?6)",params![binding.caller,thread,generation.id,reference.digest,binding.account_id,binding.owner_id]).map_err(storage)?;
             }
         }
-        if let Some(checkpoint) = checkpoint {
-            checkpoint.publish(&transaction, binding, generation, thread, id)?;
-            evict_hot_cache(&transaction)?;
-        }
+        let saved = match checkpoint {
+            Some(checkpoint) if checkpoint.publish(&transaction, binding, generation, thread, id)? => {
+                evict_hot_cache(&transaction)?
+            }
+            _ => false,
+        };
         // Publish at most one complete generation, or let cancellation win and
         // roll the entire transaction back, including newly accepted input.
         if generation
@@ -1362,14 +1391,16 @@ impl IdentityStore {
             )
             .is_err()
         {
-            return Ok(());
+            return Ok(false);
         }
-        transaction.commit().map_err(storage)
+        transaction.commit().map_err(storage)?;
+        Ok(saved)
     }
 }
 
-/// Drop the oldest checkpoint prefix until both hot-cache budgets fit.
-fn evict_hot_cache(transaction: &Transaction<'_>) -> Result<(), ServiceError> {
+/// Return whether this transaction's newly inserted checkpoint survived eviction.
+/// Ordering by wall clock can evict even a new row after a clock adjustment.
+fn evict_hot_cache(transaction: &Transaction<'_>) -> Result<bool, ServiceError> {
     let (count, bytes): (i64, i64) = transaction
         .query_row(
             "SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM native_rebuild_checkpoints_v1",
@@ -1378,10 +1409,11 @@ fn evict_hot_cache(transaction: &Transaction<'_>) -> Result<(), ServiceError> {
         )
         .map_err(storage)?;
     if count <= MAX_CHECKPOINTS && bytes <= MAX_CACHE_BYTES {
-        return Ok(());
+        return Ok(true);
     }
-    transaction
-        .execute(
+    let inserted = transaction.last_insert_rowid();
+    let mut eviction = transaction
+        .prepare(
             "DELETE FROM native_rebuild_checkpoints_v1 WHERE rowid IN (
                SELECT rowid FROM (
                  SELECT rowid,
@@ -1396,11 +1428,15 @@ fn evict_hot_cache(transaction: &Transaction<'_>) -> Result<(), ServiceError> {
                  FROM native_rebuild_checkpoints_v1
                )
                WHERE ?1 - prev_count > ?3 OR ?2 - prev_bytes > ?4
-             )",
-            params![count, bytes, MAX_CHECKPOINTS, MAX_CACHE_BYTES],
+             ) RETURNING rowid",
         )
         .map_err(storage)?;
-    Ok(())
+    let mut rows = eviction.query(params![count, bytes, MAX_CHECKPOINTS, MAX_CACHE_BYTES]).map_err(storage)?;
+    let mut retained = true;
+    while let Some(row) = rows.next().map_err(storage)? {
+        retained &= row.get::<_, i64>(0).map_err(storage)? != inserted;
+    }
+    Ok(retained)
 }
 
 impl RequestIdentity {
@@ -1431,7 +1467,7 @@ impl RequestIdentity {
         self.rebuild_new_generation = true;
         self.generation = None;
         if let Some(input) = &plan.source_input {
-            self.rebuild_input = Some((**input).clone());
+            self.rebuild_input = Some(Arc::clone(input));
         }
     }
     pub(crate) fn retain_binding_generation(&mut self, binding: &Binding) {

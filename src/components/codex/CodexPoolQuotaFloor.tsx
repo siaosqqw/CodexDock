@@ -5,6 +5,7 @@ import type { CodexLocalAccessQuotaFloors } from '../../types/codexLocalAccess';
 interface Props {
   value?: CodexLocalAccessQuotaFloors;
   disabled?: boolean;
+  shared?: boolean;
   onSave: (value: CodexLocalAccessQuotaFloors) => Promise<void>;
 }
 
@@ -13,7 +14,7 @@ const windows = [
   ['weeklyPercent', 'codex.quota.weekly'],
 ] as const;
 
-export function CodexPoolQuotaFloor({ value, disabled, onSave }: Props) {
+export function CodexPoolQuotaFloor({ value, disabled, shared, onSave }: Props) {
   const { t } = useTranslation();
   const name = t('codex.apiService.routing.accountQuotaFloor');
   const hintId = useId();
@@ -56,7 +57,8 @@ export function CodexPoolQuotaFloor({ value, disabled, onSave }: Props) {
     <details ref={details} className="codex-pool-quota-floor">
       <summary>{name}{windows.map(([field, label]) => value?.[field] != null ? ` · ${t(label)} ${value[field]}%` : '')}</summary>
       <form onSubmit={(event) => void submit(event)}>
-        <p id={hintId}>{t('codex.apiService.routing.accountQuotaFloorHint')}</p>
+        <p id={hintId}>{t('codex.apiService.routing.accountQuotaFloorHint')}
+          {shared && ' 同一账号有多张卡片时，各周期分别取最大预留值。这里仅调整本卡，清空后其他卡的设置仍生效。'}</p>
         <div className="codex-pool-quota-windows">
           {windows.map(([field, label]) => <label key={field}>
             <span>{t(label)}</span>

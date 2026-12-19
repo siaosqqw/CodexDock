@@ -7,7 +7,7 @@ import { OpenAIOfficialUsagePanel } from './OpenAIOfficialUsagePanel';
 import { currentOpenAIUsageState, isOpenAIOfficialUsageUrl } from '../../utils/openaiOfficialUsage';
 import { currentCustomProviderUsageState } from '../../utils/codexCustomProviderUsage';
 import { ModalErrorMessage } from "../ModalErrorMessage";
-import { Bird, ArrowDownWideNarrow, ArrowDown, ArrowUp, CircleAlert, ChevronDown, Copy, Clock, Database, ExternalLink, FileCode, GripVertical, Link2, LayoutGrid, Pencil, Plus, Rows3, Trash2, X, Search, Settings, Activity, RefreshCw, RotateCw, Play } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowDown, ArrowUp, CircleAlert, ChevronDown, Copy, Clock, Database, ExternalLink, FileCode, GripVertical, Link2, LayoutGrid, Pencil, Plus, Rows3, Trash2, X, Search, Settings, Activity, RefreshCw, RotateCw, Play } from "lucide-react";
 import { MultiSelectFilterDropdown } from "../MultiSelectFilterDropdown";
 import { SingleSelectFilterDropdown } from "../SingleSelectFilterDropdown";
 import { SingleSelectDropdown } from "../SingleSelectDropdown";
@@ -37,7 +37,6 @@ export function CodexModelProviderManagerView(props: CodexModelProviderManagerVi
     formatUsageDetailValue,
     formatUsageQuotaValue,
     apiKeyPickerProviderId,
-    openProviderPelican,
     batchTestCancelling,
     batchTestDeleting,
     batchTestError,
@@ -361,10 +360,6 @@ export function CodexModelProviderManagerView(props: CodexModelProviderManagerVi
             )}
           </div>
           <div className="codex-overview-selection-actions">
-            <button type="button" className="btn btn-secondary" onClick={openProviderPelican}
-              disabled={filteredProviders.every((provider) => !getSelectedProviderApiKey(provider))}>
-              <Bird size={14} />{t("pelican.title")}
-            </button>
             <button
               type="button"
               className="btn btn-secondary"

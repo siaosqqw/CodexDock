@@ -1,5 +1,5 @@
 // Account-scoped background inference. Service membership, engine selection and
-// collection routing must not affect a benchmark or wakeup for a chosen account.
+// collection routing must not affect a wakeup for a chosen account.
 struct OfficialBackgroundAuthorization {
     account: CodexAccount,
     registration_id: String,
@@ -110,11 +110,8 @@ async fn run_official_background_chat(
     model: &str,
     effort: &str,
     prompt: &str,
-    instructions: &str,
-    purpose: &str,
-    on_delta: impl Fn(String),
-) -> Result<(PelicanChatOutput, u16), String> {
-    timeout(PELICAN_TOTAL_TIMEOUT, async {
+) -> Result<(String, u16), String> {
+    timeout(OFFICIAL_WAKEUP_TOTAL_TIMEOUT, async {
         let (token, authorization_revision) =
             crate::modules::chatgpt_plan::inference_snapshot_for_source(
                 &authorization.registration_id,
@@ -145,18 +142,18 @@ async fn run_official_background_chat(
             return Err("CHATGPT_PLAN_REGISTRATION_CHANGED".into());
         }
         logger::log_codex_api_info(&format!(
-            "[OfficialBackground] purpose={purpose} account_id={} registration_id={} model={model}",
+            "[OfficialBackground] purpose=wakeup account_id={} registration_id={} model={model}",
             authorization.account.id, authorization.registration_id,
         ));
         let body = json!({
             "model":model,
             "input":[{"role":"user","content":[{"type":"input_text","text":prompt}]}],
-            "instructions":instructions,"reasoning":{"effort":effort},"store":false,"stream":true,
+            "instructions":"","reasoning":{"effort":effort},"store":false,"stream":true,
         });
         // Send once. A failed/uncertain generation must never be replayed using
         // the original credential, another model, or another account.
         let response = timeout(
-            PELICAN_IDLE_TIMEOUT,
+            OFFICIAL_WAKEUP_IDLE_TIMEOUT,
             client
                 .post(url)
                 .bearer_auth(&token)
@@ -169,7 +166,7 @@ async fn run_official_background_chat(
         .map_err(|_| "CHATGPT_PLAN_NETWORK")?;
         let status = response.status();
         if !status.is_success() {
-            let raw = pelican_read_error_body(response).await?;
+            let raw = official_wakeup_read_error_body(response).await?;
             let value = serde_json::from_str(&raw).unwrap_or(Value::Null);
             let error = crate::modules::chatgpt_plan::inference_error(status.as_u16(), &value);
             crate::modules::chatgpt_plan::observe_inference_result(
@@ -182,11 +179,9 @@ async fn run_official_background_chat(
             .await;
             return Err(error);
         }
-        let mut output = pelican_consume_response(response, PELICAN_IDLE_TIMEOUT, &on_delta)
+        let output = official_wakeup_consume_response(response, OFFICIAL_WAKEUP_IDLE_TIMEOUT)
             .await
             .map_err(|error| error.replace(&token, "[redacted]"))?;
-        output.uses_official_authorization = true;
-        output.quota = None;
         Ok((output, status.as_u16()))
     })
     .await
@@ -208,15 +203,15 @@ async fn run_bound_official_wakeup(
         .filter(|value| !value.is_empty())
         .unwrap_or("medium");
     let started_at = Instant::now();
-    let (output, http_status) =
-        Box::pin(run_official_background_chat(&authorization, model, effort, prompt, "", "wakeup", |_| {}))
+    let (reply, http_status) =
+        Box::pin(run_official_background_chat(&authorization, model, effort, prompt))
             .await?;
-    if output.reply.trim().is_empty() {
+    if reply.trim().is_empty() {
         return Err("CHATGPT_PLAN_STREAM_INCOMPLETE".into());
     }
     Ok(CodexOfficialWakeupChatResult {
         account: authorization.account,
-        reply: output.reply,
+        reply,
         duration_ms: started_at.elapsed().as_millis() as u64,
         http_status,
     })

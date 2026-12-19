@@ -113,7 +113,12 @@ async fn nonofficial_http_quota_recovery_for_oauth_and_api_key_long_history() {
                 h.inner.requests.lock().unwrap().push((index,headers,body));
                 if index==1 && name=="json_backup" { return Response::builder().header("content-type","application/json")
                     .body(Body::from(json!({"id":"backup-json","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Synthetic recovery success"}]}],"usage":{"input_tokens":10,"output_tokens":1,"total_tokens":11}}).to_string())).unwrap(); }
-                if index==1 { return Response::builder().header("content-type","text/event-stream").body(Body::from(format!("data: {}\n\ndata: {}\n\n",json!({"type":"response.created","response":{"id":"backup-created","status":"in_progress"}}),completed()))).unwrap(); }
+                if index == 1 {
+                    let started = json!({"type":"response.created","response":{"id":"backup-created","status":"in_progress"}});
+                    let delta = json!({"type":"response.output_text.delta","delta":"recovered"});
+                    return Response::builder().header("content-type","text/event-stream")
+                        .body(Body::from(format!("data: {started}\n\ndata: {delta}\n\ndata: {}\n\n", completed()))).unwrap();
+                }
                 let code = match name {
                     "sharing_quota" => "subscription_sharing_usage_limit_exceeded",
                     "ordinary429" => "rate_limit_exceeded",
@@ -179,6 +184,27 @@ async fn nonofficial_http_quota_recovery_for_oauth_and_api_key_long_history() {
                 let reports = host.inner.reports.lock().unwrap();
                 assert_eq!(reports.len(), 1);
                 let report = &reports[0];
+                if want_rotate && streaming && name != "json_backup" {
+                    let context = report.diagnostics.as_ref().unwrap();
+                    assert_eq!(context.attempts.len(), 2, "{name}");
+                    assert_eq!(context.attempts[0].first_text_ms, None);
+                    assert_eq!(context.attempts[1].workload(), Some(crate::modules::codex_native_api::diagnostics::AttemptWorkload::Normal));
+                    let winner = context.attempts[1].first_text_ms.unwrap();
+                    assert!(winner <= context.attempts[1].latency_ms);
+                    let entire = context.response_timing.first_text_ms.unwrap();
+                    assert!(entire >= winner + delay, "{name}: entire={entire}, winner={winner}");
+                }
+                if matches!(name, "output_then_quota" | "reasoning_then_quota" | "tool_then_quota") {
+                    use crate::modules::codex_native_api::diagnostics::ResponseStream;
+                    let context = report.diagnostics.as_ref().unwrap();
+                    let timing = context.response_timing;
+                    assert_eq!(timing.stream, streaming.then_some(ResponseStream::Sse));
+                    assert_eq!(timing.first_text_ms.is_some(), streaming && name == "output_then_quota");
+                    assert_eq!(context.attempts[0].first_text_ms.is_some(), timing.first_text_ms.is_some());
+                    if let Some(ms) = timing.first_text_ms {
+                        assert!(ms >= context.first_response_ms.unwrap());
+                    }
+                }
                 let requests = host.inner.requests.lock().unwrap();
                 assert_eq!(requests.len(), 1 + usize::from(want_rotate));
                 for (_, _, body) in requests.iter() {

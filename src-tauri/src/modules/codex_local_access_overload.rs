@@ -9,6 +9,8 @@ pub struct LocalAccessOverloadAttempt {
     timestamp: i64,
     outcome: Option<String>,
     final_account_id: Option<String>,
+    next_account_id: Option<String>,
+    switch_ms: Option<u64>,
 }
 
 fn create_overload_attempt_table(conn: &Connection) -> rusqlite::Result<()> {
@@ -41,6 +43,8 @@ fn queue_overload_attempt(request_id: &str, attempt: &native_api::diagnostics::D
             timestamp: now_ms(),
             outcome: None,
             final_account_id: None,
+            next_account_id: None,
+            switch_ms: None,
         }),
         epoch,
     ));
@@ -133,16 +137,64 @@ pub async fn query_local_access_overload_attempts(
         let _permit = permit;
         let conn = open_local_access_logs_db()?;
         let start_at = start_at.max(now_ms().saturating_sub(REQUEST_DIAGNOSTICS_RETENTION_MS));
-        let mut stmt = conn.prepare("SELECT id, request_id, account_id, model, sequence, timestamp, outcome, final_account_id
-            FROM overload_attempts_v1 WHERE account_id = ?1 AND timestamp BETWEEN ?2 AND ?3
-              AND (timestamp, id) < (?4, ?5) ORDER BY timestamp DESC, id DESC LIMIT 51")
-            .map_err(|error| error.to_string())?;
+        let with_attempts = diagnostics_table_exists(&conn).map_err(|e| e.to_string())?;
+        let (attempts, join) = if with_attempts {
+            let truncated = diagnostic_attempt_truncation_sql(&conn)?;
+            (format!("CASE WHEN {truncated} = 0 THEN d.attempts_json END"), "LEFT JOIN request_diagnostics d ON d.request_id=o.request_id")
+        } else {
+            ("NULL".to_owned(), "")
+        };
+        let sql = format!("SELECT o.id, o.request_id, o.account_id, o.model, o.sequence, o.timestamp,
+                o.outcome, o.final_account_id, {attempts}
+            FROM overload_attempts_v1 o {join}
+            WHERE o.account_id = ?1 AND o.timestamp BETWEEN ?2 AND ?3
+              AND (o.timestamp, o.id) < (?4, ?5) ORDER BY o.timestamp DESC, o.id DESC LIMIT 51");
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = stmt.query_map(params![account_id, start_at, end_at, before_timestamp.unwrap_or(i64::MAX), before_id.unwrap_or(i64::MAX)], |row| {
+            let sequence = row.get(4)?;
+            let switch = row.get::<_, Option<String>>(8)?
+                .map(|raw| desk_overload_switch(&raw, sequence)).transpose()
+                .map_err(|e| SqliteError::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(e)))?
+                .flatten();
             Ok(LocalAccessOverloadAttempt {
                 id: row.get(0)?, request_id: row.get(1)?, account_id: row.get(2)?, model: row.get(3)?,
-                sequence: row.get(4)?, timestamp: row.get(5)?, outcome: row.get(6)?, final_account_id: row.get(7)?,
+                sequence, timestamp: row.get(5)?, outcome: row.get(6)?, final_account_id: row.get(7)?,
+                next_account_id: switch.as_ref().map(|(id, _)| id.clone()),
+                switch_ms: switch.and_then(|(_, ms)| ms),
             })
         }).map_err(|error| error.to_string())?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|error| error.to_string())
     }).await.map_err(|error| error.to_string())?
+}
+
+// Derive timings only from adjacent recorded dispatches. A final account alone
+// cannot tell us whether the request switched A → C or A → B → C.
+fn desk_overload_switch(raw: &str, sequence: u32) -> serde_json::Result<Option<(String, Option<u64>)>> {
+    let attempts: Vec<crate::models::codex_local_access::CodexLocalAccessRequestAttempt> =
+        serde_json::from_str(raw)?;
+    if recorded_upstream_retry_count(&attempts).is_none() {
+        return Ok(None);
+    }
+    let handoff = desk_account_switches(&attempts)
+        .find(|(from, _, _)| from.sequence == sequence)
+        .map(|(_, to, delay)| (to.account_id.clone(), delay));
+    Ok(handoff)
+}
+
+// Callers verify sequence continuity before skipping local preparation records.
+// A handoff can be proven even when its clock measurements are unavailable.
+fn desk_account_switches(
+    attempts: &[CodexLocalAccessRequestAttempt],
+) -> impl Iterator<Item = (&CodexLocalAccessRequestAttempt, &CodexLocalAccessRequestAttempt, Option<u64>)> {
+    let mut previous = None;
+    attempts.iter().filter(|a| recorded_upstream_dispatch(a)).filter_map(move |b| {
+        let a = previous.replace(b)?;
+        if a.account_id.is_empty() || b.account_id.is_empty() || a.account_id == b.account_id {
+            return None;
+        }
+        let delay = (a.started_at_ms > 0 && b.started_at_ms >= a.started_at_ms)
+            .then(|| (b.started_at_ms - a.started_at_ms) as u64)
+            .and_then(|elapsed| elapsed.checked_sub(a.latency_ms));
+        Some((a, b, delay))
+    })
 }

@@ -55,13 +55,15 @@ impl WebdavSyncClient {
         })
     }
 
-    pub async fn check_dir_exists(&self, path: &str) -> bool {
+    async fn check_dir_exists(&self, path: &str) -> Result<bool, String> {
         match self.client.list(path, reqwest_dav::Depth::Number(0)).await {
-            Ok(_) => true,
-            Err(reqwest_dav::Error::Decode(reqwest_dav::DecodeError::StatusMismatched(err))) => {
-                err.response_code != 404
+            Ok(_) => Ok(true),
+            Err(reqwest_dav::Error::Decode(reqwest_dav::DecodeError::StatusMismatched(err)))
+                if err.response_code == 404 =>
+            {
+                Ok(false)
             }
-            Err(_) => false,
+            Err(err) => Err(format!("检查 WebDAV 远端目录失败: {err:?}")),
         }
     }
 
@@ -75,7 +77,7 @@ impl WebdavSyncClient {
                 current_dir.push('/');
             }
             current_dir.push_str(part);
-            if self.check_dir_exists(&current_dir).await {
+            if self.check_dir_exists(&current_dir).await? {
                 continue;
             }
             if let Err(err) = self.client.mkcol(&current_dir).await {
@@ -98,7 +100,7 @@ impl WebdavSyncClient {
     pub async fn list_remote_backups(&self) -> Result<Vec<WebdavBackupFileEntry>, String> {
         let mut files = Vec::new();
 
-        if !self.check_dir_exists(&self.remote_dir).await {
+        if !self.check_dir_exists(&self.remote_dir).await? {
             return Ok(files);
         }
 
@@ -123,7 +125,7 @@ impl WebdavSyncClient {
                         }
                     };
 
-                    if !is_backup_file_name(&file_name) {
+                    if !is_readable_backup_name(&file_name) {
                         continue;
                     }
 
@@ -153,7 +155,7 @@ impl WebdavSyncClient {
         bytes: Vec<u8>,
     ) -> Result<WebdavBackupFileEntry, String> {
         if !is_backup_file_name(file_name) {
-            return Err("WebDAV 只允许上传 Cockpit 备份文件".to_string());
+            return Err("WebDAV 只允许上传 CodexDock 备份文件".to_string());
         }
         self.ensure_remote_dir().await?;
 
@@ -174,7 +176,7 @@ impl WebdavSyncClient {
     }
 
     pub async fn read_remote_backup(&self, file_name: &str) -> Result<String, String> {
-        if !is_backup_file_name(file_name) || !file_name.ends_with(".json") {
+        if !is_readable_backup_name(file_name) || !file_name.ends_with(".json") {
             return Err("只能从 WebDAV 恢复 JSON 备份文件".to_string());
         }
         let path = format!("{}/{}", self.remote_dir, file_name);
@@ -191,8 +193,8 @@ impl WebdavSyncClient {
     }
 
     pub async fn read_remote_backup_bytes(&self, file_name: &str) -> Result<Vec<u8>, String> {
-        if !is_backup_file_name(file_name) {
-            return Err("WebDAV 只允许读取 Cockpit 备份文件".to_string());
+        if !is_readable_backup_name(file_name) {
+            return Err("WebDAV 只允许读取 CodexDock 或 Cockpit 备份文件".to_string());
         }
         let path = format!("{}/{}", self.remote_dir, file_name);
         let response = self
@@ -210,7 +212,7 @@ impl WebdavSyncClient {
 
     pub async fn delete_remote_backup(&self, file_name: &str) -> Result<(), String> {
         if !is_backup_file_name(file_name) {
-            return Err("WebDAV 只允许删除 Cockpit 备份文件".to_string());
+            return Err("WebDAV 只允许删除 CodexDock 备份文件".to_string());
         }
         let path = format!("{}/{}", self.remote_dir, file_name);
 
@@ -233,7 +235,7 @@ impl WebdavSyncClient {
     pub async fn cleanup_remote_backups(&self, retention_days: i32) -> Result<Vec<String>, String> {
         let mut deleted = Vec::new();
 
-        if !self.check_dir_exists(&self.remote_dir).await {
+        if !self.check_dir_exists(&self.remote_dir).await? {
             return Ok(deleted);
         }
 
@@ -342,14 +344,45 @@ pub fn normalize_remote_dir(raw: &str) -> Result<String, String> {
 }
 
 pub fn is_backup_file_name(file_name: &str) -> bool {
-    let trimmed = file_name.trim();
-    if trimmed != file_name || trimmed.contains('/') || trimmed.contains('\\') {
-        return false;
+    crate::modules::backup_storage::is_account_backup_name(file_name)
+}
+
+// Original Cockpit archives are read-only. Retention, delete and upload always
+// use the stricter CodexDock predicate, even in a shared remote directory.
+fn is_readable_backup_name(name: &str) -> bool {
+    if is_backup_file_name(name) {
+        return true;
     }
-    let matches_prefix = trimmed.starts_with("cockpit_auto_backup_")
-        || trimmed.starts_with("cockpit_manual_backup_");
-    let matches_suffix = trimmed.ends_with(".json") || trimmed.ends_with(".zip");
-    matches_prefix && matches_suffix
+    static LEGACY: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    LEGACY.get_or_init(|| {
+        regex::Regex::new(r"^cockpit_(auto|manual)_backup_(accounts|full)_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}(_token-refresh-[a-f0-9-]{36})?(_mfa-pending)?\.(json|zip)$")
+            .expect("valid legacy backup name")
+    }).is_match(name)
+}
+
+#[test]
+fn desk_backup_legacy_webdav_archives_are_read_only() {
+    for name in [
+        "cockpit_auto_backup_full_2026-12-14_10-00-00_mfa-pending.zip",
+        "cockpit_manual_backup_accounts_2026-12-14_10-00-00.json",
+    ] {
+        assert!(is_readable_backup_name(name));
+        assert!(!is_backup_file_name(name));
+    }
+    for name in [
+        "codexdock_auto_backup_full_2026-12-14_10-00-00.zip",
+        "codexdock_manual_backup_config_2026-12-14_10-00-00.json",
+    ] {
+        assert!(is_readable_backup_name(name) && is_backup_file_name(name));
+    }
+    for name in [
+        "cockpit_auto_backup_config_2026-12-14_10-00-00.json",
+        "cockpit_manual_backup_accounts_../other.json",
+        "codexdock_auto_backup_full_2026-12-14_10-00-00.zip/other.zip",
+        "other.json",
+    ] {
+        assert!(!is_readable_backup_name(name));
+    }
 }
 
 pub fn connection_from_config(config: &UserConfig) -> Result<WebdavConnectionSettings, String> {

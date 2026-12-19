@@ -158,14 +158,12 @@ impl Encoded {
         output: &[Value],
         parameters: Option<&Value>,
     ) -> Result<Self, ServiceError> {
-        let mut items = Vec::with_capacity(input.len() + output.len());
-        items.extend(
-            input
-                .iter()
-                .filter(|item| item["type"] != "compaction_trigger")
-                .cloned(),
-        );
-        items.extend_from_slice(output);
+        // Only references are needed while serializing. Avoid duplicating the
+        // full history (including large image and tool payloads) for each turn.
+        let items: Vec<_> = input.iter()
+            .filter(|item| item["type"] != "compaction_trigger")
+            .chain(output)
+            .collect();
         let raw_transcript = serde_json::to_string(&items).map_err(storage)?;
         let raw_parameters = parameters
             .map(serde_json::to_string)
@@ -214,12 +212,12 @@ impl Encoded {
         generation: &Generation,
         thread: &str,
         response: &str,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<bool, ServiceError> {
         let Some(hot) = &self.hot else {
-            return Ok(());
+            return Ok(false);
         };
         let created = timestamp();
-        transaction
+        let inserted = transaction
             .execute(
                 "INSERT OR IGNORE INTO native_rebuild_checkpoints_v1
                     (caller,response,thread,account,generation,transcript,bytes,created,parameters)
@@ -237,6 +235,6 @@ impl Encoded {
                 ],
             )
             .map_err(storage)?;
-        Ok(())
+        Ok(inserted == 1)
     }
 }

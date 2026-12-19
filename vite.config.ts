@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { codexModelProjection } from "./scripts/codex-model-projection";
+import { deskAssets } from "./scripts/desk-assets";
 import { assertReactSingleton } from "./scripts/react-singleton";
 
 // Resolve linked checkouts and Windows SUBST aliases through one physical root.
@@ -14,13 +15,14 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   root: projectRoot,
-  plugins: [codexModelProjection(projectRoot), react(), assertReactSingleton()],
+  plugins: [deskAssets(projectRoot), codexModelProjection(projectRoot), react(), assertReactSingleton()],
   resolve: {
     dedupe: ["react", "react-dom", "scheduler"],
     preserveSymlinks: false,
   },
   base: "./",
   build: {
+    copyPublicDir: false,
     rollupOptions: {
       output: {
         manualChunks(id) {
@@ -69,14 +71,14 @@ export default defineConfig(async () => ({
   clearScreen: false,
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
-    port: 1420,
+    port: 15320,
     strictPort: true,
     host: host || false,
     hmr: host
       ? {
           protocol: "ws",
           host,
-          port: 1421,
+          port: 15321,
         }
       : undefined,
     watch: {

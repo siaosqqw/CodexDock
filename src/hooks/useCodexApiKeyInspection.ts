@@ -5,7 +5,7 @@ import {
 } from '../utils/codexApiKeyInspection';
 import { scrollElementIntoView } from '../utils/reducedMotion';
 
-type InspectionTab = 'keys' | 'accounts';
+type InspectionTab = 'keys' | 'routing' | 'models';
 type InspectionNoticeKey =
   | 'codex.apiService.inspection.internalScope'
   | 'codex.apiService.inspection.keyUnavailable'
@@ -27,14 +27,14 @@ export function resolveCodexApiKeyInspection(
   apiKeys: readonly InspectionApiKey[],
 ): { tab: InspectionTab; apiKeyId?: string; noticeKey?: InspectionNoticeKey } {
   if (request.requestKind === 'image_generation' || request.requestKind === 'image_edit') {
-    return { tab: 'accounts', noticeKey: 'codex.apiService.inspection.imageScope' };
+    return { tab: 'models', noticeKey: 'codex.apiService.inspection.imageScope' };
   }
   if (request.apiKeyId !== '__cockpit_internal__'
     && apiKeys.some((key) => key.id === request.apiKeyId)) {
     return { tab: 'keys', apiKeyId: request.apiKeyId };
   }
   return usesInternalScope(request.apiKeyId)
-    ? { tab: 'accounts', noticeKey: 'codex.apiService.inspection.internalScope' }
+    ? { tab: 'routing', noticeKey: 'codex.apiService.inspection.internalScope' }
     : { tab: 'keys', noticeKey: 'codex.apiService.inspection.keyUnavailable' };
 }
 

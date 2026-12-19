@@ -100,8 +100,9 @@ pub(crate) async fn initialize() {
     if WORKER_STARTED.swap(true, Ordering::Relaxed) {
         return;
     }
+    load_cached_data().await;
     loop {
-        refresh().await;
+        if config::get_user_config().external_network_enabled { refresh().await; }
         tokio::time::sleep(REFRESH_INTERVAL).await;
     }
 }

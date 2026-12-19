@@ -113,168 +113,6 @@
     "switchedTerminalFailed": "アカウントは切り替わりましたが、ターミナルを開けませんでした。{{error}}",
     "quickSwitchSetting": "Antigravity IDE のクイック切り替えに適用します。アカウントのダイアログでは毎回、起動するか選べます。"
   },
-  "pelican": {
-    "caseKinds": {
-      "mathExact": "数学・厳密な確率",
-      "codeTrace": "コード・境界値追跡",
-      "contextLedger": "長文・イベント台帳",
-      "multiStep": "推論・依存関係",
-      "simpleIce": "常識・氷の融解",
-      "simpleBalls": "常識・運動の時系列",
-      "simpleLiars": "論理・嘘つき",
-      "simpleFruits": "推論・数量保存",
-      "json": "JSON 出力",
-      "bullets": "箇条書き数",
-      "placeholders": "プレースホルダー",
-      "noComma": "コンマ禁止",
-      "zebra2": "ゼブラ・2人",
-      "zebra5": "ゼブラ・5人",
-      "triangle": "三角形の切断",
-      "square": "正方形の切断"
-    },
-    "gradeRules": {
-      "jsonFields": "JSON の厳密な解答",
-      "json": "有効な JSON",
-      "noComma": "半角コンマなし",
-      "bullets": "箇条書き {{count}} 項目",
-      "placeholders": "プレースホルダー {{count}} 個以上",
-      "choice": "最終選択肢",
-      "boldInteger": "最終太字整数",
-      "solution": "各設問の回答"
-    },
-    "grading": {
-      "formatPassed": "形式適合",
-      "formatFailed": "形式不適合",
-      "answerPassed": "正解",
-      "answerPartial": "一部正解",
-      "answerFailed": "不正解",
-      "answerUnavailable": "解答未採点",
-      "formatOnly": "形式のみを確認します。内容は手動で評価してください。",
-      "answerScope": "最終解答のみを照合し、推論過程は自動検証しません。コード問題では実行結果を照合し、生成コードは実行しません。",
-      "checkPassed": "適合",
-      "checkFailed": "不適合",
-      "passed": "合格",
-      "failed": "不合格",
-      "partial": "一部合格",
-      "invalid": "形式エラー",
-      "tooLong": "回答が長すぎるため未採点",
-      "waiting": "完全な回答を待機中",
-      "manual": "手動評価",
-      "expected": "正解：{{value}}",
-      "actual": "回答：{{value}}"
-    },
-    "originalCase": "独自の固定問題",
-    "legacyCase": "過去の問題",
-    "license": "ライセンスと出典",
-    "caseNumber": "問題 {{number}}",
-    "scoringHint": "形式と解答は別々に採点します。形式への適合は内容の正しさを意味しません。固定の客観問題は参考解答と照合し、公式ランキングの成績とは異なります。アニメーション、キャンディーの解法、カスタム問題は手動で比較してください。",
-    "candyReference": "21 個：星形を 12 個、次に丸形を 9 個取ります。星形には必ずリンゴと桃、丸形にはリンゴか桃が含まれます。20 個では保証できません。形は選べますが味は選べません。",
-    "reference": "解答例",
-    "benchmarks": {
-      "animation": "ペリカン動画",
-      "candy": "キャンディ推論",
-      "custom": "カスタム"
-    },
-    "benchmark": "テスト問題",
-    "results": "テスト結果",
-    "usageTokens": "{{tokens}} トークン",
-    "quotaUsed": "5h 使用 {{percent}}%",
-    "quotaLeft": "5h 残り {{percent}}%",
-    "openBrowser": "ブラウザーで開く",
-    "error": {
-      "stateUnavailable": "タスクの状態を取得できません。再試行してください。",
-      "accountsRequired": "アカウントを1つ以上選択してください。",
-      "invalidAccount": "アカウント ID が無効です。",
-      "invalidRequest": "テストの設定が無効です。",
-      "invalidConcurrency": "並列数 · 1–200",
-      "invalidRetention": "保持期間は1〜3650日で指定してください。",
-      "alreadyRunning": "先にアクティブなテストを閉じてください。",
-      "artifactMissing": "生成結果が見つかりません。",
-      "cancelTimeout": "停止処理がタイムアウトしました。再試行してください。",
-      "stillRunning": "テストはまだ実行中です。",
-      "workerFailed": "テストが予期せず中断されました。",
-      "storageTimeout": "保存または読み込みがタイムアウトしました。再試行してください。",
-      "accountUnavailable": "アカウントを利用できません。",
-      "storage": "テスト履歴の読み込みまたは保存ができません。",
-      "unsafePath": "結果のパスが安全ではありません。",
-      "historyMissing": "テスト履歴が見つかりません。",
-      "invalidId": "履歴 ID が無効です。",
-      "providerUnavailable": "プロバイダーまたは保存済み API キーを利用できません。",
-      "providerChanged": "接続先またはプロトコルが変更されました。新しいテストを開始してください。"
-    },
-    "title": "アカウント評価",
-    "description": "同じ問題でアカウントを並列比較します。1 問だけでは性能低下を判断できません。",
-    "model": "モデル",
-    "effort": "思考レベル",
-    "concurrency": "並列数",
-    "prompt": "プロンプト",
-    "pinPrompt": "カスタム問題を固定",
-    "replacePinnedPrompt": "固定した問題を置き換える",
-    "unpinPrompt": "問題の固定を解除",
-    "savePromptFailed": "カスタム問題を保存できませんでした。もう一度お試しください。",
-    "accounts": "対象アカウント",
-    "accountHelp": "テストはプロンプトを送信し、各アカウントの利用枠を消費します。API キーのアカウントと、ウェブセッションのみのアカウントは対象外です。",
-    "emptyAccounts": "対象アカウントなし",
-    "start": "テスト開始",
-    "history": "テスト履歴",
-    "current": "現在のテスト",
-    "minimize": "最小化",
-    "stop": "停止",
-    "close": "完全に閉じる",
-    "confirmStop": "テストを停止しますか？",
-    "confirmClose": "テストを完全に閉じますか？",
-    "stopHelp": "待機中の処理をキャンセルし、実行中のリクエストを中断します。生成済みの結果は保持されます。",
-    "closeHelp": "実行中の処理を停止してアクティブなテストの入口を閉じます。履歴と結果は保持されます。",
-    "queued": "待機中",
-    "running": "生成中",
-    "completed": "完了",
-    "failed": "失敗",
-    "cancelled": "停止済み",
-    "interrupted": "中断",
-    "cancelling": "停止中",
-    "progress": "処理済み {{done}} / {{total}}",
-    "preview": "プレビュー",
-    "rawReply": "元の応答",
-    "htmlSource": "HTML ソース",
-    "noHtml": "表示できる内容がありません",
-    "export": "HTML を出力",
-    "previewHelp": "プレビューは別ウィンドウで実行され、ネットワーク接続を制限し、ホストとの通信機能を持ちません。外部依存の内容は表示されない場合があります。3つ目の結果を開くと、最も古いプレビューウィンドウが自動的に置き換わります。",
-    "newTest": "新規テスト",
-    "loadMore": "さらに表示",
-    "historyEmpty": "テスト履歴なし",
-    "confirmDelete": "このテスト履歴を削除しますか？",
-    "deleteHelp": "このテスト履歴と生成結果を完全に削除します。元に戻せません。",
-    "group": "グループ移動",
-    "groupHelp": "アカウントが所属できるグループは1つです。移動すると元のグループから外れます。",
-    "tag": "タグ追加",
-    "tagPlaceholder": "タグを入力",
-    "saved": "保存済み",
-    "missingAccount": "元のアカウントが存在しないため、タグやグループを変更できません。",
-    "required": "先にこの項目を入力してください",
-    "selectAccounts": "アカウントを1つ以上選択してください",
-    "exportWarning": "出力される HTML はモデルの元の生成結果です。アプリ外で開く場合、プレビューの隔離保護は適用されません。",
-    "deliveryHelp": "指定形式に従います。動画は単体 HTML、推論はテキスト。検索や外部ツールは提供しません。",
-    "errorTimeout": "リクエストがタイムアウトしました。新しいテストを開始できます。",
-    "errorStream": "応答が完了しませんでした。受信済みの内容は保持されています。",
-    "errorLimit": "応答がサイズ上限を超えたため、受信を停止しました。",
-    "errorPreviewLimit": "先にプレビューウィンドウを1つ閉じてください。",
-    "retention": "自動クリーンアップ",
-    "retentionHelp": "指定した日数を過ぎたテスト履歴と生成ファイルを削除します。初期値は7日です。",
-    "days": "日",
-    "clearAll": "すべて削除",
-    "confirmClearAll": "アカウント評価をすべて削除しますか？",
-    "clearAllHelp": "すべてのテスト履歴と生成ファイルを完全に削除します。この操作は元に戻せません。",
-    "search": "アカウント検索",
-    "viewError": "エラーを見る",
-    "providers": "プロバイダー",
-    "providerDescription": "同じ問題でアカウントを並列比較します。1 問だけでは性能低下を判断できません。",
-    "providerHelp": "プロバイダー、保存済みキー、モデルを選択します。独立した一時ゲートウェイ経由で送信し、再試行時に認証情報を再読み込みします。",
-    "providerRequired": "有効なプロバイダー、API キー、モデルを選択してください。",
-    "providerModelMismatch": "モデル不一致：要求 {{requested}}、応答 {{responded}}。",
-    "providerSearch": "プロバイダーやキー名を検索",
-    "providerEmpty": "一致するプロバイダーがありません",
-    "providerClear": "選択を解除"
-  },
   "proxyManagement": {
     "subtitle": "共有プロキシ、既定の経路、アカウントの割り当てを管理します。",
     "defaultProxy": "既定のプロキシ",
@@ -291,6 +129,7 @@
     "inheritsPlatformHint": "プラットフォームのプロキシが有効な場合はそれを使用し、それ以外は既定のプロキシ設定に従います。"
   },
   "common": {
+    "weeklyResetSoonFirst": "週間枠のリセットが早い順",
     "remainingQuota": "残りの利用枠",
     "secondUnit": "秒",
     "diagnosticOriginal": "エラー原文",
@@ -1373,7 +1212,9 @@
         "restartRollbackFailed": "新しいルートの起動に失敗し、元の設定を再起動できませんでした: ",
         "restartRolledBack": "新しいルートの起動に失敗しました。元の設定が復元され、Codex が再起動されました: {{error}}"
       },
-      "copyTimeout": "コピーのタイムアウト"
+      "copyTimeout": "コピーのタイムアウト",
+      "wslCommand": "WSL コマンド",
+      "wslCommandHint": "WSL 経由で Codex を実行するコマンドをコピーします。"
     },
     "quota": {
       "unbound": "紐付けアカウントなし",
@@ -1512,7 +1353,8 @@
       "command": "起動コマンド",
       "hint": "コマンドをコピーして手動で実行するか、下のボタンからターミナルで直接実行できます。",
       "runInTerminal": "ターミナルで実行"
-    }
+    },
+    "codexDefaultName": "既定（公式 Codex）"
   },
   "settings": {
     "storageOverview": {
@@ -3185,6 +3027,20 @@
       "profileOutdated": "このプロファイルは古くなっています。削除してから再度起動すると新しいプロファイルを作成できます。",
       "managedKeyRotation": "この接続キーは Codex が管理しているため、個別に更新できません。"
     },
+    "activeSwitch": {
+      "deferFailed": "切り替えを一時停止できません。カウントダウン中にもう一度お試しください。",
+      "enable": "タスク実行中のアカウント自動切り替えを許可",
+      "hint": "既定のデスクトップインスタンスの再起動後、今回の切り替えで中断したタスクのみ再開します。セッション再開プロンプトが有効ならそれを使い、無効なら既定のプロンプトを使います。",
+      "needsRestart": "先にアカウント切り替え時の Codex App 自動起動を有効にしてください。無効の場合はアイドル状態になるまで待機します。",
+      "prompt": "進捗を確認してから、アカウント切り替えで中断したタスクを再開してください。完了済みの操作は繰り返さないでください。",
+      "countdown": "残りの利用枠がしきい値に達しました。{{seconds}} 秒後に Codex を再起動し、中断したタスクを再開します。",
+      "wait": "タスク終了後に切り替える",
+      "results": "セッションの復元結果",
+      "native": "Codex が自動で再開したか、実行が続いています",
+      "started": "CodexDock が新しいターンを開始しました",
+      "skipped": "再開不要のためスキップしました",
+      "pending": "確認待ち"
+    },
     "desktopResume": {
       "cancel": "再開をキャンセル",
       "cancelled": "クライアントは起動しました。セッションの再開をキャンセルしました。",
@@ -3478,6 +3334,8 @@
         "weekly": "週間"
       },
       "sessionResume": {
+        "allRunning": "停止前に実行中だったすべてのセッション",
+        "allRunningHint": "デスクトップ専用です。Codex の自動再開を待ち、今回の停止で中断したままのセッションにのみ、以下のプロンプトを 1 回ずつ送信します。",
         "title": "セッションの再開",
         "enabled": "起動時に再開プロンプトを送信",
         "cliHint": "ターミナルで実行すると設定済みのプロンプトを送信します。プレビュー、コピー、カスタムコマンドの動作は同じです。切り替え時にこのインスタンスを起動する設定の場合、プロンプトをバックグラウンドで送信します。",
@@ -3489,7 +3347,8 @@
         "threadId": "セッション ID",
         "prompt": "再開プロンプト",
         "invalidId": "有効なセッション UUID を入力してください。",
-        "promptRequired": "再開プロンプトを入力してください。"
+        "promptRequired": "再開プロンプトを入力してください。",
+        "waitSeconds": "再開準備の待機時間（秒）"
       },
       "syncAllRecords": {
         "action": "すべてのインスタンス記録を同期",
@@ -3584,7 +3443,8 @@
       "forceRefreshRunning": "Tokenを更新中…",
       "forceRefreshSuccess": "Tokenを更新しました",
       "forceRefreshRetry": "再検出",
-      "advancedMaintenanceTitle": "保守・診断ツール"
+      "advancedMaintenanceTitle": "保守・診断ツール",
+      "switchOnly": "切り替えのみ"
     },
     "switch": "切替",
     "switched": "{{email}} に切り替えました",
@@ -4133,7 +3993,8 @@
         "affinityChanged": "セッションの優先設定が変更されたか、期限切れです。更新してください。",
         "invalidRequestId": "リクエスト ID が無効です。",
         "settingsChanged": "別の操作で設定が変更されました。再試行してください。"
-      }
+      },
+      "selectInstanceLaunch": "起動するインスタンスを選択"
     },
     "local": {
       "desc": "~/.codex/auth.json から現在ログイン中のアカウントをインポート",
@@ -5981,7 +5842,10 @@
         "progress": "アカウント設定を自動復旧中（{{attempt}}/{{total}}）",
         "partialUnavailable": "一部のアカウントは利用できません。他のアカウントは引き続き利用できます。アカウントと Key の紐付けを確認してください。",
         "unavailable": "アカウント設定の復旧が必要です。アカウントと Key の紐付けを確認して再試行してください。"
-      }
+      },
+      "defaultBound": "既定インスタンスをリンク済み",
+      "defaultSwitchHint": "既定インスタンスはローカルの公式 Codex です。デスクトップモードでは「切り替えのみ」でアプリを閉じ、「切り替えて起動」で再び開きます。",
+      "switchOnlyHint": "選択したインスタンスを API サービスへ切り替えます。実行中の場合は停止して閉じたままにします。"
     },
     "apiKey": {
       "renameSuccess": "名前を変更しました",
@@ -7163,7 +7027,12 @@
         "officialPreflight": "公式経路の事前確認に失敗しました。公式サービスにはリクエストを送信していません。",
         "officialSkipped": "今回は公式経路を省略しました。以下は経路が停止された元の理由です。",
         "localPreflight": "ローカル事前確認失敗（未送信）"
-      }
+      },
+      "clientStream": "クライアントプロトコル",
+      "initialLocalPrepare": "初期準備",
+      "firstUpstreamResponse": "最初の転送可能イベント",
+      "firstText": "最初のテキスト",
+      "firstTextHint": "最初のテキストはターン処理からゲートウェイが転送した最初の空でないテキストデルタまでです。ツール呼び出し、推論、クライアント描画は含みません。イベント時間にはプロキシとハンドシェイクのバッファリングが含まれます。開始点が異なるため時間は加算できません。"
     },
     "experimentalModels": {
       "defaultReasoning": "既定の推論強度",
@@ -11062,7 +10931,8 @@
       "sync": "同期",
       "warningsTitle": "警告",
       "resetFilters": "絞り込みを解除",
-      "noMatchingTitle": "一致する項目がありません"
+      "noMatchingTitle": "一致する項目がありません",
+      "scope": "公式 Codex クライアントと追加インスタンスを管理"
     },
     "mcp": {
       "addServer": "サーバーを追加",
@@ -11091,7 +10961,8 @@
       "syncTargets": "同期対象",
       "serversTab": "サーバー",
       "configSectionTitle": "接続設定",
-      "builtinUnavailableHint": "組み込み MCP を有効にするには Cockpit CLI が必要です。"
+      "builtinUnavailableHint": "組み込み MCP を有効にするには Cockpit CLI が必要です。",
+      "unsupportedSse": "Codex は SSE をサポートしていません。STDIO または HTTP を使用してください。"
     },
     "skills": {
       "detailFilesLabel": "ファイル",

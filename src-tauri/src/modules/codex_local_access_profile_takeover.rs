@@ -26,7 +26,7 @@ fn build_base_url_with_host(port: u16, host: CodexLocalAccessClientBaseUrlHost) 
     format!("http://{}:{port}/v1", client_base_url_host_text(host))
 }
 
-fn build_collection_base_url(collection: &CodexLocalAccessCollection) -> String {
+pub(crate) fn build_collection_base_url(collection: &CodexLocalAccessCollection) -> String {
     build_base_url_with_host(collection.port, collection.client_base_url_host)
 }
 
@@ -198,6 +198,33 @@ fn profile_base_url_matches(actual: Option<&str>, expected: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// An instance gateway uses the same provider ID as the global service.
+/// Match the running profile, endpoint and bearer before classifying it.
+pub(super) fn running_instance_gateway_matches(
+    profile: &Path,
+    config: &toml_edit::Document,
+) -> bool {
+    let Some(provider) = config.get("model_providers")
+        .and_then(|providers| providers.get(CODEX_LOCAL_ACCESS_RUNTIME_PROVIDER_ID))
+    else {
+        return false;
+    };
+    let Some(token) = provider.get("experimental_bearer_token")
+        .and_then(|item| item.as_str()).map(str::trim).filter(|s| !s.is_empty())
+    else {
+        return false;
+    };
+    let base = provider.get("base_url").and_then(|item| item.as_str());
+    let prefix = provider_gateway_runtime_key(profile, "");
+    provider_gateway_runtime_store().blocking_lock().iter_mut().any(|(id, runtime)| {
+        id.starts_with(&prefix) && native_provider_runtime_alive(runtime)
+            && runtime.collection.as_ref().is_some_and(|service| {
+                service.api_key.trim() == token
+                    && profile_base_url_matches(base, &build_collection_base_url(service))
+            })
+    })
+}
+
 /// Used by the blocking profile snapshot reader. The existing service runtime
 /// owns the endpoint and key, so a manually named provider is not enough.
 pub(crate) fn bound_oauth_prediction_route_matches(
@@ -224,7 +251,7 @@ fn inspect_local_access_profile_config(
     uses_bound_oauth_auth: bool,
 ) -> Result<ProfileConfigInspection, String> {
     let doc = crate::modules::codex_config_format::read_codex_config_doc_from_str(config_text)
-        .map_err(|e| format!("解析 Codex config.toml 失败: {}", e))?;
+        .map_err(|_| "无法解析 Codex config.toml，请检查 TOML 语法")?;
     let model_provider = doc
         .get("model_provider")
         .and_then(|item| item.as_str())
@@ -283,7 +310,7 @@ fn inspect_local_access_profile_config(
     })
 }
 
-fn inspect_local_access_profile_attachment(
+pub(crate) fn inspect_local_access_profile_attachment(
     profile_dir: &Path,
     collection: Option<&CodexLocalAccessCollection>,
 ) -> CodexLocalAccessProfileAttachment {
@@ -330,10 +357,9 @@ fn inspect_local_access_profile_attachment(
         uses_bound_oauth_auth || is_codex_local_access_auth_text(text, expected_api_key)
     });
 
-    match crate::modules::codex_config_format::load_codex_config_doc(&profile_config_path(profile_dir))
-        .map(|mut doc| crate::modules::codex_config_format::codex_config_doc_to_string(&mut doc))
-    {
-        Ok(config_text) if !config_text.trim().is_empty() => match inspect_local_access_profile_config(
+    // Status refreshes must never repair, replace or quarantine the user's config.
+    match crate::modules::codex_config_format::read_codex_config_file_text(&profile_config_path(profile_dir)) {
+        Ok(Some((config_text, _))) if !config_text.trim().is_empty() => match inspect_local_access_profile_config(
             &config_text,
             &expected_base_url,
             expected_api_key,
@@ -577,7 +603,7 @@ fn is_any_managed_local_access_client_retry_value(key: &str, current: i64) -> bo
     }
 }
 
-fn apply_local_access_client_retry_policy(
+pub(crate) fn apply_local_access_client_retry_policy(
     provider: &mut toml_edit::Table,
     supports_websockets: bool,
 ) -> bool {
@@ -1070,6 +1096,13 @@ fn load_takeover_backups() -> Result<CodexLocalAccessTakeoverBackups, String> {
     read_takeover_backups(&local_access_takeover_backups_path()?)
 }
 
+// Different profiles have separate leases but share one backup file.
+static TAKEOVER_BACKUP_UPDATES: Mutex<()> = Mutex::new(());
+
+fn lock_takeover_backup_updates() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    TAKEOVER_BACKUP_UPDATES.lock().map_err(|_| "无法获取 API 服务接管备份锁".into())
+}
+
 fn save_takeover_backups(backups: &CodexLocalAccessTakeoverBackups) -> Result<(), String> {
     write_takeover_backups(&local_access_takeover_backups_path()?, backups)
 }
@@ -1098,7 +1131,7 @@ fn write_takeover_backups(
         "profiles": profiles,
     }))
     .map_err(|e| format!("序列化 Codex API 服务接管备份失败: {}", e))?;
-    write_string_atomic(path, &content)
+    write_secret_string_atomic(path, &content)
         .map_err(|e| format!("写入 Codex API 服务接管备份失败: {}", e))
 }
 
@@ -1109,6 +1142,7 @@ fn save_profile_takeover_backup(profile_dir: &Path, api_key: &str) -> Result<(),
     }
 
     let config_toml = read_optional_profile_file(&profile_config_path(profile_dir))?;
+    let _updates = lock_takeover_backup_updates()?;
     let mut backups = load_takeover_backups()?;
     if backups.profile_backup_is_uncertain(&profile_key) {
         return Err("Codex API 服务接管备份条目无法读取，已保留现有凭据".to_string());
@@ -1257,11 +1291,103 @@ fn restore_profile_takeover_backup(
                 codex_account::resolve_oauth_auth_backup_for_restore(auth, current_auth.as_deref())
             })
             .transpose()?;
-        write_optional_profile_file(&auth_path, restored_auth.as_deref())?;
+        if !crate::modules::atomic_write::replace_private_string_if_matches(
+            &auth_path, current_auth.as_deref(), restored_auth.as_deref(),
+        )? {
+            return Err("恢复期间 Codex 登录已更改，已停止覆盖".into());
+        }
     }
     write_optional_profile_file(&config_path, restored_config.as_deref())?;
     let _ = cleanup_profile_takeover_artifacts(&profile_dir)?;
     Ok(true)
+}
+
+// Instance-specific gateways also use codex_local_access. Only accept the
+// global service key, or its recorded predecessor after a key rotation.
+fn official_takeover_key(profile_dir: &Path) -> Result<Option<String>, String> {
+    let Some(config) = read_optional_profile_file(&profile_config_path(profile_dir))? else {
+        return Ok(None);
+    };
+    let doc = crate::modules::codex_config_format::read_codex_config_doc_from_str(&config)
+        .map_err(|_| "无法解析官方 Codex 配置")?;
+    if doc.get("model_provider").and_then(|item| item.as_str())
+        != Some(CODEX_LOCAL_ACCESS_RUNTIME_PROVIDER_ID)
+    {
+        return Ok(None);
+    }
+    let Some(provider) = doc.get("model_providers")
+        .and_then(|providers| providers.get(CODEX_LOCAL_ACCESS_RUNTIME_PROVIDER_ID))
+        .and_then(|item| item.as_table())
+    else {
+        return Ok(None);
+    };
+    let Some(key) = provider.get("experimental_bearer_token")
+        .and_then(|item| item.as_str()).map(str::trim).filter(|key| !key.is_empty())
+    else {
+        return Ok(None);
+    };
+    let ownership = recorded_takeover_ownership_matches(profile_dir, &doc)?;
+    if ownership == Some(false) {
+        return Ok(None);
+    }
+    // The normal collection loader may quarantine malformed data on disk.
+    // Merely viewing the connection status must not repair or move files.
+    let Some(service) = read_optional_profile_file(&local_access_file_path()?)? else {
+        return Ok(None);
+    };
+    let collection: CodexLocalAccessCollection =
+        serde_json::from_str(&service).map_err(|_| "无法解析本机 API 服务配置")?;
+    let same_endpoint = profile_base_url_matches(
+        provider.get("base_url").and_then(|item| item.as_str()),
+        &build_collection_base_url(&collection),
+    );
+    let owned = if key == collection.api_key.trim() {
+        ownership == Some(true) || same_endpoint
+    } else {
+        ownership == Some(true) && same_endpoint && key.starts_with("agt_codex_")
+            && crate::modules::codex_instance::load_default_settings()?.bind_account_id.as_deref()
+                .is_some_and(crate::modules::codex_instance::is_api_service_bind_account_id)
+    };
+    Ok(owned.then(|| key.to_owned()))
+}
+
+fn official_backup_index(backups: &CodexLocalAccessTakeoverBackups, profile_dir: &Path) -> Option<usize> {
+    let key = normalize_profile_dir_key(profile_dir);
+    if backups.profile_backup_is_uncertain(&key) {
+        return None;
+    }
+    backups.profiles.iter().position(|backup| backup.profile_dir == key)
+}
+
+pub(crate) fn official_takeover_status(profile_dir: &Path) -> Result<(bool, bool), String> {
+    if official_takeover_key(profile_dir)?.is_none() {
+        return Ok((false, false));
+    }
+    Ok((true, official_backup_index(&load_takeover_backups()?, profile_dir).is_some()))
+}
+
+/// The caller holds the default profile lease across this restore and any
+/// previous CodexDock provider connection that still has to be removed.
+pub(crate) fn restore_official_takeover(profile_dir: &Path) -> Result<(), String> {
+    if profile_dir != codex_account::get_codex_home() {
+        return Err("仅可通过此入口恢复默认 Codex 实例".into());
+    }
+    let _transition = local_access_enable_transition_lock().try_lock()
+        .map_err(|_| "API 服务正在启停，请稍后重试")?;
+    let key = official_takeover_key(profile_dir)?.ok_or("官方 Codex 已切换或配置已更改，未覆盖")?;
+    let _updates = lock_takeover_backup_updates()?;
+    let mut backups = load_takeover_backups()?;
+    let index = official_backup_index(&backups, profile_dir)
+        .ok_or("找不到可用的官方 Codex 接管备份，未修改配置")?;
+    if !restore_profile_takeover_backup(&backups.profiles[index], &key, false)? {
+        return Err("官方 Codex 配置已更改，未覆盖".into());
+    }
+    crate::modules::codex_instance::clear_default_api_service_binding()
+        .map_err(|error| format!("官方 Codex 已恢复，清除默认 API 绑定失败：{error}"))?;
+    backups.profiles.remove(index);
+    save_takeover_backups(&backups)
+        .map_err(|error| format!("官方 Codex 已恢复，清理接管备份失败：{error}"))?;
+    Ok(())
 }
 
 fn cleanup_profile_takeover_without_backup(
@@ -1349,6 +1475,7 @@ fn restore_takeover_profiles_after_disable_with_projects(
     prepare_projects: bool,
 ) -> Result<bool, String> {
     check()?;
+    let _updates = lock_takeover_backup_updates()?;
     let mut backups = load_takeover_backups()?;
     let default_profile = codex_account::get_codex_home();
     let default_key = normalize_profile_dir_key(&default_profile);
@@ -1455,6 +1582,133 @@ fn restore_takeover_profiles_after_disable_with_projects(
 #[cfg(test)]
 mod api_service_detach_catalog_tests {
     use super::*;
+
+    #[test]
+    fn desk_inspecting_api_attachment_never_repairs_or_quarantines_config() {
+        let home = tempfile::tempdir().unwrap();
+        let config = profile_config_path(home.path());
+        let backup = config.with_file_name("config.toml.bak");
+        let collection: CodexLocalAccessCollection = serde_json::from_value(json!({
+            "enabled": true, "port": 1455, "apiKey": "fixture",
+            "accountIds": [], "createdAt": 1, "updatedAt": 1,
+        })).unwrap();
+        fs::write(&backup, "model_provider = 'previous'").unwrap();
+        let bom = "\u{feff}model_provider = 'custom'\n";
+        fs::write(&config, bom).unwrap();
+        let status = inspect_local_access_profile_attachment(home.path(), Some(&collection));
+        assert_eq!(status.model_provider.as_deref(), Some("custom"));
+        assert_eq!(fs::read_to_string(&config).unwrap(), bom);
+        fs::write(&config, "model_provider = [").unwrap();
+        let status = inspect_local_access_profile_attachment(home.path(), Some(&collection));
+        assert!(!status.attached && status.error.is_some());
+        assert_eq!(fs::read_to_string(&config).unwrap(), "model_provider = [");
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "model_provider = 'previous'");
+        assert_eq!(fs::read_dir(home.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn desk_official_restore_keeps_other_profiles_and_new_logins() {
+        use crate::modules::codex_instance;
+        const CHILD: &str = "CODEX_DOCK_RESTORE_TEST";
+        let Some(root) = std::env::var_os(CHILD) else {
+            let dir = tempfile::tempdir().unwrap();
+            let child = StdCommand::new(std::env::current_exe().unwrap())
+                .arg("desk_official_restore_keeps_other_profiles_and_new_logins")
+                .env(CHILD, dir.path())
+                .env("HOME", dir.path())
+                .env("CFFIXED_USER_HOME", dir.path())
+                .env("CODEX_DESK_DATA_DIR", dir.path().join("library"))
+                .env("CODEX_HOME", dir.path().join(".codex"))
+                .env_remove("CODEX_ELECTRON_USER_DATA_PATH")
+                .output().unwrap();
+            assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+                "{}\n{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
+            return;
+        };
+        let root = PathBuf::from(root);
+        let home = root.join(".codex");
+        let other = root.join("other");
+        assert_eq!(codex_account::get_codex_home(), home);
+        assert_eq!(account::get_data_dir().unwrap(), root.join("library"));
+        fs::create_dir_all(&home).unwrap();
+        let _lease = codex_account::try_acquire_profile_mutation_lease(&home, "fixture").unwrap();
+        let key = "agt_codex_fixture";
+        let service = json!({
+            "enabled": true, "port": 1455, "apiKey": key,
+            "accountIds": [], "createdAt": 1, "updatedAt": 1,
+        }).to_string();
+        fs::write(local_access_file_path().unwrap(), &service).unwrap();
+        let original = r#"{"auth_mode":"apikey","OPENAI_API_KEY":"original"}"#;
+        let current = r#"{"auth_mode":"apikey","OPENAI_API_KEY":"agt_codex_fixture"}"#;
+        let config = "model_provider = 'codexdock'\n[model_providers.codexdock]\nname = 'CodexDock'\n";
+        let active = config.replacen("'codexdock'", "'codex_local_access'", 1)
+            + "[model_providers.codex_local_access]\nbase_url = 'http://127.0.0.1:1455/v1'\nexperimental_bearer_token = 'agt_codex_fixture'\n";
+        for profile in [&home, &other] {
+            fs::create_dir_all(profile).unwrap();
+            fs::write(profile_config_path(profile), config).unwrap();
+            fs::write(profile_auth_path(profile), original).unwrap();
+            save_profile_takeover_backup(profile, key).unwrap();
+            fs::write(profile_config_path(profile), &active).unwrap();
+            fs::write(profile_auth_path(profile), current).unwrap();
+            remember_takeover_ownership(profile).unwrap();
+        }
+        codex_instance::bind_default_api_service_for_launch().unwrap();
+        assert_eq!(official_takeover_status(&home).unwrap(), (true, true));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let backup = local_access_takeover_backups_path().unwrap();
+            assert_eq!(fs::metadata(&backup).unwrap().permissions().mode() & 0o777, 0o600);
+            assert!(!crate::modules::atomic_write::build_backup_path(&backup).unwrap().exists());
+        }
+        assert!(restore_official_takeover(&other).is_err());
+        fs::write(profile_config_path(&home), active.replace("1455", "1456")).unwrap();
+        assert!(restore_official_takeover(&home).is_err());
+        assert_eq!(fs::read_to_string(profile_auth_path(&home)).unwrap(), current);
+        fs::write(profile_config_path(&home), format!("model = 'new'\n{active}")).unwrap();
+        restore_official_takeover(&home).unwrap();
+        assert_eq!(fs::read_to_string(profile_auth_path(&home)).unwrap(), original);
+        let restored = fs::read_to_string(profile_config_path(&home)).unwrap().parse::<Document>().unwrap();
+        assert_eq!(restored["model_provider"].as_str(), Some("codexdock"));
+        assert_eq!(restored["model_providers"]["codexdock"]["name"].as_str(), Some("CodexDock"));
+        assert_eq!(restored["model"].as_str(), Some("new"));
+        assert!(codex_instance::load_default_settings().unwrap().bind_account_id.is_none());
+        assert_eq!(official_takeover_status(&home).unwrap(), (false, false));
+        assert_eq!(fs::read_to_string(profile_config_path(&other)).unwrap(), active);
+        assert_eq!(fs::read_to_string(profile_auth_path(&other)).unwrap(), current);
+        let backups = load_takeover_backups().unwrap();
+        assert_eq!(backups.profiles.len(), 1);
+        assert_eq!(backups.profiles[0].profile_dir, normalize_profile_dir_key(&other));
+        assert_eq!(fs::read_to_string(local_access_file_path().unwrap()).unwrap(), service);
+
+        save_profile_takeover_backup(&home, key).unwrap();
+        fs::write(profile_config_path(&home), &active).unwrap();
+        remember_takeover_ownership(&home).unwrap();
+        let independent = r#"{"auth_mode":"apikey","OPENAI_API_KEY":"independent"}"#;
+        fs::write(profile_auth_path(&home), independent).unwrap();
+        restore_official_takeover(&home).unwrap();
+        assert_eq!(fs::read_to_string(profile_auth_path(&home)).unwrap(), independent);
+
+        #[cfg(target_os = "macos")]
+        {
+            // Exercise the real switch writer and the same restore command as the UI.
+            fs::write(profile_config_path(&home), "cli_auth_credentials_store = 'file'\n").unwrap();
+            let collection = serde_json::from_str(&service).unwrap();
+            save_profile_takeover_backup(&home, key).unwrap();
+            tauri::async_runtime::block_on(write_local_access_profile_takeover(
+                &home, &collection, None, true,
+            )).unwrap();
+            codex_instance::bind_default_api_service_for_launch().unwrap();
+            assert_eq!(official_takeover_status(&home).unwrap(), (true, true));
+            drop(_lease);
+            tauri::async_runtime::block_on(
+                crate::modules::desk_official_codex::desk_restore_official_codex(),
+            ).unwrap();
+            assert_eq!(official_takeover_status(&home).unwrap(), (false, false));
+            assert_eq!(fs::read_to_string(profile_auth_path(&home)).unwrap(), independent);
+            assert_eq!(fs::read_to_string(profile_config_path(&other)).unwrap(), active);
+        }
+    }
 
     #[test]
     fn detach_drops_only_the_managed_dynamic_catalog_url() {

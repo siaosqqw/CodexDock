@@ -28,16 +28,16 @@ pub(super) struct ExtensionLibrary {
 }
 
 pub(super) fn root() -> Result<PathBuf, String> {
-    Ok(account::get_data_dir()?.join("client-extensions"))
+    super::private_path(account::get_data_dir()?.join("client-extensions"))
 }
 
 pub(super) fn skills_dir() -> Result<PathBuf, String> {
-    Ok(root()?.join("skills"))
+    super::private_path(root()?.join("skills"))
 }
 
 impl ExtensionLibrary {
     pub fn load() -> Result<Self, String> {
-        Self::read(&root()?.join("library.json"))
+        Self::read(&super::private_path(root()?.join("library.json"))?)
     }
 
     fn read(path: &Path) -> Result<Self, String> {
@@ -50,7 +50,7 @@ impl ExtensionLibrary {
     }
 
     pub fn save(&self) -> Result<(), String> {
-        self.write(&root()?.join("library.json"))
+        self.write(&super::private_path(root()?.join("library.json"))?)
     }
 
     fn write(&self, path: &Path) -> Result<(), String> {

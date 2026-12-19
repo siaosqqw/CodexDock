@@ -406,6 +406,7 @@ impl super::super::contract::Host for TransportHost {
                     websocket_endpoint: None,
                     default_service_tier: None,
                     permit: None,
+                    overload: None,
                 },
                 source_generation: config.source_generation,
                 access_token: config.access_token,

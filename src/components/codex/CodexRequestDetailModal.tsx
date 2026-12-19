@@ -8,7 +8,8 @@ import { useTranslation } from 'react-i18next';
 import { Activity, CheckCircle2, ChevronDown, CircleAlert, Clock3, Copy, FileJson, Gauge, Info, Link2Off, RefreshCw, Route, X, XCircle } from 'lucide-react';
 import type { CodexLocalAccessRequestDetail, CodexLocalAccessUsageEvent, CodexRequestReasoning, CodexResponsesHistoryRejection } from '../../types/codexLocalAccess';
 import { clearCodexLocalAccessRequestAffinity, getCodexLocalAccessRequestDetail } from '../../services/codexLocalAccessService';
-import { formatRequestDiagnosticError, formatRequestPayloadBody, hasRequestFirstResponse, recordedReasoningLabel, recordedServiceTierAdaptation, requestAuthorizationRouteKey, requestDiagnosticErrorSource, requestDiagnosticPhaseKey, requestedServiceTierLabelKey } from '../../utils/codexRequestDiagnostics';
+import { formatRequestDiagnosticError, formatRequestPayloadBody, hasRequestFirstResponse, recordedReasoningLabel, recordedServiceTierAdaptation, requestAuthorizationRouteKey, requestDiagnosticErrorSource, requestDiagnosticPhaseLabel, requestedServiceTierLabelKey } from '../../utils/codexRequestDiagnostics';
+import { attemptFailure, requestFailure } from '../../utils/codexRequestOutcome';
 import { useEscCloseTopmost } from '../../hooks/useEscClose';
 import { useModalFocusTrap } from '../../hooks/useModalFocusTrap';
 import { useModalScrollLock } from '../../hooks/useModalScrollLock';
@@ -23,6 +24,9 @@ import { CodexRequestIdentityHeaders } from './CodexRequestIdentityHeaders';
 import { formatTrafficBytes } from '../../utils/codexProxyTraffic';
 import './CodexRequestIdentityHeaders.css';
 import './CodexRequestDiagnostics.css';
+import { CodexRequestTrace } from './CodexRequestTrace';
+import { buildRequestTraceReport } from './codexRequestTraceReport';
+import './CodexRequestTrace.css';
 import { DiagnosticStatus, DiagnosticText } from '../DiagnosticDialog';
 
 const reasoningFields = {
@@ -94,6 +98,7 @@ export function CodexRequestDetailModal({ event, accounts, accountDisplayNames =
   const dialog = useRef<HTMLDivElement>(null);
   const active = useRef(true);
   const version = useRef(0);
+  const copySequence = useRef(0);
   const [detail, setDetail] = useState<CodexLocalAccessRequestDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -101,6 +106,7 @@ export function CodexRequestDetailModal({ event, accounts, accountDisplayNames =
   const [selectedPayload, setSelectedPayload] = useState('0');
   const [showHeaders, setShowHeaders] = useState(false);
   const [notice, setNotice] = useState('');
+  const [reportState, setReportState] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   const clearingVersion = useRef<number | null>(null);
   const [affinityState, setAffinityState] = useState<'ready' | 'clearing' | 'cleared'>('ready');
   useEscCloseTopmost(true, onClose, dialog);
@@ -108,7 +114,7 @@ export function CodexRequestDetailModal({ event, accounts, accountDisplayNames =
   useModalScrollLock(true);
   const load = useCallback(async () => {
     const requestVersion = ++version.current;
-    setLoading(true); setError(''); setNotice('');
+    setLoading(true); setError(''); setNotice(''); setReportState('idle');
     try {
       const value = await getCodexLocalAccessRequestDetail(event.requestId);
       if (active.current && version.current === requestVersion) { setDetail(value); setAffinityState('ready'); setSelectedPayload('0'); setShowHeaders(false); }
@@ -124,14 +130,20 @@ export function CodexRequestDetailModal({ event, accounts, accountDisplayNames =
     void load();
     return () => { active.current = false; version.current++; };
   }, [load]);
-  const copy = async (value: string) => {
+  const copy = async (value: string, report = false) => {
     const currentVersion = version.current;
-    setError(''); setNotice('');
+    const sequence = ++copySequence.current;
+    if (report) setReportState('copying');
+    else { setError(''); setNotice(''); setReportState('idle'); }
     try {
       await navigator.clipboard.writeText(value);
-      if (active.current && version.current === currentVersion) setNotice(t('common.success'));
+      if (!active.current || version.current !== currentVersion || copySequence.current !== sequence) return;
+      if (report) setReportState('copied');
+      else setNotice(t('common.success'));
     } catch (cause) {
-      if (active.current && version.current === currentVersion) { setError(formatRequestDiagnosticError(cause, t)); setErrorScrollKey((value) => value + 1); }
+      if (!active.current || version.current !== currentVersion || copySequence.current !== sequence) return;
+      if (report) setReportState('failed');
+      else { setError(formatRequestDiagnosticError(cause, t)); setErrorScrollKey((value) => value + 1); }
     }
   };
   const clientReasoning = detail?.attempts.find(attempt => attempt.clientReasoning)?.clientReasoning;
@@ -159,13 +171,25 @@ export function CodexRequestDetailModal({ event, accounts, accountDisplayNames =
   };
   const payload = detail?.payloads[Number(selectedPayload)];
   const firstResponseMs = detail?.firstResponseMs ?? event.firstResponseMs;
+  const timing = event.responseTiming;
+  const inputCharacters = event.inputTextCharacters != null && (
+    <div className="codex-request-metric" title={t('codex.apiService.logs.inputTextCharactersHint')}>
+      <span>{t('codex.apiService.logs.inputTextCharacters')}</span><strong>{event.inputTextCharacters.toLocaleString()}</strong>
+    </div>
+  );
   const requestSize = detail?.attempts.find((attempt) => attempt.requestSize)?.requestSize;
   const recordedRequestBytes = Math.max(
     requestSize?.totalBytes ?? 0,
     ...(detail?.attempts.map((attempt) => attempt.upstreamRequestBytes ?? 0) ?? []),
   ) || null;
   const overloadRetry = detail?.attempts.filter((attempt) => attempt.overloadRetry).pop()?.overloadRetry;
-  const hasOutcomeDetails = Boolean(overloadRetry || (!event.success && (detail || event.errorCategory)));
+  const failure = requestFailure({ ...event, failurePhase: detail?.failurePhase ?? event.failurePhase });
+  const hasOutcomeDetails = Boolean(overloadRetry || (!event.success && (detail || event.errorCategory || event.httpStatus)));
+  const entries = detail?.resendChain?.entries;
+  const latestResend = entries?.[entries.length - 1];
+  const recoveredByResend = latestResend?.success && !latestResend.canceled;
+  const showTimeoutHint = !failure || (event.errorCategory === 'upstream_idle_timeout'
+    && event.responseTiming?.stream !== 'websocket' && !/WebSocket/i.test(event.errorMessage));
   const tierLabel = (tier: string) => {
     const key = requestedServiceTierLabelKey(tier);
     return key ? t(key) : tier;
@@ -189,16 +213,17 @@ export function CodexRequestDetailModal({ event, accounts, accountDisplayNames =
         <button type="button" className="modal-close" aria-label={t('common.close')} onClick={onClose}><X size={20} /></button>
       </div>
       <div className="modal-body codex-request-detail-body">
-        <div className="codex-request-detail-outcome">
+        <div className="codex-request-detail-outcome" data-canceled={failure?.canceled}>
           <DiagnosticStatus
-            title={t(event.success ? 'codex.localAccess.requestLogSuccess' : 'codex.localAccess.requestLogFailed')}
+            title={event.success ? '本次成功' : failure?.canceled ? failure.label : failure ? '本次失败 · ' + failure.label : '本次失败'}
             success={event.success}
           >
             {hasOutcomeDetails && (
               <div className="codex-request-outcome-meta">
                 {!event.success && <>
-                  {detail && <span>{t('codex.requestDiagnostics.errorSource')} <strong>{t(`codex.requestDiagnostics.sources.${requestDiagnosticErrorSource(detail)}`)}</strong></span>}
-                  {detail?.failurePhase && <span>{t('codex.requestDiagnostics.failurePhase')} <strong>{t(requestDiagnosticPhaseKey(detail.failurePhase))}</strong></span>}
+                  {event.httpStatus != null && <span>HTTP {event.httpStatus}</span>}
+                  {(failure?.source || detail) && <span>{t('codex.requestDiagnostics.errorSource')} <strong>{t(`codex.requestDiagnostics.sources.${failure?.source ?? requestDiagnosticErrorSource(detail)}`)}</strong></span>}
+                  {detail?.failurePhase && !failure?.canceled && <span>{t('codex.requestDiagnostics.failurePhase')} <strong>{requestDiagnosticPhaseLabel(detail.failurePhase, t, event.errorCategory)}</strong></span>}
                   {event.errorCategory && <code>{event.errorCategory}</code>}
                 </>}
                 {overloadRetry && <>
@@ -208,24 +233,42 @@ export function CodexRequestDetailModal({ event, accounts, accountDisplayNames =
               </div>
             )}
           </DiagnosticStatus>
-          {!event.success && event.errorMessage && (
-            <DiagnosticText label={t('common.diagnosticOriginal')} text={event.errorMessage} />
-          )}
-          <CodexRequestTimeoutHint event={event} requestBytes={recordedRequestBytes} onOpenSettings={onOpenTimeoutSettings} />
+          {failure && !recoveredByResend && !showTimeoutHint && <p className="codex-request-diagnostics-hint">{failure.hint}</p>}
+          {showTimeoutHint && !recoveredByResend && <CodexRequestTimeoutHint event={event} requestBytes={recordedRequestBytes} onOpenSettings={onOpenTimeoutSettings} />}
         </div>
+        <div className="codex-request-detail-summary codex-request-detail-primary">
+          <div className="codex-request-metric"><span><Clock3 size={14} aria-hidden="true" />{t('codex.requestDiagnostics.totalLatency')}</span><strong>{event.latencyMs} ms</strong></div>
+          <div className="codex-request-metric"><span><Activity size={14} aria-hidden="true" />{t('codex.requestDiagnostics.firstResponse')}</span><strong>{hasRequestFirstResponse(firstResponseMs) ? `${firstResponseMs} ms` : '—'}</strong></div>
+          {timing && <div className="codex-request-metric">
+            <span>{t('codex.requestDiagnostics.firstText')}</span><strong>{timing.firstTextMs == null ? '—' : timing.firstTextMs + ' ms'}</strong>
+          </div>}
+          <div className="codex-request-metric"><span><Gauge size={14} aria-hidden="true" />{t('common.outputSpeed.label')}</span><strong><CodexOutputSpeed event={event} t={t} hideLabel /></strong></div>
+          {!timing && inputCharacters}
+        </div>
+        <CodexRequestTrace event={event} detail={detail} accounts={byId}
+          accountDisplayNames={accountDisplayNames} maskAccountText={maskAccountText} t={t} />
         <div className="codex-request-detail-id">
           <span>{t('common.requestId')}</span><code>{event.requestId}</code>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copy(event.requestId)}><Copy size={12} />{t('common.copy')}</button>
         </div>
-        <div className="codex-request-detail-summary">
-          <div className="codex-request-metric"><span><Clock3 size={14} aria-hidden="true" />{t('codex.requestDiagnostics.totalLatency')}</span><strong>{event.latencyMs} ms</strong></div>
-          <div className="codex-request-metric"><span><Activity size={14} aria-hidden="true" />{t('codex.requestDiagnostics.firstResponse')}</span><strong>{hasRequestFirstResponse(firstResponseMs) ? `${firstResponseMs} ms` : '—'}</strong></div>
-          <div className="codex-request-metric"><span><Gauge size={14} aria-hidden="true" />{t('common.outputSpeed.label')}</span><strong><CodexOutputSpeed event={event} t={t} hideLabel /></strong></div>
-          {event.inputTextCharacters != null && <div className="codex-request-metric" title={t('codex.apiService.logs.inputTextCharactersHint')}>
-            <span>{t('codex.apiService.logs.inputTextCharacters')}</span><strong>{event.inputTextCharacters.toLocaleString()}</strong>
-          </div>}
-        </div>
-        <p className="codex-request-diagnostics-hint codex-request-detail-explanation"><Info size={14} aria-hidden="true" /><span>{t('codex.requestDiagnostics.firstResponseHint')}</span></p>
+        {!event.success && event.errorMessage && (
+          <DiagnosticText label={t('common.diagnosticOriginal')} text={event.errorMessage} />
+        )}
+        {timing && <div className="codex-request-detail-summary">
+          <div className="codex-request-metric"><span>{t('codex.requestDiagnostics.clientStream')}</span><strong>{timing.stream === 'websocket' ? 'WebSocket' : 'HTTP SSE'}</strong></div>
+          {([
+            ['initialLocalPrepare', timing.initialLocalPrepareMs],
+            ['firstUpstreamResponse', timing.firstUpstreamResponseMs],
+          ] as const).map(([key, ms]) => <div className="codex-request-metric" key={key}>
+            <span>{t('codex.requestDiagnostics.' + key)}</span><strong>{ms == null ? '—' : `${ms} ms`}</strong>
+          </div>)}
+          {inputCharacters}
+        </div>}
+        <p className="codex-request-diagnostics-hint codex-request-detail-explanation"><Info size={14} aria-hidden="true" /><span>
+          {t('codex.requestDiagnostics.firstResponseHint')}
+          {timing && ' ' + t('codex.requestDiagnostics.firstTextHint')}
+          {timing?.stream === 'websocket' && ' 上传只统计生成帧写入时间，等待上游计至首个业务事件。首字和生成时间与前述计时有重叠，请勿相加。'}
+        </span></p>
         {requestSize && <section className="codex-request-detail-section">
           <h4>{t('codex.requestDiagnostics.requestSizeTitle')}</h4>
           <div className="codex-request-detail-summary">
@@ -236,7 +279,6 @@ export function CodexRequestDetailModal({ event, accounts, accountDisplayNames =
           </div>
           <p className="codex-request-diagnostics-hint">{t('codex.requestDiagnostics.requestSizeHint')}</p>
         </section>}
-        <p className="codex-request-diagnostics-hint">{t('codex.requestDiagnostics.authorizationRoute')}: {t(requestAuthorizationRouteKey(event.accountId, event.authorizationRoute))}</p>
         <section className="codex-request-detail-section" aria-labelledby="codex-request-tier-title">
           <h4 id="codex-request-tier-title"><Gauge size={16} aria-hidden="true" />{t('codex.apiService.logs.serviceTier')}</h4>
           <p>{t(adaptation ? 'codex.apiService.logs.originalTier' : 'codex.apiService.logs.requestedTier', { tier: requestedTierLabel || '—' })}</p>
@@ -271,16 +313,19 @@ export function CodexRequestDetailModal({ event, accounts, accountDisplayNames =
             {clientReasoning && <ReasoningTrace label={t('codex.requestDiagnostics.reasoning.client')} snapshot={clientReasoning} t={t} />}
             {hasDisabled && <p className="codex-request-diagnostics-hint">{t('codex.requestDiagnostics.reasoning.disabledHint')}</p>}
             {detail.attempts.length === 0 ? <p className="codex-request-diagnostics-hint">{t('codex.requestDiagnostics.noAttempts')}</p> : <ol className="codex-request-attempts">
-              {detail.attempts.map((attempt) => <li key={attempt.sequence}>
+              {detail.attempts.map((attempt) => {
+                const problem = attemptFailure(attempt);
+                const Icon = attempt.success ? CheckCircle2 : problem?.canceled ? Link2Off : XCircle;
+                return <li key={attempt.sequence} data-canceled={problem?.canceled}>
                 <span className="codex-request-attempt-number">{attempt.sequence}</span>
-                <div className="codex-request-attempt-content">
+                <div id={'codex-attempt-' + attempt.sequence} tabIndex={-1} className="codex-request-attempt-content">
                   <div className="codex-request-attempt-heading">
                     {byId.has(attempt.accountId)
                       ? <CodexApiServiceAccountLabel presentation={buildCodexAccountPresentation(byId.get(attempt.accountId)!, t)} mask={maskAccountText} />
                       : <strong>{maskAccountText(resolveCodexAccountReferenceDisplayName(attempt.accountId, attempt.accountEmail, accountDisplayNames, t("common.apiKeyAccount")))}</strong>}
-                    <span className={`codex-request-attempt-status ${attempt.success ? 'success' : 'error'}`}>
-                      {attempt.success ? <CheckCircle2 size={13} aria-hidden="true" /> : <XCircle size={13} aria-hidden="true" />}
-                      {t(attempt.success ? 'codex.localAccess.requestLogSuccess' : 'codex.localAccess.requestLogFailed')}
+                    <span className={`codex-request-attempt-status ${attempt.success ? 'success' : problem?.canceled ? 'canceled' : 'error'}`}>
+                      <Icon size={13} aria-hidden="true" />
+                      {problem?.label ?? t(attempt.success ? 'codex.localAccess.requestLogSuccess' : 'codex.localAccess.requestLogFailed')}
                     </span>
                   </div>
                   {attempt.accountQuotaNote && <div className="codex-request-attempt-meta">
@@ -323,7 +368,7 @@ export function CodexRequestDetailModal({ event, accounts, accountDisplayNames =
                       </p>)}
                   </div>}
                   {attempt.startedAtMs > 0 && <time dateTime={new Date(attempt.startedAtMs).toISOString()}>{new Date(attempt.startedAtMs).toLocaleString()}</time>}
-                  {attempt.failurePhase && <p className="codex-request-attempt-error">{t(requestDiagnosticPhaseKey(attempt.failurePhase))}</p>}
+                  {attempt.failurePhase && !problem?.canceled && <p className="codex-request-attempt-error">{requestDiagnosticPhaseLabel(attempt.failurePhase, t, attempt.errorCategory)}</p>}
                   {attempt.errorMessage && <p className="codex-request-attempt-error">{attempt.errorMessage}</p>}
                   {attempt.responsesHistoryRejection && <CodexHistoryRejectionTrace
                     rejection={attempt.responsesHistoryRejection}
@@ -347,7 +392,8 @@ export function CodexRequestDetailModal({ event, accounts, accountDisplayNames =
                   </div>}
                   <CodexCapabilityFallbackTrace trace={attempt.capabilityFallback} accountDisplayNames={accountDisplayNames} maskAccountText={maskAccountText} />
                 </div>
-              </li>)}
+              </li>;
+              })}
             </ol>}
             {detail.truncated && <p className="codex-request-diagnostics-hint">{t('codex.requestDiagnostics.detailTruncated')}</p>}
           </section>
@@ -379,6 +425,16 @@ export function CodexRequestDetailModal({ event, accounts, accountDisplayNames =
         {notice && <p className="codex-request-detail-notice" role="status">{notice}</p>}
       </div>
       <div className="modal-footer">
+        <div className="codex-request-report-copy">
+          <button type="button" className="btn btn-secondary"
+            disabled={loading || reportState === 'copying' || (detail !== null && detail.requestId !== event.requestId)}
+            title="仅复制匿名账号、分类结果、状态码和耗时，不含请求原文"
+            onClick={() => void copy(buildRequestTraceReport(event, detail), true)}>
+            <Copy size={14} aria-hidden="true" />复制脱敏诊断
+          </button>
+          {reportState === 'copied' && <span role="status">已复制脱敏诊断</span>}
+          {reportState === 'failed' && <span role="alert">复制失败，请检查剪贴板权限</span>}
+        </div>
         <button type="button" className="btn btn-secondary" disabled={loading || affinityState === 'clearing'} onClick={() => void load()}><RefreshCw size={14} />{t('common.refresh')}</button>
         <button type="button" className="btn btn-primary" onClick={onClose}>{t('common.close')}</button>
       </div>

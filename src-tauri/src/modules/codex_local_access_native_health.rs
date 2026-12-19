@@ -34,11 +34,14 @@ fn apply_native_health_snapshot(
         for (key, state) in states.iter().filter(|(key, state)| {
             scope.contains(key.account.as_str()) && state.active(now, cooling_disabled)
         }) {
-            let remaining_ms = state
-                .until
-                .saturating_duration_since(now)
-                .as_millis()
-                .min(i64::MAX as u128) as i64;
+            let retry_at = if state.reason == NATIVE_CONFIRMED_QUOTA {
+                state.quota_retry_at.filter(|until| *until > now)
+            } else {
+                Some(state.until)
+            };
+            let remaining_ms = retry_at.map_or(0, |until| {
+                until.saturating_duration_since(now).as_millis().min(i64::MAX as u128) as i64
+            });
             current.entry(key.account.clone()).or_default().push(
                 CodexLocalAccessAccountCooldown {
                     model_id: match &key.scope {
@@ -46,7 +49,7 @@ fn apply_native_health_snapshot(
                         NativeCooldownScope::ReserveQuota => CODEX_GPT_RESERVE_MODEL_ID.into(),
                         NativeCooldownScope::Credential | NativeCooldownScope::IncludedQuota | NativeCooldownScope::UpstreamFailure => "*".into(),
                     },
-                    next_retry_at: now_ms.saturating_add(remaining_ms),
+                    next_retry_at: retry_at.map_or(0, |_| now_ms.saturating_add(remaining_ms)),
                     remaining_ms,
                     reason: state.reason.into(),
                 },
@@ -54,6 +57,8 @@ fn apply_native_health_snapshot(
         }
     }
     drop(states);
+    let rejected = host.rejected_credentials.try_lock();
+    let readable = readable && rejected.is_ok();
     for health in snapshot {
         // Old Go scheduler state must not describe the currently running Rust engine.
         health
@@ -83,19 +88,25 @@ fn apply_native_health_snapshot(
         }
         health.cooldowns.sort_by(|a, b| a.model_id.cmp(&b.model_id));
         health.available = health.cooldowns.is_empty()
-            && runtime
-                .account_quota_cooldowns
-                .get(&health.account_id)
-                .is_none_or(|quota| !quota.active(now_ms))
             && !account_health_blocks_routing(runtime.account_health.get(&health.account_id));
-        if let Some(cooldown) = health
+        let auth_rejected = rejected.as_ref().is_ok_and(|entries| {
+            entries.contains_key(&health.account_id)
+                && !runtime.collection.as_ref().is_some_and(|collection| {
+                    collection.official_account_bindings.contains_key(&health.account_id)
+                })
+        });
+        if auth_rejected {
+            health.available = false;
+            health.scheduler_available = Some(false);
+            health.scheduler_reason = Some("reauthorization_required".into());
+        } else if let Some(cooldown) = health
             .cooldowns
             .iter()
             .max_by_key(|item| item.next_retry_at)
         {
             health.scheduler_available = Some(false);
             health.scheduler_reason = Some(cooldown.reason.clone());
-            health.scheduler_next_retry_at = Some(cooldown.next_retry_at);
+            health.scheduler_next_retry_at = (cooldown.next_retry_at > 0).then_some(cooldown.next_retry_at);
         }
     }
 }

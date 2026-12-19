@@ -162,6 +162,23 @@ pub async fn codex_local_access_remove_account(
 }
 
 #[tauri::command]
+pub async fn codex_local_access_remove_members(
+    account_ids: Vec<String>,
+) -> Result<CodexLocalAccessState, String> {
+    let (state, _) = codex_local_access::remove_local_access_members(&account_ids).await?;
+    Ok(state)
+}
+
+#[tauri::command]
+pub(crate) async fn codex_local_access_update_member_rule(
+    account_id: String,
+    priority: codex_local_access::AccountUsagePriority,
+    image_policy: CodexLocalAccessImageGenerationPolicy,
+) -> Result<CodexLocalAccessState, String> {
+    codex_local_access::update_local_access_member_rule(account_id, priority, image_policy).await
+}
+
+#[tauri::command]
 pub async fn codex_local_access_recover_accounts(
     account_ids: Vec<String>,
 ) -> Result<CodexLocalAccessState, String> {
@@ -221,6 +238,7 @@ pub async fn codex_local_access_query_request_logs(
     account_ids: Option<Vec<String>>,
     source_kind: Option<String>,
     peer_ip: Option<String>,
+    diagnostic_filter: Option<codex_local_access::CodexRequestDiagnosticFilter>,
 ) -> Result<CodexLocalAccessUsageEventPage, String> {
     codex_local_access::query_local_access_usage_events(
         page,
@@ -244,6 +262,7 @@ pub async fn codex_local_access_query_request_logs(
         account_ids,
         source_kind,
         peer_ip,
+        diagnostic_filter,
     )
     .await
 }
@@ -562,10 +581,16 @@ pub async fn codex_local_access_update_api_key(
 #[tauri::command]
 pub async fn codex_local_access_set_api_key_account_priority(
     api_key_id: String,
-    account_id: String,
+    account_id: Option<String>,
+    account_ids: Option<Vec<String>>,
     pinned: bool,
 ) -> Result<CodexLocalAccessState, String> {
-    codex_local_access::set_local_access_api_key_account_priority(api_key_id, account_id, pinned)
+    let account_ids = match (account_id, account_ids) {
+        (Some(id), None) => vec![id],
+        (None, Some(ids)) => ids,
+        _ => return Err("请选择单个账号或一组账号".to_string()),
+    };
+    codex_local_access::set_local_access_api_key_account_priority(api_key_id, account_ids, pinned)
         .await
 }
 

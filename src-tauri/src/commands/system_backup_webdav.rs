@@ -48,10 +48,16 @@ fn ensure_auto_backup_dir_path() -> Result<PathBuf, String> {
 }
 
 fn build_auto_backup_settings(config: &UserConfig) -> Result<AutoBackupSettings, String> {
-    let (include_accounts, include_config) = config::normalize_auto_backup_selection(
-        config.auto_backup_include_accounts,
-        config.auto_backup_include_config,
-    );
+    // Older CodexDock versions always backed up accounts, even when the
+    // inherited Cockpit default still said "full". Never broaden an existing upload.
+    let (include_accounts, include_config) = if config.codexdock_backup_scope_selected {
+        config::normalize_auto_backup_selection(
+            config.auto_backup_include_accounts,
+            config.auto_backup_include_config,
+        )
+    } else {
+        (true, false)
+    };
     Ok(AutoBackupSettings {
         enabled: config.auto_backup_enabled,
         include_accounts,
@@ -137,7 +143,14 @@ fn sanitize_auto_backup_file_name(file_name: &str) -> Result<String, String> {
 
 fn resolve_auto_backup_file_path(file_name: &str) -> Result<PathBuf, String> {
     let safe_name = sanitize_auto_backup_file_name(file_name)?;
-    Ok(get_auto_backup_dir_path()?.join(safe_name))
+    if !modules::backup_storage::is_account_backup_name(&safe_name) {
+        return Err("请选择 CodexDock 备份".into());
+    }
+    let path = get_auto_backup_dir_path()?.join(safe_name);
+    if path.is_symlink() {
+        return Err("备份不能是符号链接".into());
+    }
+    Ok(path)
 }
 
 fn auto_backup_archive_file_name(file_name: &str) -> Option<String> {
@@ -312,6 +325,9 @@ fn backup_json_from_zip_bytes(bytes: &[u8]) -> Result<String, String> {
 }
 
 fn backup_json_from_path(path: &Path) -> Result<String, String> {
+    if path.is_symlink() {
+        return Err("备份不能是符号链接".into());
+    }
     match path.extension().and_then(|item| item.to_str()) {
         Some("json") => match fs::read_to_string(path) {
             Ok(content) => {
@@ -560,8 +576,27 @@ pub async fn windows_elevated_close_processes(pids: Vec<u32>) -> Result<u32, Str
 
 /// 保存文本文件
 #[tauri::command]
-pub async fn save_text_file(path: String, content: String) -> Result<(), String> {
-    modules::atomic_write::write_string_atomic(std::path::Path::new(&path), &content)
+pub async fn save_text_file(path: String, content: String, private: Option<bool>) -> Result<(), String> {
+    let target = Path::new(&path);
+    if private == Some(true) {
+        return save_private_backup_copy(target, content.as_bytes());
+    }
+    modules::atomic_write::write_string_atomic(target, &content)
+}
+
+fn save_private_backup_copy(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    modules::data_paths::validate_desk_path(target)?;
+    if target.is_symlink() {
+        return Err("备份不能保存到符号链接".into());
+    }
+    let parent = target.parent().ok_or("无法定位备份目标目录")?;
+    fs::create_dir_all(parent).map_err(|error| format!("创建下载目录失败: {error}"))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+    temporary.write_all(bytes).and_then(|_| temporary.as_file().sync_all())
+        .map_err(|error| format!("写入备份副本失败: {error}"))?;
+    temporary.persist(target).map_err(|error| format!("保存备份副本失败: {error}"))?;
+    Ok(())
 }
 
 /// 获取下载目录
@@ -587,13 +622,15 @@ pub fn save_auto_backup_settings(
     include_config: bool,
     retention_days: i32,
 ) -> Result<AutoBackupSettings, String> {
-    let (next_include_accounts, next_include_config) =
-        config::normalize_auto_backup_selection(include_accounts, include_config);
+    if !include_accounts && !include_config {
+        return Err("请至少选择一种备份内容".into());
+    }
     let next_retention_days = config::sanitize_auto_backup_retention_days(retention_days);
     let new_config = config::patch_user_config(move |current| {
         current.auto_backup_enabled = enabled;
-        current.auto_backup_include_accounts = next_include_accounts;
-        current.auto_backup_include_config = next_include_config;
+        current.codexdock_backup_scope_selected = true;
+        current.auto_backup_include_accounts = include_accounts;
+        current.auto_backup_include_config = include_config;
         current.auto_backup_retention_days = next_retention_days;
         Ok(())
     })?;
@@ -632,16 +669,23 @@ fn write_managed_backup_file(file_name: String, content: String) -> Result<Strin
     if !safe_name.ends_with(".json") {
         return Err("自动备份主文件必须为 JSON".to_string());
     }
-    let dir = ensure_auto_backup_dir_path()?;
-    let path = dir.join(&safe_name);
-    crate::modules::atomic_write::write_string_atomic(&path, &content)
-        .map_err(|err| format!("写入自动备份文件失败: {}", err))?;
-
-    if let Some(archive_name) = auto_backup_archive_file_name(&safe_name) {
-        let archive_path = dir.join(archive_name);
-        let zip_bytes = build_auto_backup_zip_bytes(&safe_name, &content)?;
-        crate::modules::atomic_write::write_bytes_atomic(&archive_path, &zip_bytes)
-            .map_err(|err| format!("写入自动备份压缩包失败: {}", err))?;
+    let path = resolve_auto_backup_file_path(&safe_name)?;
+    let directory = ensure_auto_backup_dir_path()?;
+    let archive_name = auto_backup_archive_file_name(&safe_name).ok_or("无法生成备份压缩包名称")?;
+    let archive_path = resolve_auto_backup_file_path(&archive_name)?;
+    let zip_bytes = build_auto_backup_zip_bytes(&safe_name, &content)?;
+    // Credentials must be private from creation, including the unencrypted ZIP copy.
+    let write_private = |target: &Path, bytes: &[u8]| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new_in(&directory)?;
+        file.write_all(bytes)?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(target)?;
+        Ok(())
+    };
+    write_private(&path, content.as_bytes()).map_err(|error| format!("写入备份失败: {error}"))?;
+    if let Err(error) = write_private(&archive_path, &zip_bytes) {
+        return Err(format!("JSON 已保存到 {}，但写入压缩包失败: {error}", path.display()));
     }
 
     Ok(path.to_string_lossy().to_string())
@@ -663,12 +707,13 @@ pub fn copy_auto_backup_file(file_name: String, target_path: String) -> Result<S
     if target.as_os_str().is_empty() {
         return Err("目标路径不能为空".to_string());
     }
-    if let Some(parent) = target.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|err| format!("创建下载目录失败: {}", err))?;
-        }
+    if target.exists() && fs::canonicalize(&target).map_err(|error| error.to_string())?
+        == fs::canonicalize(&source_path).map_err(|error| error.to_string())?
+    {
+        return Err("另存为时请选择与原备份不同的路径".into());
     }
-    fs::copy(&source_path, &target).map_err(|err| format!("复制备份文件失败: {}", err))?;
+    let bytes = fs::read(&source_path).map_err(|error| format!("读取备份文件失败: {error}"))?;
+    save_private_backup_copy(&target, &bytes)?;
     Ok(target.to_string_lossy().to_string())
 }
 
@@ -693,10 +738,12 @@ fn list_auto_backup_files_sync() -> Result<Vec<AutoBackupFileEntry>, String> {
     for entry in entries {
         let entry = entry.map_err(|err| format!("读取自动备份文件失败: {}", err))?;
         let path = entry.path();
-        if !path.is_file() {
-            continue;
+        if path.file_name().and_then(|name| name.to_str())
+            .is_some_and(modules::backup_storage::is_account_backup_name)
+            && !path.is_symlink() && path.is_file()
+        {
+            paths.push(path);
         }
-        paths.push(path);
     }
 
     for path in &paths {
@@ -731,7 +778,7 @@ fn list_auto_backup_files_sync() -> Result<Vec<AutoBackupFileEntry>, String> {
         let archive_path = archive_name
             .as_ref()
             .map(|name| dir.join(name))
-            .filter(|path| path.exists());
+            .filter(|path| !path.is_symlink() && path.is_file());
         let archive_metadata = archive_path
             .as_ref()
             .and_then(|path| fs::metadata(path).ok());
@@ -833,7 +880,7 @@ fn cleanup_expired_backups_in(
             continue;
         }
         let file_name = match path.file_name().and_then(|name| name.to_str()) {
-            Some(name) if name.ends_with(".json") || name.ends_with(".zip") => name.to_string(),
+            Some(name) if !path.is_symlink() && modules::backup_storage::is_account_backup_name(name) => name.to_string(),
             _ => continue,
         };
         let metadata =
@@ -974,6 +1021,10 @@ pub async fn test_webdav_sync_connection(
     remote_dir: String,
 ) -> Result<modules::webdav_sync::WebdavTestResult, String> {
     let current = config::get_user_config();
+    if !current.external_network_enabled {
+        return Err("已关闭外连：WebDAV 同步不可用".into());
+    }
+    modules::webdav_domain::validate_webdav_url(&url, &current.webdav_allowed_domains)?;
     let next_password =
         resolve_webdav_password_update(&current.webdav_sync_password, password, clear_password);
     let connection =
@@ -1019,7 +1070,8 @@ pub async fn upload_auto_backup_to_webdav(
         .cleanup_remote_backups(config::sanitize_webdav_sync_retention_days(
             config.webdav_sync_retention_days,
         ))
-        .await?;
+        .await
+        .map_err(|error| format!("压缩包已上传，清理远端过期备份失败：{error}"))?;
     let uploaded_at = chrono::Utc::now().to_rfc3339();
     let remote_dir = connection.remote_dir.clone();
 
@@ -1027,7 +1079,7 @@ pub async fn upload_auto_backup_to_webdav(
         current.webdav_sync_last_upload_at = Some(uploaded_at.clone());
         current.webdav_sync_last_upload_file_name = Some(archive_name.clone());
         Ok(())
-    })?;
+    }).map_err(|error| format!("压缩包已上传，记录上传时间失败：{error}"))?;
 
     Ok(modules::webdav_sync::WebdavUploadResult {
         uploaded_files,
@@ -1075,4 +1127,36 @@ pub async fn delete_webdav_backup_file(file_name: String) -> Result<(), String> 
     let safe_name = sanitize_auto_backup_file_name(&file_name)?;
     let connection = modules::webdav_sync::connection_from_config(&config)?;
     modules::webdav_sync::delete_remote_backup(&connection, &safe_name).await
+}
+
+#[test]
+fn desk_backup_cleanup_only_removes_codexdock_archives() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    let own = "codexdock_auto_backup_accounts_2026-12-14_10-00-00.json";
+    let other = "cockpit_auto_backup_accounts_2026-12-14_10-00-00.json";
+    let unrelated = "personal.zip";
+    for name in [own, other, unrelated] {
+        fs::write(root.join(name), b"fixture").unwrap();
+    }
+    let removed = cleanup_expired_backups_in(
+        root,
+        SystemTime::now() + Duration::from_secs(60),
+        || panic!("account backups must not touch the MFA vault"),
+    ).unwrap();
+    assert_eq!(removed, [own]);
+    assert!(!root.join(own).exists());
+    assert!(root.join(other).exists() && root.join(unrelated).exists());
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn desk_backup_rejects_linked_zip_fallback() {
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("codexdock_manual_backup_accounts_2026-12-14_10-00-00.json");
+    fs::write(&path, b"invalid").unwrap();
+    let other = temporary.path().join("personal.zip");
+    fs::write(&other, build_stored_zip(vec![("backup.json".into(), b"{}".to_vec())]).unwrap()).unwrap();
+    std::os::unix::fs::symlink(other, path.with_extension("zip")).unwrap();
+    assert!(backup_json_from_path(&path).unwrap_err().contains("符号链接"));
 }

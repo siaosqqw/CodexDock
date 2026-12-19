@@ -40,7 +40,7 @@ export function CodexSshSyncModal({ open, onClose }: CodexSshSyncModalProps) {
               <p className="codex-ssh-sync-modal__subtitle">
                 {t(
                   'codex.ssh.modalHint',
-                  '选中主机并启用「切号后自动同步」。切换到 API 服务时，Cockpit 会通过 SSH 隧道让远端 Codex 使用本机网关。',
+                  '选中主机并启用「切号后自动同步」。切换到 API 服务时，CodexDock 会通过 SSH 隧道让远端 Codex 使用本机网关。',
                 )}
               </p>
             </div>

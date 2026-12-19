@@ -624,17 +624,12 @@ fn running_codex_oauth_profile_dirs(
     process_entries: &[(u32, Option<String>)],
     default_home: &Path,
 ) -> HashSet<PathBuf> {
-    // 正式版、dev 与其它 Cockpit 数据目录可能维护各自的实例列表，但系统进程
-    // 是共享的。直接检查所有可识别 Codex 进程的 CODEX_HOME/auth 快照，避免
-    // 另一个安装启动的实例漏出 TokenKeeper 保护范围。
-    let mut dirs = process_entries
-        .iter()
-        .filter_map(|(_, home)| home.as_deref().map(PathBuf::from))
-        .collect::<HashSet<_>>();
+    // Read credentials only for the current installation's registered profiles.
+    let mut dirs = HashSet::new();
 
     if crate::modules::process::resolve_codex_pid_from_entries(
         store.default_settings.last_pid,
-        None,
+        default_home.to_str(),
         process_entries,
     )
     .is_some()
@@ -675,16 +670,19 @@ mod running_oauth_profile_tests {
         let managed = fixture.path().join("managed");
         let mut store = InstanceStore::new();
         store.default_settings.last_pid = Some(u32::MAX);
-        let managed_entries = [(std::process::id(), Some(managed.to_string_lossy().into_owned()))];
-        assert_eq!(
-            running_codex_oauth_profile_dirs(&store, &managed_entries, &default),
-            HashSet::from([managed]),
-        );
-        let default_entries = [(std::process::id(), None)];
-        assert_eq!(
-            running_codex_oauth_profile_dirs(&store, &default_entries, &default),
-            HashSet::from([default]),
-        );
+        let unowned = [
+            (std::process::id(), Some(managed.to_string_lossy().into_owned())),
+            (std::process::id(), None),
+        ];
+        assert!(running_codex_oauth_profile_dirs(&store, &unowned, &default).is_empty());
+        #[cfg(unix)]
+        {
+            let owned = [(std::process::id(), Some(default.to_string_lossy().into_owned()))];
+            assert_eq!(
+                running_codex_oauth_profile_dirs(&store, &owned, &default),
+                HashSet::from([default]),
+            );
+        }
     }
 }
 

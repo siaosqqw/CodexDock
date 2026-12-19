@@ -566,6 +566,7 @@ fn sidecar_routing_strategy_value(strategy: CodexLocalAccessRoutingStrategy) -> 
         CodexLocalAccessRoutingStrategy::PlanLowFirst => "plan_low_first",
         CodexLocalAccessRoutingStrategy::ExpirySoonFirst => "expiry_soon_first",
         CodexLocalAccessRoutingStrategy::FiveHourResetSoonFirst => "five_hour_reset_soon_first",
+        CodexLocalAccessRoutingStrategy::WeeklyResetSoonFirst => "weekly_reset_soon_first",
         CodexLocalAccessRoutingStrategy::Custom => "custom",
     }
 }
@@ -1122,6 +1123,32 @@ pub(crate) fn api_service_collection_has_accounts() -> bool {
     !effective_sidecar_account_ids(&collection).is_empty()
 }
 
+// Only permanent account deletion owns named membership. A subsequent
+// normalization must not recreate a grant from a stale named pool.
+fn remove_deleted_pool_references(
+    collection: &mut CodexLocalAccessCollection,
+    remove_ids: &HashSet<String>,
+) -> Result<bool, String> {
+    let mut changed = false;
+    for pool in &mut collection.account_pools {
+        let before = pool.account_ids.len();
+        pool.account_ids.retain(|id| !remove_ids.contains(id));
+        changed |= pool.account_ids.len() != before;
+    }
+    for routing in collection.api_keys.iter_mut().filter_map(|key| key.model_routing.as_mut()) {
+        let before = routing.routes.len();
+        routing.routes.retain(|route| !remove_ids.contains(&route.provider_account_id));
+        changed |= routing.routes.len() != before;
+    }
+    changed |= remove_account_refs_from_collection(collection, remove_ids);
+    if changed {
+        collection.account_pool_revision = collection.account_pool_revision
+            .checked_add(1)
+            .ok_or("ACCOUNT_POOL_REVISION_EXHAUSTED")?;
+    }
+    Ok(changed)
+}
+
 fn remove_account_refs_from_collection(
     collection: &mut CodexLocalAccessCollection,
     remove_ids: &HashSet<String>,
@@ -1142,11 +1169,6 @@ fn remove_account_refs_from_collection(
     collection
         .service_account_identity_fingerprints
         .retain(|id, _| !remove_ids.contains(id));
-    let before_paused = collection.paused_account_ids.len();
-    collection
-        .paused_account_ids
-        .retain(|id| !remove_ids.contains(id));
-    changed |= before_paused != collection.paused_account_ids.len();
     changed |= collection.account_ids != before_account_ids;
     changed |= prune_capability_fallback_references(collection);
 
@@ -1161,11 +1183,18 @@ fn remove_account_refs_from_collection(
         .retain(|id, _| !remove_ids.contains(id));
     changed |= before_image_models != collection.image_generation_account_models.len();
 
+    // Publish the materialized named scopes in the same transaction as the
+    // default-pool edit. Their priorities belong to the named pool as well.
+    changed |= apply_named_account_pool_scopes(collection);
     for api_key in &mut collection.api_keys {
-        if api_key.workbuddy_delegate.as_ref().is_some_and(|profile| {
-            profile.provider_account_id.starts_with(ANTIGRAVITY_ACP_SOURCE_PREFIX)
-                || profile.provider_account_id.starts_with(WORKBUDDY_ACP_SOURCE_PREFIX)
-        }) {
+        if api_key.account_pool_id.is_some() {
+            if api_key.preferred_account_id.as_ref().is_some_and(|id| !api_key.account_ids.contains(id)) {
+                api_key.preferred_account_id = None;
+                changed = true;
+            }
+            continue;
+        }
+        if desk_pool_independent_acp_key(api_key) {
             // Removing shared membership must not revoke a separate launch profile.
             continue;
         }
@@ -1192,6 +1221,7 @@ fn remove_account_refs_from_collection(
         }
     }
 
+    changed |= desk_pool_prune_pauses(collection);
     let before_custom_rules = collection.custom_routing_rules.clone();
     collection
         .custom_routing_rules
@@ -2105,7 +2135,11 @@ fn is_client_disconnect_error_message(message: &str) -> bool {
 }
 
 fn is_client_canceled_error_category(category: &str) -> bool {
-    category.trim().eq_ignore_ascii_case("client_canceled")
+    let category = category.trim();
+    category.eq_ignore_ascii_case("client_canceled")
+        || category.eq_ignore_ascii_case("client_cancelled")
+        || category.eq_ignore_ascii_case("client_disconnected")
+        || category.eq_ignore_ascii_case("client_interrupted")
 }
 
 fn is_stream_incomplete_error_category(category: &str) -> bool {

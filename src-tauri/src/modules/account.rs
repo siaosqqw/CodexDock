@@ -219,26 +219,6 @@ pub fn resolve_data_dir() -> Result<PathBuf, String> {
 }
 
 pub fn get_data_dir() -> Result<PathBuf, String> {
-    // #816: tests can isolate storage via env without touching real user data.
-    // Prefer COCKPIT_TOOLS_TEST_DATA_DIR (community PR name); keep COCKPIT_TEST_DATA_DIR alias.
-    for key in [
-        "COCKPIT_TOOLS_TEST_DATA_DIR",
-        "COCKPIT_TEST_DATA_DIR",
-        "COCKPIT_TOOLS_DATA_DIR",
-    ] {
-        if let Ok(override_dir) = std::env::var(key) {
-            let override_dir = override_dir.trim();
-            if !override_dir.is_empty() {
-                let data_dir = PathBuf::from(override_dir);
-                if !data_dir.exists() {
-                    fs::create_dir_all(&data_dir)
-                        .map_err(|e| format!("创建测试数据目录失败: {}", e))?;
-                }
-                return Ok(data_dir);
-            }
-        }
-    }
-
     let data_dir = resolve_data_dir()?;
 
     if !data_dir.exists() {

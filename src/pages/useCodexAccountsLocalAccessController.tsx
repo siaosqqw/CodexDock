@@ -1,20 +1,13 @@
-import { useCodexLocalAccessPortRecovery } from "../components/codex/CodexLocalAccessPortRecovery";
-import { summarizeAccountPoolHealth } from "../components/codex/codexLocalAccessModalModel";
-import { reuseCodexServiceJoin } from "../utils/codexServiceJoin";
+import { prepareCodexServiceJoins } from "../utils/codexServiceJoin";
 import { listChatGptPlanAccounts, chatGptPlanErrorKey } from "../services/chatgptPlanService";
 import { isCodexChatgptPlanAccount } from "../types/codex";
 import { canChooseCodexServiceAuthorization } from "../utils/codexAccountServiceNavigation";
-import { chatGptPlanSourceMemberIds } from "../utils/chatgptPlanOverview";
+import { reconcileChatGptPlanDisplaySources } from "../utils/chatgptPlanOverview";
+import { accountServiceSourceId, buildAccountServiceMembership, defaultServiceRemovalIds, type AccountServiceRow } from "./codexAccountServiceStatus";
 import { getCodexAccountQuotaError } from "../utils/codexProxyRuntimeError";
-import { summarizeCodexInstanceGateways } from "../utils/codexInstanceGatewaySummary";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { DiagnosticDialog, DiagnosticStatus, DiagnosticText } from "../components/DiagnosticDialog";
-import { RefreshCw, CircleAlert, Info, Link2 } from "lucide-react";
-import * as codexService from "../services/codexService";
-import { refreshWorkbuddyToken } from "../services/workbuddyService";
-import { useAccountStore } from "../stores/useAccountStore";
-import { useWorkbuddyAccountStore } from "../stores/useWorkbuddyAccountStore";
-import { refreshCodexApiServiceQuotas } from "../utils/codexApiServiceQuotaRefresh";
+import { CircleAlert, Info } from "lucide-react";
 import * as codexLocalAccessService from "../services/codexLocalAccessService";
 import { formatAcpCodexError } from "../services/acpCodexService";
 import { presentWindowsOperationError } from "../utils/windowsOperationDialog";
@@ -24,17 +17,15 @@ import { canAddCodexAccountToLocalAccess } from "../utils/codexLocalAccessAccoun
 import { antigravityMemberError } from "../utils/antigravityApiServiceAccounts";
 import { acpRuntimeIssue, configureAcpRuntime } from "../utils/acpRuntime";
 import { useCodexApiServiceAccounts } from "../hooks/useCodexApiServiceAccounts";
-import { useCodexAccountOverviewMemberView } from "../hooks/useCodexAccountOverviewMemberView";
-import { saveCodexApiServiceMembers, type CodexApiServiceMemberOptions } from "../utils/codexApiServiceMemberSelection";
+import { poolImpact } from "../components/codex/codexPoolInsightsModel";
+import { notifyApiLaunchResult } from "../components/codex/apiLaunchPreviewRequest";
 import { extractCodexQuotaErrorCode, extractCodexQuotaErrorStatusCode, isVerboseCodexQuotaErrorMessage, summarizeCodexQuotaErrorMessage } from "../utils/codexQuotaError";
 import { buildCodexAccountPresentation } from "../presentation/platformAccountPresentation";
 import { withCodexRemotePresentation } from '../utils/codexRemotePresentation';
 import { isCodexIdTokenReauthReason } from "../utils/codexSwitchAuthFailure";
 import { CODEX_PLAN_BADGE_STYLE_CHANGED_EVENT, getCodexPlanBadgeStyle, type CodexPlanBadgeStyle } from "../utils/codexPreferences";
-import { invoke } from "@tauri-apps/api/core";
 import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { DEFAULT_CODEX_INSTANCE_ID, type CodexLaunchPreviewLaunchOptions } from "../components/codex/CodexLaunchPreviewModal";
-import { isCodexLaunchCancelled } from '../utils/codexLaunchCancellation';
 import { isCodexLaunchUnconfirmed } from '../utils/codexLaunchConfirmation';
 import {
   CODEX_LAUNCH_PREVIEW_API_SERVICE_CARD_KEY,
@@ -43,11 +34,11 @@ import {
 import type { MultiSelectFilterOption } from "../components/MultiSelectFilterDropdown";
 import type { SingleSelectFilterOption } from "../components/SingleSelectFilterDropdown";
 import type { CodexAccount } from "../types/codex";
-import type { CodexInstanceGatewayView, CodexLocalAccessAddressKind, CodexLocalAccessCustomRoutingRule, CodexLocalAccessRoutingStrategy, CodexLocalAccessScope } from "../types/codexLocalAccess";
+import type { CodexInstanceGatewayView, CodexLocalAccessAddressKind } from "../types/codexLocalAccess";
 import { buildCodexOverviewGroupFilterOptions, buildCodexOverviewSortOptions, buildCodexPlanFilterOptions, createCodexOverviewAccountComparator, createCodexPlanFilterCounts, filterAndSortCodexOverviewAccounts, incrementCodexPlanFilterCount, isCodexOverviewAccountAbnormal, isCodexOverviewAccountSubscriptionExpired, isCodexOverviewAccountZeroQuota } from "../utils/codexAccountOverview";
 import { buildValidAccountsFilterOption } from "../utils/accountValidityFilter";
 import { buildPaginationPageSizeStorageKey, usePagination } from "../hooks/usePagination";
-import { CODEX_LOCAL_ACCESS_FALLBACK_BASE_URL, normalizeLocalAccessAddressKind, OAUTH_BINDING_PAGE_SIZE_OPTIONS } from "./codexAccountsControllerModel";
+import { CODEX_LOCAL_ACCESS_FALLBACK_BASE_URL, OAUTH_BINDING_PAGE_SIZE_OPTIONS } from "./codexAccountsControllerModel";
 import type { useCodexAccountsBaseController } from "./useCodexAccountsBaseController";
 import type { useCodexAccountsOAuthController } from "./useCodexAccountsOAuthController";
 import type { useCodexAccountsAccessController } from "./useCodexAccountsAccessController";
@@ -67,8 +58,6 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
   | "currentAccount"
   | "customSortOrder"
   | "deletingGroup"
-  | "ensureLocalAccessEntryVisible"
-  | "fetchAccounts"
   | "fetchCurrentAccount"
   | "formatCodexAuthFailureMessage"
   | "groupDeleteConfirm"
@@ -76,14 +65,9 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
   | "launchPreviewInstanceId"
   | "localAccessAddressKind"
   | "localAccessCollection"
-  | "localAccessHealthActionBusy"
-  | "localAccessHideSubmitting"
   | "localAccessLaunchCurrent"
-  | "localAccessRefreshing"
-  | "localAccessSaving"
-  | "localAccessSidecarRestarting"
-  | "localAccessStarting"
   | "localAccessState"
+  | "maskAccountText"
   | "normalizeTag"
   | "oauthAccounts"
   | "oauthBindingAccountId"
@@ -101,26 +85,14 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
   | "setGroupDeleteConfirm"
   | "setGroupDeleteError"
   | "setGroupQuickAddGroupId"
-  | "setLocalAccessAddressKind"
-  | "setLocalAccessCopiedField"
-  | "setLocalAccessEntryVisible"
-  | "setLocalAccessHealthActionBusy"
-  | "setLocalAccessHideSubmitting"
   | "setLocalAccessLaunchCurrent"
   | "setLocalAccessLaunchPreviewOpen"
-  | "setLocalAccessModalMode"
-  | "setLocalAccessRefreshing"
-  | "setLocalAccessSaving"
-  | "setLocalAccessSidecarRestarting"
-  | "setLocalAccessStarting"
   | "setLocalAccessState"
+  | "applyAccountServiceState"
   | "setMessage"
   | "setQuotaErrorDetail"
   | "setRemovingGroupAccountIds"
   | "setSelected"
-  | "setShowLocalAccessHideConfirm"
-  | "showLocalAccessModal"
-  | "setShowLocalAccessModal"
   | "sortBy"
   | "sortDirection"
   | "t"
@@ -139,8 +111,6 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
     currentAccount,
     customSortOrder,
     deletingGroup,
-    ensureLocalAccessEntryVisible,
-    fetchAccounts,
     fetchCurrentAccount,
     formatCodexAuthFailureMessage,
     groupDeleteConfirm,
@@ -148,14 +118,9 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
     launchPreviewInstanceId,
     localAccessAddressKind,
     localAccessCollection,
-    localAccessHealthActionBusy,
-    localAccessHideSubmitting,
     localAccessLaunchCurrent,
-    localAccessRefreshing,
-    localAccessSaving,
-    localAccessSidecarRestarting,
-    localAccessStarting,
     localAccessState,
+    maskAccountText,
     normalizeTag,
     oauthAccounts,
     oauthBindingAccountId,
@@ -173,26 +138,14 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
     setGroupDeleteConfirm,
     setGroupDeleteError,
     setGroupQuickAddGroupId,
-    setLocalAccessAddressKind,
-    setLocalAccessCopiedField,
-    setLocalAccessEntryVisible,
-    setLocalAccessHealthActionBusy,
-    setLocalAccessHideSubmitting,
     setLocalAccessLaunchCurrent,
     setLocalAccessLaunchPreviewOpen,
-    setLocalAccessModalMode,
-    setLocalAccessRefreshing,
-    setLocalAccessSaving,
-    setLocalAccessSidecarRestarting,
-    setLocalAccessStarting,
     setLocalAccessState,
+    applyAccountServiceState,
     setMessage,
     setQuotaErrorDetail,
     setRemovingGroupAccountIds,
     setSelected,
-    setShowLocalAccessHideConfirm,
-    showLocalAccessModal,
-    setShowLocalAccessModal,
     sortBy,
     sortDirection,
     t,
@@ -311,6 +264,7 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
         accountName: string;
         accountContext: { id: string; timestamp?: number };
         displayText: string;
+        compactLabel?: string;
         rawMessage: string;
         isVerbose: boolean;
         detailSummary?: string;
@@ -335,6 +289,23 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
           onReauthorize,
           table = false,
         } = options;
+        const showDetails = () => openQuotaErrorDetail(
+          accountName,
+          rawMessage,
+          detailSummary,
+          detailReauthorizeAccountId,
+          detailTitle,
+          accountContext,
+        );
+        if (options.compactLabel) {
+          return (
+            <button type="button" className="dock-refresh-notice" title={displayText}
+              aria-label={options.compactLabel + " · " + t("codex.quotaError.viewDetails", "查看详情")}
+              onClick={showDetails}>
+              <Info size={13} />{options.compactLabel}
+            </button>
+          );
+        }
         const showDetailAction =
           Boolean(detailSummary?.trim()) ||
           isVerbose ||
@@ -358,16 +329,7 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
               <button
                 type="button"
                 className="btn btn-sm btn-outline quota-error-action"
-                onClick={() =>
-                  openQuotaErrorDetail(
-                    accountName,
-                    rawMessage,
-                    detailSummary,
-                    detailReauthorizeAccountId,
-                    detailTitle,
-                    accountContext,
-                  )
-                }
+                onClick={showDetails}
                 title={t("codex.quotaError.viewDetails", "查看详情")}
               >
                 {t("codex.quotaError.viewDetails", "查看详情")}
@@ -618,88 +580,24 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
       () => new Set(localAccessCollection?.accountIds ?? []),
       [localAccessCollection?.accountIds],
     );
-    const {
-      planOverview,
-      quotaPoolSummary: localAccessQuotaPoolSummary,
-      memberAccounts: localAccessMemberAccounts,
-      healthAccounts: localAccessHealthAccounts,
-      unconfirmedAccountIds: localAccessUnconfirmedAccountIds,
-    } = useCodexApiServiceAccounts(accounts, localAccessCollection, showLocalAccessModal);
-    const localAccessAccountPoolHealthSummary = useMemo(
-      () => summarizeAccountPoolHealth(localAccessHealthAccounts, localAccessCollection?.accountIds ?? [],
-        localAccessState, localAccessUnconfirmedAccountIds),
-      [localAccessHealthAccounts, localAccessCollection?.accountIds, localAccessState, localAccessUnconfirmedAccountIds],
+    const { planOverview, healthAccounts, memberAccounts, hasAcpMembers } = useCodexApiServiceAccounts(
+      accounts, localAccessCollection, false, localAccessState?.overloadPool.identityIds,
     );
-    const localAccessAccountPoolHealthHasIssue =
-      localAccessAccountPoolHealthSummary.available <
-      localAccessAccountPoolHealthSummary.total - localAccessAccountPoolHealthSummary.unconfirmed ||
-      localAccessAccountPoolHealthSummary.abnormal > 0 ||
-      localAccessAccountPoolHealthSummary.cooldown > 0;
-    const localAccessQuotaPoolLabels = useMemo(
-      () => ({
-        weekly: t("codex.localAccess.quotaPool.weeklyShort", "周"),
-        title: t("codex.localAccess.quotaPool.title", "额度池"),
-      }),
-      [t],
-    );
-    const localAccessQuotaPreviewItems = useMemo(
-      () => localAccessQuotaPoolSummary.visiblePlans.slice(0, 3 - localAccessQuotaPoolSummary.platforms.length),
-      [localAccessQuotaPoolSummary],
-    );
-    const localAccessQuotaHiddenCount = Math.max(
-      0,
-      localAccessQuotaPoolSummary.visiblePlans.length -
-        localAccessQuotaPreviewItems.length,
+    const serviceAccounts = useMemo(() => new Map(memberAccounts.map(account => [account.id, account])), [memberAccounts]);
+    // A pending display association is not eligible for membership edits.
+    const accountServiceMembership = useMemo(
+      () => buildAccountServiceMembership(accounts, localAccessState,
+        reconcileChatGptPlanDisplaySources(planOverview.accounts).displaySourceIds),
+      [accounts, localAccessState, planOverview.accounts],
     );
     const overviewAccounts = useMemo(
       () => accounts.filter((account) => !isCodexChatgptPlanAccount(account) && !account.upstream_grok_account_id?.trim()),
       [accounts],
     );
-    const localAccessScope = localAccessCollection?.accessScope ?? "localhost";
-    const localAccessScopeLabel =
-      localAccessScope === "lan"
-        ? t("codex.localAccess.accessScopeLanShort", "本机+局域网")
-        : t("codex.localAccess.accessScopeLocalhostShort", "仅本机");
-    const {
-      requestPortRecovery: openLocalAccessPortRecovery,
-      portRecoveryDialog,
-      portRecoveryBusy: localAccessPortKilling,
-    } = useCodexLocalAccessPortRecovery(localAccessCollection?.port, (state, text) => {
-      setLocalAccessState(state);
-      setMessage({ text });
-    });
-    const localAccessBusy =
-      localAccessSaving ||
-      localAccessStarting ||
-      localAccessRefreshing ||
-      localAccessPortKilling ||
-      localAccessSidecarRestarting;
     const selectedLocalAccessAddressKind: CodexLocalAccessAddressKind =
       localAccessAddressKind === "lan" && localAccessState?.lanBaseUrl
         ? "lan"
         : "local";
-    const localAccessAddressOptions = useMemo(
-      () => [
-        {
-          value: "local",
-          label: t("codex.localAccess.addressLocal", "本机"),
-        },
-        ...(localAccessState?.lanBaseUrl
-          ? [
-              {
-                value: "lan",
-                label: t("codex.localAccess.addressLan", "局域网"),
-              },
-            ]
-          : []),
-      ],
-      [localAccessState?.lanBaseUrl, t],
-    );
-    const handleLocalAccessAddressKindChange = useCallback((value: string) => {
-      const next = normalizeLocalAccessAddressKind(value);
-      setLocalAccessAddressKind(next);
-    }, []);
-  
     const resolveLocalAccessBaseUrl = useCallback(() => {
       if (
         selectedLocalAccessAddressKind === "lan" &&
@@ -720,32 +618,6 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
       selectedLocalAccessAddressKind,
     ]);
   
-    const handleCopyLocalAccessValue = useCallback(
-      async (field: "baseUrl" | "apiKey", value: string) => {
-        try {
-          await navigator.clipboard.writeText(value);
-          setLocalAccessCopiedField(field);
-          window.setTimeout(() => {
-            setLocalAccessCopiedField((current) =>
-              current === field ? null : current,
-            );
-          }, 1200);
-        } catch (error) {
-          console.error("Failed to copy local access value:", error);
-          setMessage({
-            text: t("common.shared.export.copyFailed", "复制失败，请手动复制"),
-            tone: "error",
-          });
-        }
-      },
-      [setMessage, t],
-    );
-  
-    const openLocalAccessPanel = useCallback(() => {
-      setLocalAccessModalMode("panel");
-      setShowLocalAccessModal(true);
-    }, []);
-
     const refreshInstanceGateways = useCallback(async () => {
       setInstanceGatewaysLoading(true);
       setInstanceGatewaysError("");
@@ -835,176 +707,35 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
       setInstanceGatewaysOpen(false);
     }, []);
 
-    // 卡片入口需要先拿到概览状态，才能在打开弹框前显示数量与异常提示。
-    useEffect(() => {
-      void refreshInstanceGateways();
-    }, [refreshInstanceGateways]);
+    const canJoinDefaultPool = (account: CodexAccount) => {
+      const id = accountServiceSourceId(account);
+      const member = serviceAccounts.get(id);
+      return localAccessState !== null && !!member && !accountServiceMembership.defaultBySource.has(id)
+        && canAddCodexAccountToLocalAccess(member, localAccessAccountIdSet);
+    };
 
-    const instanceGatewaySummary = useMemo(
-      () => summarizeCodexInstanceGateways(instanceGateways),
-      [instanceGateways],
-    );
-  
-    const openCodexApiServicePage = useCallback(() => {
-      setShowLocalAccessModal(false);
-      window.dispatchEvent(
-        new CustomEvent("app-request-navigate", {
-          detail: "codex-api-service",
-        }),
-      );
-    }, []);
-  
-    const openLocalAccessMemberPicker = useCallback(() => {
-      setLocalAccessModalMode("members");
-      setShowLocalAccessModal(true);
-    }, []);
-  
-    const handleHideLocalAccessEntry = useCallback(() => {
-      setShowLocalAccessHideConfirm(true);
-    }, []);
-  
-    const handleRecoverLocalAccessAccounts = useCallback(
-      async (accountIds: string[]) => {
-        if (localAccessHealthActionBusy || accountIds.length === 0) return;
-        setLocalAccessHealthActionBusy(true);
-        try {
-          const nextState =
-            await codexLocalAccessService.recoverCodexLocalAccessAccounts(
-              accountIds,
-            );
-          setLocalAccessState(nextState);
-          setMessage({
-            text: t("codex.localAccess.accountPoolHealth.recoverSuccess", {
-              count: accountIds.length,
-              defaultValue: "已提交 {{count}} 个账号的恢复操作",
-            }),
-          });
-        } catch (error) {
-          console.error("Failed to recover local access accounts:", error);
-          const message = String(error).replace(/^Error:\s*/, "");
-          setMessage({
-            text: t("messages.actionFailed", {
-              action: t(
-                "codex.localAccess.accountPoolHealth.recover",
-                "恢复账号状态",
-              ),
-              error: message,
-            }),
-            tone: "error",
-          });
-          throw new Error(message);
-        } finally {
-          setLocalAccessHealthActionBusy(false);
-        }
-      },
-      [localAccessHealthActionBusy, setMessage, t],
-    );
-  
-    const confirmHideLocalAccessEntry = useCallback(async (reportError: (message: string | null) => void) => {
-      if (localAccessHideSubmitting) return;
-      setLocalAccessHideSubmitting(true);
-      reportError(null);
+    const addToDefaultPool = async (targets: CodexAccount[]) => {
+      if (addingLocalAccessAccountId || !targets.length) return;
+      const members = targets.map(account => serviceAccounts.get(accountServiceSourceId(account))!);
+      setAddingLocalAccessAccountId(targets[0].id);
       try {
-        let projectStateDeferred = false;
-        if (localAccessCollection?.enabled) {
-          const nextState =
-            await codexLocalAccessService.setCodexLocalAccessEnabled(false);
-          setLocalAccessState(nextState);
-          projectStateDeferred = nextState.projectStateDeferred === true;
-        }
-        await invoke("set_codex_local_access_entry_visible", { enabled: false });
-        setLocalAccessEntryVisible(false);
-        if (projectStateDeferred) {
-          reportError(t("codex.sessionManager.repairModal.switchProjectsDeferred"));
-        } else {
-          setShowLocalAccessHideConfirm(false);
-        }
-        window.dispatchEvent(new Event("codex-local-access-state-updated"));
-        window.dispatchEvent(new Event("config-updated"));
-      } catch (error) {
-        console.error("Failed to hide codex local access entry:", error);
-        reportError(String(error).replace(/^Error:\s*/, ""));
-      } finally {
-        setLocalAccessHideSubmitting(false);
-      }
-    }, [
-      localAccessCollection?.enabled,
-      localAccessHideSubmitting,
-      t,
-    ]);
-  
-    useEffect(() => {
-      void reloadLocalAccessState();
-    }, [accounts, reloadLocalAccessState]);
-  
-    const localAccessMemberView = useCodexAccountOverviewMemberView({
-      accounts: localAccessMemberAccounts,
-      groups: codexGroups,
-      currentAccountId: localAccessLaunchCurrent ? null : (currentAccount?.id ?? null),
-    });
-
-    const localAccessModalSelectedIds = useMemo(
-      () => [...(localAccessCollection?.accountIds ?? [])],
-      [localAccessCollection?.accountIds],
-    );
-  
-    const canDirectlyAddLocalAccessAccount = useCallback(
-      (account: CodexAccount) =>
-        localAccessState !== null &&
-        canAddCodexAccountToLocalAccess(
-          account,
-          new Set([...localAccessAccountIdSet, ...(chatGptPlanSourceMemberIds(account.id, planOverview.accounts, localAccessAccountIdSet, accounts).length ? [account.id] : [])]),
-        ),
-      [
-        localAccessAccountIdSet,
-        localAccessState,
-        accounts,
-        planOverview.accounts,
-      ],
-    );
-  
-    const handleAddLocalAccessAccount = useCallback(
-      async (accountId: string) => {
-        if (addingLocalAccessAccountId) return;
-        const source = accounts.find((account) => account.id === accountId);
-        setAddingLocalAccessAccountId(accountId);
-        try {
-          if (source && canChooseCodexServiceAuthorization(source)) {
-            const grants = await listChatGptPlanAccounts();
-            const resumed = await reuseCodexServiceJoin(source, grants, [...localAccessAccountIdSet]);
-            if (resumed.kind === 'joined') {
-              setLocalAccessState(resumed.state);
-              await ensureLocalAccessEntryVisible();
-              window.dispatchEvent(new Event("codex-local-access-state-updated"));
-              setMessage({ text: t("codex.localAccess.saveSuccess", "API 服务集合已更新") });
-              return;
-            }
+        const grants = members.some(canChooseCodexServiceAuthorization) ? await listChatGptPlanAccounts() : [];
+        const { localIds, failures, resumedIds } = await prepareCodexServiceJoins(
+          members, grants, [...localAccessAccountIdSet], applyAccountServiceState,
+        );
+        let joined = resumedIds.length;
+        if (localIds.length) {
+          const { state, skippedAccounts } = await codexLocalAccessService.appendCodexLocalAccessAccounts(localIds);
+          applyAccountServiceState(state);
+          const saved = new Set(state.collection?.accountIds);
+          for (const id of localIds) {
+            if (saved.has(id)) joined++;
+            else failures.push({ accountId: id, error: skippedAccounts.find(item => item.accountId === id)?.reason
+              ?? "账号不符合 API 服务条件，请先核对授权。" });
           }
-          const result =
-            await codexLocalAccessService.appendCodexLocalAccessAccounts([
-              accountId,
-            ]);
-          setLocalAccessState(result.state);
-          const accountAdded = Boolean(
-            result.state.collection?.accountIds.includes(accountId),
-          );
-          if (!accountAdded) {
-            const skipped = result.skippedAccounts?.find(item => item.accountId === accountId);
-            if (skipped && acpRuntimeIssue(skipped.reason)) throw new Error(skipped.reason);
-            throw new Error(
-              t(
-                "codex.localAccess.noEligibleAccountsSelected",
-                "所选账号不在当前环境中，或不符合 API 服务条件。请先在当前环境导入可用 Codex 账号后再添加。",
-              ),
-            );
-          }
-          await ensureLocalAccessEntryVisible();
-          window.dispatchEvent(new Event("codex-local-access-state-updated"));
-          setMessage({
-            text: t("codex.localAccess.saveSuccess", "API 服务集合已更新"),
-          });
-        } catch (error) {
-          console.error("Failed to add account to API service:", error);
+        }
+        if (failures.length) {
+          const { accountId, error } = failures[0];
           const runtime = acpRuntimeIssue(error);
           if (runtime) configureAcpRuntime(runtime);
           const message = String(error).replace(/^Error:\s*/, "");
@@ -1012,93 +743,74 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
             : accountId.startsWith("antigravity-oauth:") ? antigravityMemberError(t, error)
             : accountId.startsWith("workbuddy-oauth:") ? formatAcpCodexError(t, error)
             : message;
-          setMessage({
-            text: t("messages.actionFailed", {
-              action: t("codex.localAccess.entryAction", "添加至 API 服务"),
-              error: detail,
-            }),
-            tone: "error",
-          });
-        } finally {
-          setAddingLocalAccessAccountId(null);
+          setMessage({ text: "加入默认池成功 " + joined + " 个，失败 " + failures.length + " 个。" + detail, tone: "error" });
+        } else {
+          setMessage({ text: "已将 " + joined + " 个账号加入默认池" });
         }
-      },
-      [accounts, addingLocalAccessAccountId, ensureLocalAccessEntryVisible, localAccessAccountIdSet, setMessage, t],
-    );
-  
-    const handleRemoveLocalAccessAccount = useCallback(
-      async (accountId: string) => {
-        if (addingLocalAccessAccountId) return;
-        setAddingLocalAccessAccountId(accountId);
-        try {
-          const nextState =
-            await codexLocalAccessService.removeCodexLocalAccessAccounts(
-              chatGptPlanSourceMemberIds(accountId, planOverview.accounts, localAccessAccountIdSet, accounts),
-            );
-          setLocalAccessState(nextState);
-          window.dispatchEvent(new Event("codex-local-access-state-updated"));
-          setMessage({
-            text: t("codex.localAccess.removeSuccess", "已从 API 服务移除该账号"),
-          });
-        } catch (error) {
-          console.error("Failed to remove account from API service:", error);
-          setMessage({
-            text: t("messages.actionFailed", {
-              action: t("codex.localAccess.removeAction", "移除 API 服务"),
-              error: String(error).replace(/^Error:\s*/, ""),
-            }),
-            tone: "error",
-          });
-        } finally {
-          setAddingLocalAccessAccountId(null);
-        }
-      },
-      [addingLocalAccessAccountId, setMessage, t, planOverview.accounts, localAccessAccountIdSet, accounts],
-    );
-  
-    const renderAddLocalAccessAccountButton = (
-      account: CodexAccount,
-      className: string,
-      iconSize = 14,
-    ) => {
-      if (!canDirectlyAddLocalAccessAccount(account)) return null;
-      const label = t("codex.localAccess.entryAction", "添加至 API 服务");
-      return (
-        <button
-          type="button"
-          className={`${className} codex-official-add-action`}
-          onClick={() => void handleAddLocalAccessAccount(account.id)}
-          disabled={addingLocalAccessAccountId !== null}
-          title={label}
-          aria-label={label}
-        >
-          {addingLocalAccessAccountId === account.id ? (
-            <RefreshCw size={iconSize} className="loading-spinner" />
-          ) : (
-            <Link2 size={iconSize} />
-          )}
-        </button>
-      );
+      } catch (error) {
+        const runtime = acpRuntimeIssue(error);
+        if (runtime) configureAcpRuntime(runtime);
+        setMessage({ text: "加入默认池未完成。" + String(error).replace(/^Error:\s*/, ""), tone: "error" });
+      } finally {
+        window.dispatchEvent(new Event("codex-local-access-state-updated"));
+        setAddingLocalAccessAccountId(null);
+      }
     };
-  
-    const handleSaveLocalAccessAccounts = useCallback(
-      async (accountIds: string[], options: CodexApiServiceMemberOptions) => {
-        setLocalAccessSaving(true);
-        try {
-          const nextState = await saveCodexApiServiceMembers(
-            accountIds, localAccessMemberAccounts, localAccessCollection, options, t,
-          );
-          setLocalAccessState(nextState);
-          if (!nextState.skippedAccounts?.length) {
-            setMessage({ text: t("codex.localAccess.saveSuccess", "API 服务集合已更新") });
-          }
-          return nextState;
-        } finally {
-          setLocalAccessSaving(false);
+
+    const removeFromDefaultPool = async (
+      targets: CodexAccount[], rows?: ReadonlyMap<string, AccountServiceRow> | null, onConfirmed?: () => void,
+    ) => {
+      if (addingLocalAccessAccountId || !targets.length || !localAccessCollection) return;
+      setAddingLocalAccessAccountId(targets[0].id);
+      try {
+        const ids = targets.flatMap(account => {
+          const source = accountServiceSourceId(account);
+          const defaults = localAccessAccountIdSet.has(account.id) && !accountServiceMembership.defaultBySource.has(source)
+            ? [account.id] : defaultServiceRemovalIds(accountServiceMembership, source);
+          return rows ? defaults.filter(id => rows.get(account.id)?.endpoints.includes(id)) : defaults;
+        });
+        if (!ids.length) throw new Error("当前筛选范围内没有可移出的默认池成员。");
+        const removing = new Set(ids);
+        const draftIds = localAccessCollection.accountIds.filter(id => !removing.has(id));
+        const impact = poolImpact(localAccessCollection, ids, { action: 'remove', draftIds });
+        const retained = impact.keys.some(key => key.namedRetained || key.directRetained || key.independent)
+          || localAccessCollection.accountPools?.some(pool => pool.accountIds.some(id => removing.has(id)));
+        const empty = impact.keys.filter(key => key.empty).length;
+        const summary = (values: string[]) => values.slice(0, 3).map(maskAccountText).join("、")
+          + (values.length > 3 ? " 等 " + values.length + " 项" : "");
+        const affectedKeys = impact.keys.map(key => key.label);
+        const models = [...new Set([...impact.keys.flatMap(key => key.models), ...impact.imageModels])];
+        const confirmed = await confirmDialog([
+          "移出账号 · " + summary(targets.map(account => resolvePresentation(account).displayName)),
+          affectedKeys.length > 0 && "涉及 Key · " + summary(affectedKeys),
+          models.length > 0 && "模型范围 · " + summary(models),
+          "本机账号会保留。默认池、关联 Key 的普通成员列表和图片转发将移除对应成员。",
+          retained && "独立命名池、专用模型路由和独立启动授权仍保留，该账号可能继续接收请求。",
+          empty && "有 " + empty + " 个 Key 的普通范围将没有可调度成员。",
+          "如只需临时停用，请选择「暂停调度」。",
+        ].filter(Boolean).join("\n"), {
+          title: "将 " + targets.length + " 个账号移出默认池？", okLabel: "移出默认池", cancelLabel: "取消", kind: "warning",
+        });
+        if (!confirmed) return;
+        onConfirmed?.();
+        const nextState = await codexLocalAccessService.removeCodexLocalAccessAccounts(ids);
+        applyAccountServiceState(nextState);
+        if (ids.some(id => nextState.collection?.accountIds.includes(id))) {
+          throw new Error("默认池仍有未移出的成员，请刷新后重试。");
         }
-      },
-      [localAccessMemberAccounts, localAccessCollection, setLocalAccessSaving, setLocalAccessState, setMessage, t],
-    );
+        window.dispatchEvent(new Event("codex-local-access-state-updated"));
+        setMessage({ text: "已移出默认池，本机账号保留。" + (retained ? "独立授权仍保留。" : "") });
+      } catch (error) {
+        await reloadLocalAccessState();
+        setMessage({ text: "移出默认池未完成。" + String(error).replace(/^Error:\s*/, ""), tone: "error" });
+      } finally {
+        setAddingLocalAccessAccountId(null);
+      }
+    };
+
+    const defaultPoolActions = {
+      busy: addingLocalAccessAccountId !== null, canAdd: canJoinDefaultPool, add: addToDefaultPool, remove: removeFromDefaultPool,
+    };
 
     const tierCounts = useMemo(() => {
       const counts = createCodexPlanFilterCounts(overviewAccounts.length);
@@ -1434,218 +1146,10 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
       t,
     ]);
   
-    const handleRotateLocalAccessApiKey = useCallback(async () => {
-      setLocalAccessSaving(true);
-      try {
-        const nextState =
-          await codexLocalAccessService.rotateCodexLocalAccessApiKey();
-        setLocalAccessState(nextState);
-        setMessage({
-          text: t("codex.localAccess.rotateSuccess", "API 服务密钥已重置"),
-        });
-        return nextState;
-      } catch (error) {
-        console.error("Failed to rotate local access api key:", error);
-        throw new Error(String(error).replace(/^Error:\s*/, ""));
-      } finally {
-        setLocalAccessSaving(false);
-      }
-    }, [setMessage, t]);
-  
-    const handleClearLocalAccessStats = useCallback(async () => {
-      setLocalAccessSaving(true);
-      try {
-        const nextState =
-          await codexLocalAccessService.clearCodexLocalAccessStats();
-        setLocalAccessState(nextState);
-        setMessage({
-          text: t("codex.localAccess.clearStatsSuccess", "API 服务统计已清空"),
-        });
-        return nextState;
-      } catch (error) {
-        console.error("Failed to clear local access stats:", error);
-        throw new Error(String(error).replace(/^Error:\s*/, ""));
-      } finally {
-        setLocalAccessSaving(false);
-      }
-    }, [setMessage, t]);
-  
-    const handleRestartLocalAccessSidecar = useCallback(async () => {
-      setLocalAccessSidecarRestarting(true);
-      try {
-        const nextState =
-          await codexLocalAccessService.restartCodexLocalAccessSidecar();
-        setLocalAccessState(nextState);
-        setMessage({
-          text: t("codex.localAccess.restartSuccess", "API 服务 Sidecar 已重启"),
-        });
-        return nextState;
-      } catch (error) {
-        console.error("Failed to restart local access sidecar:", error);
-        throw new Error(String(error).replace(/^Error:\s*/, ""));
-      } finally {
-        setLocalAccessSidecarRestarting(false);
-      }
-    }, [setMessage, t]);
-  
-    const handleUpdateLocalAccessPort = useCallback(
-      async (port: number) => {
-        setLocalAccessSaving(true);
-        try {
-          const nextState =
-            await codexLocalAccessService.updateCodexLocalAccessPort(port);
-          setLocalAccessState(nextState);
-          setMessage({
-            text: t("codex.localAccess.portSaveSuccess", "API 服务端口已更新"),
-          });
-          return nextState;
-        } catch (error) {
-          console.error("Failed to update local access port:", error);
-          throw new Error(String(error).replace(/^Error:\s*/, ""));
-        } finally {
-          setLocalAccessSaving(false);
-        }
-      },
-      [setMessage, t],
-    );
-  
-    const handleUpdateLocalAccessRoutingStrategy = useCallback(
-      async (strategy: CodexLocalAccessRoutingStrategy) => {
-        setLocalAccessSaving(true);
-        try {
-          const nextState =
-            await codexLocalAccessService.updateCodexLocalAccessRoutingStrategy(
-              strategy,
-            );
-          setLocalAccessState(nextState);
-          setMessage({
-            text: t(
-              "codex.localAccess.routingSaveSuccess",
-              "API 服务调度策略已更新",
-            ),
-          });
-          return nextState;
-        } catch (error) {
-          console.error("Failed to update local access routing strategy:", error);
-          throw new Error(String(error).replace(/^Error:\s*/, ""));
-        } finally {
-          setLocalAccessSaving(false);
-        }
-      },
-      [setMessage, t],
-    );
-  
-    const handleUpdateLocalAccessCustomRouting = useCallback(
-      async (rules: CodexLocalAccessCustomRoutingRule[]) => {
-        setLocalAccessSaving(true);
-        try {
-          const nextState =
-            await codexLocalAccessService.updateCodexLocalAccessCustomRouting(
-              rules,
-            );
-          setLocalAccessState(nextState);
-          setMessage({
-            text: t(
-              "codex.localAccess.customRoutingSaveSuccess",
-              "API 服务自定义调度已更新",
-            ),
-          });
-          return nextState;
-        } catch (error) {
-          console.error("Failed to update local access custom routing:", error);
-          throw new Error(String(error).replace(/^Error:\s*/, ""));
-        } finally {
-          setLocalAccessSaving(false);
-        }
-      },
-      [setMessage, t],
-    );
-  
-    const handleUpdateLocalAccessUpstreamProxyConfig = useCallback(
-      async (upstreamProxyUrl: string | null) => {
-        setLocalAccessSaving(true);
-        try {
-          const nextState =
-            await codexLocalAccessService.updateCodexLocalAccessUpstreamProxyConfig(
-              upstreamProxyUrl,
-            );
-          setLocalAccessState(nextState);
-          setMessage({
-            text: t(
-              "codex.localAccess.upstreamProxySaveSuccess",
-              "API 代理地址已更新",
-            ),
-          });
-          return nextState;
-        } catch (error) {
-          console.error(
-            "Failed to update local access upstream proxy config:",
-            error,
-          );
-          throw new Error(String(error).replace(/^Error:\s*/, ""));
-        } finally {
-          setLocalAccessSaving(false);
-        }
-      },
-      [setMessage, t],
-    );
-  
-    const handleUpdateLocalAccessAccessScope = useCallback(
-      async (accessScope: CodexLocalAccessScope) => {
-        setLocalAccessSaving(true);
-        try {
-          const nextState =
-            await codexLocalAccessService.updateCodexLocalAccessAccessScope(
-              accessScope,
-            );
-          setLocalAccessState(nextState);
-          setMessage({
-            text: t(
-              "codex.localAccess.accessScopeSaveSuccess",
-              "API 服务访问范围已更新",
-            ),
-          });
-          return nextState;
-        } catch (error) {
-          console.error("Failed to update local access scope:", error);
-          throw new Error(String(error).replace(/^Error:\s*/, ""));
-        } finally {
-          setLocalAccessSaving(false);
-        }
-      },
-      [setMessage, t],
-    );
-  
-    const handleToggleLocalAccessEnabled = useCallback(async () => {
-      if (!localAccessCollection) return false;
-      setLocalAccessSaving(true);
-      try {
-        const nextState =
-          await codexLocalAccessService.setCodexLocalAccessEnabled(
-            !localAccessCollection.enabled,
-          );
-        setLocalAccessState(nextState);
-          if (nextState.projectStateDeferred) {
-            throw new Error(t("codex.sessionManager.repairModal.switchProjectsDeferred"));
-          }
-        setMessage({
-          text: nextState.collection?.enabled
-            ? t("codex.localAccess.enabledSuccess", "API 服务已启用")
-            : t("codex.localAccess.disabledSuccess", "API 服务已停用"),
-        });
-        return nextState;
-      } catch (error) {
-        console.error("Failed to toggle local access service:", error);
-        throw new Error(String(error).replace(/^Error:\s*/, ""));
-      } finally {
-        setLocalAccessSaving(false);
-      }
-    }, [localAccessCollection, setMessage, t]);
-  
     const handleActivateLocalAccess = useCallback(
-      async (options?: {
-        showSuccessMessage?: boolean;
-        instanceId?: string | null;
+      async (options: {
+        instanceId: string;
+        launchAfterSwitch: boolean;
         saveAfterConfirmation?: () => Promise<boolean>;
       }) => {
         if (!localAccessCollection) {
@@ -1657,7 +1161,7 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
           const confirmedEnableAndSwitch = await confirmDialog(
             t(
               "codex.localAccess.enableBeforeActivateMessage",
-              "API 服务当前未启用，需要先启用服务。是否启用并切号？",
+              "API 服务当前未启用，是否启用后继续？",
             ),
             {
               title: t(
@@ -1667,83 +1171,39 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
               kind: "warning",
               okLabel: t(
                 "codex.localAccess.enableAndActivateAction",
-                "启用并切号",
+                "启用并继续",
               ),
               cancelLabel: t("common.cancel", "取消"),
             },
           );
           if (!confirmedEnableAndSwitch) return;
         }
-        if (options?.saveAfterConfirmation && !await options.saveAfterConfirmation()) return;
-        const flowStartedAt = performance.now();
-        console.info("[Codex API Service Switch][UI] button loading started");
-        setLocalAccessStarting(true);
-        try {
-          const nextState =
-            await codexLocalAccessService.activateCodexLocalAccess(
-              options?.instanceId,
-            );
-          setLocalAccessState(nextState);
-          if (!options?.instanceId || options.instanceId === DEFAULT_CODEX_INSTANCE_ID) {
-            await fetchCurrentAccount();
-            setLocalAccessLaunchCurrent(true);
-          }
-          if (!nextState.terminalLaunchError && !nextState.projectStateDeferred && (options?.showSuccessMessage ?? true)) {
-            setMessage({
-              text: t("codex.localAccess.activateSuccess", "已切换到 API 服务"),
-            });
-          }
-          return nextState;
-        } catch (error) {
-          throw new Error(String(error).replace(/^Error:\s*/, ""));
-        } finally {
-          setLocalAccessStarting(false);
-          console.info("[Codex API Service Switch][UI] button loading finished", {
-            elapsedMs: Math.round(performance.now() - flowStartedAt),
-          });
+        if (options.saveAfterConfirmation && !await options.saveAfterConfirmation()) return;
+        const nextState = await codexLocalAccessService.activateCodexLocalAccess(
+          options.instanceId,
+          options.launchAfterSwitch,
+        );
+        setLocalAccessState(nextState);
+        notifyApiLaunchResult(nextState);
+        if (options.instanceId === DEFAULT_CODEX_INSTANCE_ID) {
+          await fetchCurrentAccount();
+          setLocalAccessLaunchCurrent(true);
         }
+        return nextState;
       },
-      [
-        fetchCurrentAccount,
-        localAccessCollection,
-        setMessage,
-        t,
-      ],
+      [fetchCurrentAccount, localAccessCollection, setLocalAccessLaunchCurrent, setLocalAccessState, t],
     );
-  
-    const handleQuickToggleLocalAccessEnabled = useCallback(async () => {
-      try {
-        await handleToggleLocalAccessEnabled();
-      } catch (error) {
-        if (isCodexLaunchCancelled(error)) return;
-        if (
-          presentWindowsOperationError({
-            error,
-            operation: "start_sidecar",
-            summary: t("codex.localAccess.toggleService", "切换 API 服务"),
-            retry: async () => {
-              await handleToggleLocalAccessEnabled();
-            },
-          })
-        ) {
-          return;
-        }
-        setMessage({
-          text: t("messages.actionFailed", {
-            action: t("codex.localAccess.toggleService", "切换 API 服务"),
-            error: String(error).replace(/^Error:\s*/, ""),
-          }),
-          tone: "error",
-        });
-      }
-    }, [handleToggleLocalAccessEnabled, setMessage, t]);
-  
+
     const handleExecuteLocalAccessLaunchPreview =
-      useCallback(async (_start: boolean, options?: CodexLaunchPreviewLaunchOptions): Promise<boolean | { projectStateDeferred: true }> => {
+      useCallback(async (launchAfterSwitch: boolean, options?: CodexLaunchPreviewLaunchOptions): Promise<boolean | { projectStateDeferred: true }> => {
         const activateSelectedTarget = async (saveAfterConfirmation?: () => Promise<boolean>) => {
           // The backend only commits the binding after activation succeeds.
           // A declined enable prompt must leave the previous instance untouched.
-          const state = await handleActivateLocalAccess({ instanceId: launchPreviewInstanceId, saveAfterConfirmation });
+          const state = await handleActivateLocalAccess({
+            instanceId: launchPreviewInstanceId,
+            launchAfterSwitch,
+            saveAfterConfirmation,
+          });
           if (state) {
             persistCodexLaunchPreviewLastInstanceId(
               CODEX_LAUNCH_PREVIEW_API_SERVICE_CARD_KEY,
@@ -1759,6 +1219,7 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
         } catch (error) {
           void codexInstanceStore.fetchInstances();
           if (isCodexLaunchUnconfirmed(error)) {
+            notifyApiLaunchResult("unconfirmed");
             setLocalAccessLaunchPreviewOpen(false);
             void reloadLocalAccessState();
             return false;
@@ -1767,7 +1228,7 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
             presentWindowsOperationError({
               error,
               operation: "start_sidecar",
-              summary: t("codex.localAccess.activateAction", "启动 API 服务"),
+              summary: t(launchAfterSwitch ? "codex.apiService.useInCodex" : "codex.launchPreview.switchOnly"),
               retry: async () => {
                 const next = await activateSelectedTarget();
                 if (next?.terminalLaunchError) {
@@ -1798,118 +1259,20 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
         t,
       ]);
   
-    const handleQuickRefreshLocalAccessQuota = useCallback(async () => {
-      if (!localAccessCollection || localAccessRefreshing) return;
-      setLocalAccessRefreshing(true);
-      try {
-        const paused = new Set(localAccessCollection.pausedAccountIds ?? []);
-        const { success: successCount, total } = await refreshCodexApiServiceQuotas(
-          localAccessCollection.accountIds.filter(id => !paused.has(id)), accounts, {
-            codex: async (ids) => {
-              const count = await codexService.refreshCodexQuotasBatch(ids);
-              await fetchAccounts();
-              await fetchCurrentAccount();
-              return count;
-            },
-            antigravity: useAccountStore.getState().refreshQuota,
-            workbuddy: refreshWorkbuddyToken,
-            reloadWorkbuddy: async () => {
-              await useWorkbuddyAccountStore.getState().fetchAccounts();
-              const error = useWorkbuddyAccountStore.getState().error;
-              if (error) throw new Error(error);
-            },
-          },
-        );
-        if (!total) {
-          setMessage({
-            text: t("codex.refreshFailed", { error: t("common.shared.quota.noData") }),
-            tone: "error",
-          });
-          return;
-        }
-        if (successCount === total) {
-          setMessage({
-            text: t("codex.refreshAllSuccess", { count: successCount }),
-          });
-          return;
-        }
-  
-        if (successCount > 0) {
-          setMessage({
-            text: t("codex.refreshAllPartialFailed", {
-              success: successCount,
-              total,
-            }),
-            tone: "error",
-          });
-          return;
-        }
-  
-        setMessage({
-          text: t("codex.refreshFailed", {
-            error: t("common.shared.quota.queryFailed", "配额查询失败"),
-          }),
-          tone: "error",
-        });
-      } catch (error) {
-        setMessage({
-          text: t("codex.refreshFailed", {
-            error:
-              String(error ?? "").replace(/^Error:\s*/, "") ||
-              t("common.shared.quota.queryFailed", "配额查询失败"),
-          }),
-          tone: "error",
-        });
-      } finally {
-        setLocalAccessRefreshing(false);
-      }
-    }, [
-      accounts,
-      fetchAccounts,
-      fetchCurrentAccount,
-      localAccessCollection,
-      localAccessRefreshing,
-      setMessage,
-      t,
-    ]);
   return {
     accountIdLabel,
     activeGroup,
-    canDirectlyAddLocalAccessAccount,
     codexAccountSortOptions,
     codexOverviewGroupFilterOptions,
     confirmDeleteGroup,
-    confirmHideLocalAccessEntry,
     groupQuickAddGroup,
-    handleAddLocalAccessAccount,
-    handleClearLocalAccessStats,
-    handleCopyLocalAccessValue,
     handleEnterGroup,
     handleExecuteLocalAccessLaunchPreview,
-    handleHideLocalAccessEntry,
-    openLocalAccessPortRecovery,
-    portRecoveryDialog,
-    localAccessPortKilling,
     handleLeaveGroup,
-    handleLocalAccessAddressKindChange,
     handleQuickAddAccountsToGroup,
-    handleQuickRefreshLocalAccessQuota,
-    handleQuickToggleLocalAccessEnabled,
-    handleRecoverLocalAccessAccounts,
     handleRemoveFromGroup,
-    handleRemoveLocalAccessAccount,
     handleRemoveSingleFromGroup,
-    handleRestartLocalAccessSidecar,
-    handleRotateLocalAccessApiKey,
-    handleSaveLocalAccessAccounts,
-    handleToggleLocalAccessEnabled,
-    handleUpdateLocalAccessAccessScope,
-    handleUpdateLocalAccessCustomRouting,
-    handleUpdateLocalAccessPort,
-    handleUpdateLocalAccessRoutingStrategy,
-    handleUpdateLocalAccessUpstreamProxyConfig,
     isAbnormalAccount,
-    instanceGatewaySummary,
     instanceGateways,
     instanceGatewaysError,
     instanceGatewaysLoading,
@@ -1919,21 +1282,8 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
     refreshInstanceGateways,
     stopInstanceGateway,
     restartInstanceGateway,
+    accountServiceMembership,
     localAccessAccountIdSet,
-    localAccessAccountPoolHealthHasIssue,
-    localAccessAccountPoolHealthSummary,
-    localAccessAddressOptions,
-    localAccessBusy,
-    localAccessMemberAccounts,
-    localAccessHealthAccounts,
-    localAccessUnconfirmedAccountIds,
-    localAccessMemberView,
-    localAccessModalSelectedIds,
-    localAccessQuotaHiddenCount,
-    localAccessQuotaPoolLabels,
-    localAccessQuotaPoolSummary,
-    localAccessQuotaPreviewItems,
-    localAccessScopeLabel,
     oauthBindingAvailableTags,
     oauthBindingFilteredAccounts,
     oauthBindingFilters,
@@ -1941,13 +1291,13 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
     oauthBindingTierCounts,
     oauthBindingTierFilterOptions,
     setOauthBindingFilters,
-    openCodexApiServicePage,
-    openLocalAccessMemberPicker,
-    openLocalAccessPanel,
+    defaultPoolActions,
+    healthAccounts,
+    serviceEndpoints: memberAccounts,
+    hasAcpMembers,
     openQuotaErrorDetail,
     overviewAccounts,
     planOverview,
-    renderAddLocalAccessAccountButton,
     renderQuotaErrorDetailModal,
     renderQuotaErrorInline,
     requestDeleteGroup,

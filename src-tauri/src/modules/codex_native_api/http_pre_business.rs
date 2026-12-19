@@ -21,6 +21,7 @@ pub(super) async fn recover(
             let wait = previous_wait.max(super::super::events::retry_after_event(event));
             super::super::quota_exhaustion::record(state, tracker, &prepared.route, code, 429, wait, deadline).await?;
         }
+        tracker.observe_pool_event(event, previous_wait);
         if super::super::overload::event(event) { tracker.observe_overload(); }
         if !fence.active() { tracker.overload.recovered(); }
         let overloaded = ["/error/code", "/response/error/code", "/code"].iter()

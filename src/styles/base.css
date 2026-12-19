@@ -252,7 +252,7 @@ html[data-theme="dark"] body {
   html[data-reduced-motion="true"],
   html[data-reduced-motion="true"]::before,
   html[data-reduced-motion="true"]::after,
-  html[data-reduced-motion="true"] *:not(:is(.loading-spinner, .spin, .spin svg, .icon-spin, .floating-card-spin, .animate-spin, .chatgpt-plan-spin, .codex-official-spin, .official-auth-spin, .pelican-spinner, .codex-proxy-latency-spinner)),
+  html[data-reduced-motion="true"] *:not(:is(.loading-spinner, .spin, .spin svg, .icon-spin, .floating-card-spin, .animate-spin, .chatgpt-plan-spin, .codex-official-spin, .official-auth-spin, .codex-proxy-latency-spinner)),
   html[data-reduced-motion="true"] *::before,
   html[data-reduced-motion="true"] *::after {
     animation: none !important;

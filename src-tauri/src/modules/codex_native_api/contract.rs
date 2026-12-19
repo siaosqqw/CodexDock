@@ -140,6 +140,21 @@ impl ExecutionPolicy {
     }
 }
 
+/// A generation-bound admission for one selected API account.
+pub trait OverloadGuard: Send + Sync {
+    /// Some means the pool owns this rejection and ordinary backoff must be skipped.
+    fn reject(&self, reason: &'static str, retry_after: Option<Duration>) -> Option<Duration>;
+    fn finish(&self, status: u16, success: bool);
+    fn is_trial(&self) -> bool { false }
+}
+
+/// A connected WebSocket uses the original policy independently of HTTP pool churn.
+#[derive(Clone)]
+pub struct TransportIdentity {
+    pub policy: String,
+    pub pool: String,
+}
+
 #[derive(Clone)]
 pub struct Route {
     /// Local observation only, never a routing instruction or a wire header.
@@ -152,7 +167,7 @@ pub struct Route {
     /// Stable installation identity; independent of continuation ownership.
     pub installation_profile: Option<crate::modules::codex_api_identity::InstallationProfile>,
     /// Opaque configuration/credential digest and client generation. Never sent upstream.
-    pub transport_identity: Option<String>,
+    pub transport_identity: Option<TransportIdentity>,
     /// SIWC authorization epoch used for this attempt; internal only.
     pub official_authorization_revision: Option<String>,
     pub official_registration_id: Option<String>,
@@ -180,6 +195,7 @@ pub struct Route {
     pub default_service_tier: Option<RouteServiceTier>,
     /// Held until the request or stream actually ends.
     pub permit: Option<Arc<dyn Send + Sync>>,
+    pub overload: Option<Arc<dyn OverloadGuard>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -190,6 +206,25 @@ pub enum RouteServiceTier {
 }
 
 impl Route {
+    pub(super) fn websocket_policy(&self) -> Option<&str> {
+        self.transport_identity.as_ref().map(|identity| identity.policy.as_str())
+    }
+
+    pub(super) fn transport_pool(&self) -> Option<&str> {
+        self.transport_identity.as_ref().map(|identity| identity.pool.as_str())
+    }
+
+    /// Called only for a real upstream 401, before starting this attempt's refresh.
+    pub(crate) fn authorization_rejected(&self, refreshed: bool, code: Option<&str>) -> bool {
+        if self.chatgpt_plan || self.headers.contains_key("x-xai-token-auth") {
+            return false;
+        }
+        if self.chatgpt {
+            return refreshed;
+        }
+        matches!(code, Some("invalid_api_key" | "invalid_token" | "token_revoked" | "token_invalidated"))
+    }
+
     pub(super) fn uses_codex_session_mapping(&self) -> bool {
         self.chatgpt && !self.chatgpt_plan
     }
@@ -253,8 +288,26 @@ pub(crate) struct OwnerQuotaRejection {
     pub backup_available: bool,
 }
 
+/// Mutually exclusive counts from a failed route selection, scoped to this
+/// caller and model. Never record credentials, labels or candidate identities.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteAvailability {
+    pub eligible: u32,
+    pub quota: u32,
+    pub overloaded: u32,
+    pub unauthorized: u32,
+    pub paused: u32,
+    pub cooling: u32,
+    pub attempted: u32,
+    pub available: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_at_ms: Option<i64>,
+}
+
 #[derive(Clone, Debug)]
 pub struct ServiceError {
+    pub(crate) availability: Option<Box<RouteAvailability>>,
     pub status: u16,
     pub code: &'static str,
     pub message: String,
@@ -304,7 +357,13 @@ impl ServiceError {
             upstream_not_sent: false,
             local_rejected_account_id: None,
             owner_quota: None,
+            availability: None,
         }
+    }
+
+    pub fn with_availability(mut self, availability: RouteAvailability) -> Self {
+        self.availability = Some(Box::new(availability));
+        self
     }
 
     pub fn with_retry_after(mut self, delay: Option<Duration>) -> Self {
@@ -498,6 +557,22 @@ pub trait Host: Send + Sync + 'static {
     fn payload_logging_enabled(&self) -> BoxFuture<'_, bool> {
         Box::pin(async { false })
     }
+    /// True only if full client input could use an authorized, ready replacement.
+    fn quota_backup_available<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _request: &'a RouteRequest,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
+    /// Check the complete ACL without selecting a route or spending a trial.
+    fn overload_pool_exhausted<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _request: &'a RouteRequest,
+    ) -> BoxFuture<'a, Option<ServiceError>> {
+        Box::pin(async { None })
+    }
     fn overload_attempt(&self, _request_id: &str, _attempt: &super::diagnostics::DiagnosticAttempt) {}
     fn overload_outcome(&self, _request_id: &str, _outcome: &str, _account_id: Option<&str>) {}
     fn diagnostic(&self, _context: super::diagnostics::DiagnosticContext) -> BoxFuture<'_, ()> {
@@ -573,6 +648,8 @@ pub trait Host: Send + Sync + 'static {
             message,
         )
     }
+    fn route_auth_rejected(&self, _route: &Route) {}
+
     fn route_quota_exhausted<'a>(
         &'a self, route: &'a Route, status: u16, retry_after: Option<Duration>,
     ) -> BoxFuture<'a, ()> {

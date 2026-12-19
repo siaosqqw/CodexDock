@@ -384,8 +384,14 @@ fn find_codex_process_exe() -> Option<std::path::PathBuf> {
 
 #[cfg(target_os = "macos")]
 fn is_codex_macos_main_process_command_line(lower_cmdline: &str) -> bool {
-    lower_cmdline.contains("chatgpt.app/contents/macos/chatgpt")
-        || lower_cmdline.contains("codex.app/contents/macos/codex")
+    let path = lower_cmdline.trim_start_matches('"');
+    let exe = path.split_once(".app/contents/macos/");
+    exe.is_some_and(|(bundle, args)| {
+        if !bundle.starts_with('/') || bundle.contains(" /") { return false; }
+        let app = bundle.rsplit('/').next().unwrap_or(bundle);
+        let bin = args.split_whitespace().next().unwrap_or("").trim_end_matches('"');
+        matches!((app, bin), ("chatgpt" | "codex", "chatgpt") | ("codex", "codex"))
+    })
 }
 
 #[cfg(target_os = "macos")]

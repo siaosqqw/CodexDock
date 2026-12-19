@@ -43,10 +43,14 @@ fn remote_query_bounds(
     Ok((start, end))
 }
 
-fn remote_public_usage(row: &rusqlite::Row<'_>, offset: usize) -> Result<Value, SqliteError> {
+fn remote_public_usage(
+    row: &rusqlite::Row<'_>,
+    offset: usize,
+    native_canceled: i64,
+) -> Result<Value, SqliteError> {
     Ok(json!({
         "requestCount":row.get::<_,i64>(offset)?,"successCount":row.get::<_,i64>(offset+1)?,
-        "canceledCount":row.get::<_,i64>(offset+2)?,"imageRequestCount":row.get::<_,i64>(offset+3)?,
+        "canceledCount":row.get::<_,i64>(offset+2)? + native_canceled,"imageRequestCount":row.get::<_,i64>(offset+3)?,
         "totalLatencyMs":row.get::<_,i64>(offset+4)?,"inputTokens":row.get::<_,i64>(offset+5)?,
         "outputTokens":row.get::<_,i64>(offset+6)?,"totalTokens":row.get::<_,i64>(offset+7)?,
         "cachedTokens":row.get::<_,i64>(offset+8)?,"estimatedCostUsd":row.get::<_,f64>(offset+9)?,
@@ -91,6 +95,29 @@ fn query_remote_key_stats_projection(
     } else {
         24 * REMOTE_HOUR
     };
+    // Keep the v2 triggers and backfill formula identical across rollback.
+    // Only supplement rows in the current generation, never a frozen snapshot.
+    let mut native_canceled = HashMap::<i64, i64>::new();
+    if !previous {
+        let mut query = conn
+            .prepare_cached(
+                "SELECT (timestamp/?4)*?4 AS bucket, COUNT(*) FROM request_logs
+                 WHERE api_key_id=?1 AND timestamp>=?2 AND timestamp<?3
+                   AND error_category IN ('client_cancelled','client_disconnected','client_interrupted')
+                   AND (id <= (SELECT cursor FROM cockpit_key_analytics_state WHERE id=1)
+                     OR id > (SELECT high_water FROM cockpit_key_analytics_state WHERE id=1))
+                 GROUP BY bucket",
+            )
+            .map_err(|e| e.to_string())?;
+        native_canceled = query
+            .query_map(params![key, start, end, interval], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+    }
+    let total_native_canceled = native_canceled.values().sum();
     let fields = remote_aggregate_columns("NEW");
     let sums = fields
         .iter()
@@ -101,7 +128,7 @@ fn query_remote_key_stats_projection(
         .query_row(
             &format!("SELECT {sums} FROM {source} key_id=?1 AND bucket>=?2 AND bucket<?3"),
             params![key, start, end],
-            |r| remote_public_usage(r, 0),
+            |r| remote_public_usage(r, 0, total_native_canceled),
         )
         .map_err(|e| e.to_string())?;
     let mut statement = conn
@@ -112,14 +139,16 @@ fn query_remote_key_stats_projection(
         .map_err(|e| e.to_string())?;
     let rows = statement
         .query_map(params![key, start, end, interval], |r| {
-            Ok((r.get::<_, i64>(0)?, remote_public_usage(r, 1)?))
+            let bucket = r.get::<_, i64>(0)?;
+            let canceled = native_canceled.get(&bucket).copied().unwrap_or(0);
+            Ok((bucket, remote_public_usage(r, 1, canceled)?))
         })
         .map_err(|e| e.to_string())?
         .collect::<Result<HashMap<_, _>, _>>()
         .map_err(|e| e.to_string())?;
     let empty = conn
         .query_row("SELECT 0,0,0,0,0,0,0,0,0,0.0,0,0,0", [], |r| {
-            remote_public_usage(r, 0)
+            remote_public_usage(r, 0, 0)
         })
         .map_err(|e| e.to_string())?;
     let mut trend = Vec::new();
@@ -226,7 +255,8 @@ fn query_remote_key_requests(
         let category:String=r.get(7)?;
         // Error codes are chosen here; no upstream text reaches the caller.
         let outcome=if success {"success"} else {match category.as_str() {
-            "client_canceled"=>"canceled", "stream_incomplete"=>"incomplete",
+            code if is_client_canceled_error_category(code) => "canceled",
+            "stream_incomplete"=>"incomplete",
             "timeout"|"upstream_timeout"|"request_timeout"=>"timeout", _=>"failed",
         }};
         Ok(json!({"id":r.get::<_,i64>(0)?,"timestamp":r.get::<_,i64>(1)?,"requestId":r.get::<_,String>(2)?,

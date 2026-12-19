@@ -170,49 +170,61 @@
         }
     }
 
+    // Also invalidate on explicit tray refresh (e.g. a mode change or re-created icon).
+    static LAST_SERVICE_STATUS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+    fn service_status(value_text: String) -> MenuBarStatus {
+        MenuBarStatus { account_prefix: "API".into(), value_text, remaining_percent: None }
+    }
+
+    pub(crate) fn start_service_status_refresh(app: AppHandle) {
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                if !modules::config::menu_bar_shows_service() {
+                    LAST_SERVICE_STATUS.lock().unwrap().take();
+                    continue;
+                }
+                let Some(text) = modules::codex_local_access::gateway_status_text() else { continue };
+                if LAST_SERVICE_STATUS.lock().unwrap().as_ref() == Some(&text) { continue; }
+                if let Err(error) = apply_status_item(&app, Some(service_status(text)), true) {
+                    modules::logger::log_warn(&format!("[Tray] 更新 API 状态失败: {error}"));
+                }
+            }
+        });
+    }
+
     fn build_menu_bar_status() -> Option<MenuBarStatus> {
         let config = modules::config::get_user_config();
         if !config.show_tray_icon || !config.menu_bar_quota_enabled {
             return None;
         }
 
-        let quota_source = config.menu_bar_quota_platform.trim();
-        let claude_cli = quota_source == modules::config::MENU_BAR_QUOTA_CLAUDE_CLI;
-        let platform = if claude_cli {
-            PlatformId::Claude
-        } else {
-            PlatformId::from_str(quota_source).unwrap_or(PlatformId::Codex)
-        };
+        if config.menu_bar_quota_layout == "service" {
+            return Some(service_status(modules::codex_local_access::gateway_status_text()
+                .unwrap_or_else(|| "更新中".into())));
+        }
         let show_prefix = config.menu_bar_show_account_prefix;
         let lang = normalize_lang(&config.language);
 
-        // Codex：当前为 API 服务时，固定展示「API + 池剩余额度」，不回落到普通账号卡片。
-        if matches!(platform, PlatformId::Codex) && is_codex_api_service_current() {
+        if is_codex_api_service_current() {
             return Some(build_codex_api_service_menu_bar_status(&lang));
         }
 
-        // Codex：当前为 API Key 账号时，展示「API + 供应商剩余额度」。
-        if matches!(platform, PlatformId::Codex) {
-            if let Some(account) = modules::codex_account::get_current_account() {
-                if account.is_api_key_auth() {
-                    return Some(build_codex_api_key_menu_bar_status(&lang, &account));
-                }
+        if let Some(account) = modules::codex_account::get_current_account() {
+            if account.is_api_key_auth() {
+                return Some(build_codex_api_key_menu_bar_status(&lang, &account));
             }
         }
-
-        let (cards, current_account_id, _) = if claude_cli {
-            build_claude_cards(&lang, false)
-        } else {
-            build_platform_cards(platform, &lang)
-        };
+        let (cards, current_account_id, _) = build_codex_cards(&lang);
         let card = current_account_id
             .as_deref()
             .and_then(|id| cards.iter().find(|card| card.id == id))
             .or_else(|| cards.first());
 
         let remaining_percent = card.and_then(|card| card.remaining_percent);
-        let value_text = match (platform, card) {
-            (PlatformId::Codex, Some(card)) => codex_menu_bar_value(
+        let value_text = match card {
+            Some(card) => codex_menu_bar_value(
                 &lang,
                 card.quota_rows
                     .iter()
@@ -234,7 +246,10 @@
     }
 
     pub(crate) fn update_status_item<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-        let status = build_menu_bar_status();
+        apply_status_item(app, build_menu_bar_status(), false)
+    }
+
+    fn apply_status_item<R: Runtime>(app: &AppHandle<R>, status: Option<MenuBarStatus>, refresh: bool) -> Result<(), String> {
         let enabled = status.is_some();
         let stacked = modules::config::get_user_config().menu_bar_quota_layout == "stacked";
         let account_prefix_raw = status
@@ -266,6 +281,7 @@
 
         app.clone()
             .run_on_main_thread(move || {
+                if refresh && !modules::config::menu_bar_shows_service() { return; }
                 if !modules::config::get_user_config().show_tray_icon {
                     return;
                 }
@@ -275,6 +291,8 @@
 
                 if let Err(err) = tray.set_title(Some(plain_title)) {
                     modules::logger::log_warn(&format!("[Tray] 同步菜单栏额度标题失败: {}", err));
+                } else {
+                    *LAST_SERVICE_STATUS.lock().unwrap() = refresh.then_some(value_text_raw);
                 }
 
                 let status_item_ptr = tray
@@ -512,12 +530,8 @@
                 &[],
             ),
             refresh: modules::i18n::translate(lang, "common.refresh", &[]),
-            open_cockpit_tools: modules::i18n::translate(
-                lang,
-                "floatingCard.actions.openCockpitTools",
-                &[],
-            ),
-            open_details: modules::i18n::translate(lang, "accounts.actions.viewDetails", &[]),
+            open_cockpit_tools: "CodexDock".into(),
+            api_service: modules::codex_local_access::gateway_menu_title(),
             view_all_accounts: modules::i18n::translate(lang, "dashboard.viewAllAccounts", &[]),
             settings: modules::i18n::translate(lang, "nav.settings", &[]),
             quit: modules::i18n::translate(lang, "closeDialog.quit", &[]),
@@ -590,22 +604,20 @@
 
         match action.as_str() {
             "refresh" => {
-                if let Some(platform) = platform {
-                    spawn_refresh(platform, account_id);
+                if platform.is_some() {
+                    spawn_refresh(account_id);
                 }
             }
             "switch" => {
-                if let (Some(platform), Some(account_id)) = (platform, account_id) {
-                    spawn_switch_account(platform, account_id);
+                if let (Some(PlatformId::Codex), Some(account_id)) = (platform, account_id) {
+                    spawn_switch_account(account_id);
                 }
             }
-            "open_details" | "view_all_accounts" => {
+            "api_service" => open_main_window_page("codex-api-service"),
+            "view_all_accounts" => {
                 if let Some(platform) = platform {
                     open_main_window_page(platform.nav_target());
                 }
-            }
-            "open_client" if platform == Some(PlatformId::GeminiDesktop) => {
-                spawn_gemini_desktop_launch();
             }
             "open_cockpit_tools" => {
                 open_main_window();

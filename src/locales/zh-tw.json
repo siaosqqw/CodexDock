@@ -113,168 +113,6 @@
     "switchedTerminalFailed": "帳號已切換，但終端機未開啟。{{error}}",
     "quickSwitchSetting": "適用於 Antigravity IDE 快速切換帳號。在帳號對話框中，每次都可選擇是否啟動。"
   },
-  "pelican": {
-    "caseKinds": {
-      "mathExact": "數學·精確機率",
-      "codeTrace": "程式·邊界追蹤",
-      "contextLedger": "長文·事件帳本",
-      "multiStep": "推理·相依規劃",
-      "simpleIce": "常識·冰塊融化",
-      "simpleBalls": "常識·運動時序",
-      "simpleLiars": "邏輯·說謊者",
-      "simpleFruits": "推理·數量守恆",
-      "json": "JSON 輸出",
-      "bullets": "清單約束",
-      "placeholders": "預留位置",
-      "noComma": "禁用逗號",
-      "zebra2": "斑馬謎題·2人",
-      "zebra5": "斑馬謎題·5人",
-      "triangle": "三角形切割",
-      "square": "正方形切割"
-    },
-    "gradeRules": {
-      "jsonFields": "精確 JSON 答案",
-      "json": "有效 JSON",
-      "noComma": "無英文逗號",
-      "bullets": "恰好 {{count}} 項清單",
-      "placeholders": "至少 {{count}} 個預留位置",
-      "choice": "最終選項",
-      "boldInteger": "最終粗體整數",
-      "solution": "逐項答案"
-    },
-    "grading": {
-      "formatPassed": "格式符合",
-      "formatFailed": "格式不符",
-      "answerPassed": "答案正確",
-      "answerPartial": "答案部分正確",
-      "answerFailed": "答案不符",
-      "answerUnavailable": "答案未判定",
-      "formatOnly": "僅檢查格式，內容需人工評估。",
-      "answerScope": "僅核對最終答案，不自動驗證推理過程；程式題核對執行結果，不執行產生的程式碼。",
-      "checkPassed": "符合",
-      "checkFailed": "不符",
-      "passed": "通過",
-      "failed": "未通過",
-      "partial": "部分通過",
-      "invalid": "格式不符",
-      "tooLong": "回覆過長，未評分",
-      "waiting": "等待完整回覆",
-      "manual": "人工比較",
-      "expected": "參考：{{value}}",
-      "actual": "實際：{{value}}"
-    },
-    "originalCase": "原創固定題",
-    "legacyCase": "歷史題目",
-    "license": "授權與署名",
-    "caseNumber": "第 {{number}} 題",
-    "scoringHint": "格式與答案分別判定；格式符合不代表內容正確。固定客觀題依參考答案核對，不等同於官方排行榜成績。動畫、糖果解法和自訂題由你人工比較。",
-    "candyReference": "21 顆：先取 12 顆五角星，再取 9 顆圓形。五角星必含蘋果和桃子，圓形必含蘋果或桃子。20 顆不能保證。可選形狀、不可選口味。",
-    "reference": "參考解法",
-    "benchmarks": {
-      "animation": "鵜鶘動畫",
-      "candy": "糖果推理",
-      "custom": "自訂"
-    },
-    "benchmark": "測試題目",
-    "results": "測試結果",
-    "usageTokens": "{{tokens}} Token",
-    "quotaUsed": "5h 消耗 {{percent}}%",
-    "quotaLeft": "5h 剩餘 {{percent}}%",
-    "openBrowser": "瀏覽器開啟",
-    "error": {
-      "stateUnavailable": "工作狀態無法取得，請重試",
-      "accountsRequired": "請至少選取一個帳號",
-      "invalidAccount": "帳號識別碼無效",
-      "invalidRequest": "測試參數無效",
-      "invalidConcurrency": "並行數 · 1–200",
-      "invalidRetention": "保留天數須為 1 至 3650 天",
-      "alreadyRunning": "已有進行中的測試，請先關閉",
-      "artifactMissing": "找不到產生的結果",
-      "cancelTimeout": "終止逾時，請重試",
-      "stillRunning": "測試仍在執行",
-      "workerFailed": "測試工作意外中斷",
-      "storageTimeout": "儲存或讀取逾時，請重試",
-      "accountUnavailable": "帳號無法使用",
-      "storage": "無法讀取或儲存測試紀錄",
-      "unsafePath": "結果路徑不安全",
-      "historyMissing": "找不到測試紀錄",
-      "invalidId": "紀錄識別碼無效",
-      "providerUnavailable": "供應商或已儲存的 API Key 無法使用。",
-      "providerChanged": "供應商位址或協定已變更，請建立新測試。"
-    },
-    "title": "帳號測智",
-    "description": "同題並行比較帳號表現，單題結果不能判定帳號降智。",
-    "model": "模型",
-    "effort": "思考強度",
-    "concurrency": "並行數",
-    "prompt": "提示詞",
-    "pinPrompt": "固定自訂題目",
-    "replacePinnedPrompt": "替換已固定題目",
-    "unpinPrompt": "取消固定題目",
-    "savePromptFailed": "自訂題目儲存失敗，請重試。",
-    "accounts": "測試帳號",
-    "accountHelp": "測試會傳送訊息並消耗各帳號額度；API Key 與僅網頁工作階段的帳號不參與。",
-    "emptyAccounts": "暫無可測試帳號",
-    "start": "開始測試",
-    "history": "測試紀錄",
-    "current": "目前測試",
-    "minimize": "最小化",
-    "stop": "終止",
-    "close": "徹底關閉",
-    "confirmStop": "終止本次測試？",
-    "confirmClose": "徹底關閉本次測試？",
-    "stopHelp": "將取消排隊工作並中斷進行中的請求，保留已產生的結果。",
-    "closeHelp": "若仍在執行將先終止。移除活動入口，歷史紀錄及結果仍會保留。",
-    "queued": "排隊中",
-    "running": "產生中",
-    "completed": "已完成",
-    "failed": "失敗",
-    "cancelled": "已終止",
-    "interrupted": "已中斷",
-    "cancelling": "正在終止",
-    "progress": "已處理 {{done}} / {{total}}",
-    "preview": "預覽",
-    "rawReply": "原始回覆",
-    "htmlSource": "HTML 原始碼",
-    "noHtml": "無可顯示內容",
-    "export": "匯出 HTML",
-    "previewHelp": "預覽在獨立視窗執行，限制網路連線且不連接主程式通訊介面；外部相依內容可能無法顯示。開啟第三個結果時會自動取代最早的預覽視窗。",
-    "newTest": "新增測試",
-    "loadMore": "載入更多",
-    "historyEmpty": "暫無測試紀錄",
-    "confirmDelete": "刪除這筆測試紀錄？",
-    "deleteHelp": "將永久刪除這次測試的紀錄及產生的結果，無法復原。",
-    "group": "移至群組",
-    "groupHelp": "帳號只能屬於一個群組，移動後會離開原群組。",
-    "tag": "新增標籤",
-    "tagPlaceholder": "輸入一個標籤",
-    "saved": "已儲存",
-    "missingAccount": "原帳號已不存在，無法修改標籤或群組。",
-    "required": "請先填寫此欄位",
-    "selectAccounts": "請至少選取一個帳號",
-    "exportWarning": "匯出的是模型原始 HTML；在應用程式外開啟時，不受預覽隔離保護。",
-    "deliveryHelp": "依題目格式回覆：動畫為獨立 HTML，推理為文字。不提供搜尋或外部工具。",
-    "errorTimeout": "請求逾時，可手動重新測試",
-    "errorStream": "回應未完整結束，已保留收到的內容",
-    "errorLimit": "回應超過大小上限，已停止接收",
-    "errorPreviewLimit": "請先關閉一個預覽視窗",
-    "retention": "自動清理",
-    "retentionHelp": "超過設定天數後自動刪除測試記錄與產生的檔案，預設保留 7 天。",
-    "days": "天",
-    "clearAll": "清理全部",
-    "confirmClearAll": "清除全部帳號測智記錄？",
-    "clearAllHelp": "將永久刪除所有測試記錄與產生的檔案，且無法復原。",
-    "search": "搜尋帳號",
-    "viewError": "查看錯誤",
-    "providers": "供應商",
-    "providerDescription": "同題並行比較帳號表現，單題結果不能判定帳號降智。",
-    "providerHelp": "選擇供應商、已儲存的 Key 和模型。請求透過獨立臨時閘道傳送，重試時重新讀取已儲存的憑證。",
-    "providerRequired": "請選擇有效的供應商、API Key 和模型。",
-    "providerModelMismatch": "模型不一致：請求 {{requested}}，回傳 {{responded}}。",
-    "providerSearch": "搜尋供應商或 Key 名稱",
-    "providerEmpty": "沒有符合的供應商",
-    "providerClear": "清除選取"
-  },
   "proxyManagement": {
     "subtitle": "管理共用的代理資源、預設出口和帳號綁定。",
     "defaultProxy": "預設代理",
@@ -291,6 +129,7 @@
     "inheritsPlatformHint": "啟用時使用平台代理伺服器，否則依照預設代理伺服器設定。"
   },
   "common": {
+    "weeklyResetSoonFirst": "優先選用週額度即將重設的帳號",
     "remainingQuota": "剩餘額度",
     "secondUnit": "秒",
     "diagnosticOriginal": "錯誤原文",
@@ -1373,7 +1212,9 @@
         "restartRollbackFailed": "新路由啟動失敗，恢復原配置後仍無法啟動：",
         "restartRolledBack": "新路由啟動失敗，已恢復原配置並重新啟動 Codex：{{error}}"
       },
-      "copyTimeout": "複製逾時時間"
+      "copyTimeout": "複製逾時時間",
+      "wslCommand": "WSL 命令",
+      "wslCommandHint": "複製透過 WSL 執行 Codex 的命令。"
     },
     "quota": {
       "unbound": "未綁定帳號",
@@ -1512,7 +1353,8 @@
       "command": "啟動指令",
       "hint": "可複製指令手動執行，或點擊下方按鈕直接在終端機執行。",
       "runInTerminal": "在終端機執行"
-    }
+    },
+    "codexDefaultName": "預設執行個體（官方 Codex）"
   },
   "settings": {
     "storageOverview": {
@@ -3185,6 +3027,20 @@
       "profileOutdated": "此設定已失效。請刪除後重新啟動以建立新設定。",
       "managedKeyRotation": "此金鑰由 Codex 連線管理，無法單獨輪替。"
     },
+    "activeSwitch": {
+      "deferFailed": "無法暫停切換，倒數仍在繼續。請重試。",
+      "enable": "允許工作執行期間自動切換帳號",
+      "hint": "預設桌面執行個體重新啟動後，只接續本次切換中斷的工作。優先使用已啟用的工作階段接續提示詞，否則使用預設提示詞。",
+      "needsRestart": "請先啟用切換帳號時自動啟動 Codex App。未啟用時仍會等待閒置。",
+      "prompt": "請先確認目前進度，再繼續因切換帳號而中斷的工作，避免重複執行已完成的操作。",
+      "countdown": "額度已達門檻，{{seconds}} 秒後將重新啟動 Codex 並接續中斷的工作",
+      "wait": "等工作結束再切換",
+      "results": "工作階段復原結果",
+      "native": "Codex 已自動復原或仍在執行",
+      "started": "CodexDock 已接續並啟動新回合",
+      "skipped": "已略過，無需接續",
+      "pending": "待確認"
+    },
     "desktopResume": {
       "cancel": "取消接續",
       "cancelled": "用戶端已啟動，已取消接續原工作階段。",
@@ -3478,6 +3334,8 @@
         "weekly": "週"
       },
       "sessionResume": {
+        "allRunning": "停止前所有正在執行的工作階段",
+        "allRunningHint": "僅適用於桌面執行個體。先等待 Codex 自行復原，再對仍因本次停止而中斷的工作階段各傳送一次下方提示詞。",
         "title": "接續工作階段",
         "enabled": "此執行個體啟動時傳送接續提示",
         "cliHint": "按下「在終端機執行」時傳送設定的提示。預覽、複製與自訂命令沿用原行為。切換時若選擇啟動此執行個體，提示會在背景傳送。",
@@ -3489,7 +3347,8 @@
         "threadId": "工作階段 ID",
         "prompt": "接續提示",
         "invalidId": "請輸入有效的工作階段 UUID。",
-        "promptRequired": "請輸入接續提示。"
+        "promptRequired": "請輸入接續提示。",
+        "waitSeconds": "續跑準備等待時間（秒）"
       },
       "syncAllRecords": {
         "action": "同步所有實例記錄",
@@ -3584,7 +3443,8 @@
       "forceRefreshRunning": "正在重新整理 Token…",
       "forceRefreshSuccess": "Token 重新整理成功",
       "forceRefreshRetry": "重新檢測",
-      "advancedMaintenanceTitle": "維護與診斷工具"
+      "advancedMaintenanceTitle": "維護與診斷工具",
+      "switchOnly": "僅切換"
     },
     "switch": "切換",
     "switched": "已切換至 {{email}}",
@@ -4133,7 +3993,8 @@
         "affinityChanged": "工作階段偏好已變更或失效，請重新整理。",
         "invalidRequestId": "請求 ID 無效。",
         "settingsChanged": "設定已被其他操作修改，請重試。"
-      }
+      },
+      "selectInstanceLaunch": "選擇要啟動的執行個體"
     },
     "api": {
       "baseUrl": "基礎網址",
@@ -5981,7 +5842,10 @@
         "progress": "正在自動恢復帳號設定（{{attempt}}/{{total}}）",
         "partialUnavailable": "部分帳號暫時無法使用，其他帳號仍可處理請求。請檢查帳號與 Key 綁定。",
         "unavailable": "帳號設定需要恢復。請檢查帳號與 Key 綁定後重試。"
-      }
+      },
+      "defaultBound": "預設執行個體已繫結",
+      "defaultSwitchHint": "預設執行個體是本機官方 Codex。桌面模式下，「僅切換」會關閉用戶端，「切換並啟動」會重新開啟它。",
+      "switchOnlyHint": "將選取的執行個體切換到 API 服務。如果執行個體正在執行，會停止且不再啟動。"
     },
     "apiKey": {
       "renameSuccess": "已重新命名",
@@ -7163,7 +7027,12 @@
         "officialPreflight": "官方預檢未通過；本次未向官方傳送請求。",
         "officialSkipped": "本次略過官方；下方為通道暫停的原始原因。",
         "localPreflight": "本機預檢未通過（未傳送請求）"
-      }
+      },
+      "clientStream": "用戶端協定",
+      "initialLocalPrepare": "初始準備",
+      "firstUpstreamResponse": "發出至第一個可轉發事件",
+      "firstText": "首字",
+      "firstTextHint": "首字從本輪處理開始，計至閘道發出第一段非空白正文，不含用戶端轉譯。工具呼叫和推理不計入正文。可轉發事件的耗時包含代理和閘道握手緩衝。各項起點不同，不能直接相加。"
     },
     "experimentalModels": {
       "defaultReasoning": "預設檔位",
@@ -11062,7 +10931,8 @@
       "sync": "同步",
       "warningsTitle": "警告",
       "resetFilters": "重設篩選",
-      "noMatchingTitle": "沒有相符項目"
+      "noMatchingTitle": "沒有相符項目",
+      "scope": "管理本機官方 Codex 和多開執行個體"
     },
     "mcp": {
       "addServer": "新增服務",
@@ -11091,7 +10961,8 @@
       "syncTargets": "同步目標",
       "serversTab": "服務列表",
       "configSectionTitle": "連線設定",
-      "builtinUnavailableHint": "需先安裝 Cockpit CLI 才能啟用內建 MCP 服務。"
+      "builtinUnavailableHint": "需先安裝 Cockpit CLI 才能啟用內建 MCP 服務。",
+      "unsupportedSse": "Codex 不支援 SSE，請使用 STDIO 或 HTTP。"
     },
     "skills": {
       "detailFilesLabel": "檔案",

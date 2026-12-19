@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Plus } from 'lucide-react';
 import type { InstanceStoreState } from '../../stores/createInstanceStore';
 import type { InstanceLaunchMode, InstanceProfile } from '../../types/instance';
+import type { CodexInstanceStatus } from '../codex/CodexInstanceStatus';
 import { InstancesManager } from '../InstancesManager';
 
 type AccountLike = {
@@ -35,6 +36,7 @@ type InstancesAppType =
 
 interface PlatformInstancesContentProps<TAccount extends AccountLike> {
   instanceStore: InstanceStoreState;
+  codexStatus?: CodexInstanceStatus;
   accounts: TAccount[];
   serviceModelScope?: CodexServiceModelScope;
   fetchAccounts: () => Promise<void>;
@@ -62,6 +64,7 @@ interface PlatformInstancesContentProps<TAccount extends AccountLike> {
 
 export function PlatformInstancesContent<TAccount extends AccountLike>({
   instanceStore,
+  codexStatus,
   accounts,
   serviceModelScope,
   fetchAccounts,
@@ -104,6 +107,7 @@ export function PlatformInstancesContent<TAccount extends AccountLike>({
     <div className="instances-page">
       <InstancesManager<TAccount>
         instanceStore={instanceStore}
+        codexStatus={codexStatus}
         accounts={accounts}
         serviceModelScope={serviceModelScope}
         fetchAccounts={fetchAccounts}

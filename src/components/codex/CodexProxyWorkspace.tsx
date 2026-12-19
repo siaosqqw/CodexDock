@@ -1,5 +1,3 @@
-import { ProxyPlatformAccounts } from './ProxyManagementSections';
-import { PROXY_ACCOUNT_PLATFORMS, type ProxyAccountPlatform } from '../../utils/proxyManagementNavigation';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDown, ArrowLeft, ArrowUp, Globe2, Settings2 } from 'lucide-react';
@@ -13,12 +11,9 @@ import { CodexAccountPlanBadge } from './CodexAccountPlanBadge';
 import '../../styles/pages/codex-proxy-workspace.css';
 
 /** Full-width task lists; operational tools live one level below the two primary tabs. */
-export function CodexProxyWorkspace({ onBack, platform, accountId }: { onBack?: () => void; platform?: ProxyAccountPlatform; accountId?: string }) {
+export function CodexProxyWorkspace({ onBack }: { onBack?: () => void }) {
   const { t } = useTranslation();
   const { section, goSection, traffic, accounts, selectedId, selectAccount } = useCodexProxyWorkspace();
-  const [accountPlatform, setAccountPlatform] = useState<ProxyAccountPlatform>(
-    () => platform && PROXY_ACCOUNT_PLATFORMS.includes(platform) ? platform : 'codex',
-  );
   const [returnTo, setReturnTo] = useState<(typeof PROXY_SECTION_IDS)[number]>(section === 'accounts' ? 'accounts' : 'resources');
   const resolveName = useCodexProxyAccountName();
   const primarySection = PROXY_SECTION_IDS.find((id) => id === section);
@@ -33,7 +28,7 @@ export function CodexProxyWorkspace({ onBack, platform, accountId }: { onBack?: 
       <div className="codex-proxy-manager-heading">
         <span className="codex-proxy-manager-icon" aria-hidden="true"><Globe2 size={22} /></span>
         <div><h1 id="codex-proxy-workspace-title">{t('codex.proxy.management')}</h1>
-          <p>{t('proxyManagement.subtitle')}</p></div>
+          <p>配置 Codex 的网络出口和账号代理</p></div>
       </div>
       <div className="codex-proxy-manager-tools">
         <button type="button" className="btn btn-secondary" aria-pressed={!primary} onClick={() => goSection(primary ? 'settings' : returnTo)}>
@@ -72,13 +67,7 @@ export function CodexProxyWorkspace({ onBack, platform, accountId }: { onBack?: 
       </div>
     </div>}
     <section className={`codex-proxy-manager-content${primary ? '' : ' is-diagnostic'}`} aria-label={t(PROXY_SECTION_LABEL_KEYS[section])}>
-      {section === 'accounts' ? (
-        <ProxyPlatformAccounts
-          platform={accountPlatform}
-          onPlatformChange={setAccountPlatform}
-          accountId={accountPlatform === platform ? accountId : undefined}
-        />
-      ) : <Section />}
+      <Section />
     </section>
   </main>;
 }

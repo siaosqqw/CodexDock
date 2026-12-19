@@ -710,6 +710,7 @@ pub async fn recover_local_access_accounts(
 ) -> Result<CodexLocalAccessState, String> {
     ensure_runtime_loaded_without_start().await?;
     let requested: HashSet<_> = account_ids.iter().map(|id| id.trim()).collect();
+    let recovery_started = Instant::now();
     let (selected, bridge) = {
         let mut runtime = gateway_runtime().lock().await;
         let collection = runtime.collection.as_ref().ok_or("API 服务集合尚未创建")?;
@@ -730,9 +731,9 @@ pub async fn recover_local_access_accounts(
 
     // Reset runtime state in place. Replacing pool membership even briefly
     // drops ACP catalogs, key policies and edits made during token refresh.
-    if let Some(bridge) = bridge {
+    if let Some(bridge) = &bridge {
         let ids = selected.iter().cloned().collect();
-        if let Err(error) = reset_native_scheduler_accounts(&bridge, &ids).await {
+        if let Err(error) = reset_native_scheduler_accounts(bridge, &ids).await {
             gateway_runtime().lock().await.recovery_pending.retain(|id| !ids.contains(id));
             return Err(error);
         }
@@ -740,15 +741,44 @@ pub async fn recover_local_access_accounts(
     {
         let mut runtime = gateway_runtime().lock().await;
         clear_runtime_account_health(&mut runtime, &selected, false);
-        clear_runtime_quota_cooldowns(&mut runtime, &selected);
+        if bridge.is_none() {
+            clear_runtime_quota_cooldowns(&mut runtime, &selected);
+        }
         suppress_local_access_recovery_rows(
             &mut runtime, &selected, now_ms() + duration_to_millis(LOCAL_ACCESS_RECOVERY_SUPPRESS_WINDOW) as i64,
         );
     }
     emit_local_access_state_updated();
     tauri::async_runtime::spawn(async move {
+        let bridge = bridge.as_deref();
         let mut results = stream::iter(selected).map(|id| async move {
-            let result = refresh_managed_account_for_recovery(&id).await;
+            let result = async {
+                let static_key = refresh_managed_account_for_recovery(&id).await?;
+                if let Some(bridge) = bridge {
+                    bridge.refresh_rejected_credentials(&HashSet::from([id.clone()])).await?;
+                    if bridge.has_rejected_credentials(&id) {
+                        return Err("上游仍拒绝当前凭据，请重新授权或更新 API Key".to_string());
+                    }
+                    if static_key {
+                        let mut states = bridge.cooldowns.lock()
+                            .map_err(|_| "Account state is unavailable".to_string())?;
+                        let before = states.len();
+                        if let Some(group) = bridge.desk_pool.as_ref().and_then(|p| p.duplicate_ids(&id)) {
+                            for alias in group.iter() {
+                                native_recover_undated_api_quota(&mut states, alias, recovery_started);
+                            }
+                        } else {
+                            native_recover_undated_api_quota(&mut states, &id, recovery_started);
+                        }
+                        let changed = states.len() != before;
+                        drop(states);
+                        if changed {
+                            bridge.publish_native_health();
+                        }
+                    }
+                }
+                Ok(())
+            }.await;
             (id, result)
         }).buffer_unordered(GATEWAY_ACCOUNT_REFRESH_CONCURRENCY);
         let mut failures = HashMap::new();
@@ -799,7 +829,7 @@ pub fn notify_account_credentials_updated(account: &CodexAccount) {
     });
 }
 
-async fn reset_scheduler_state_after_credentials_update(account_id: String) {
+pub(crate) async fn reset_scheduler_state_after_credentials_update(account_id: String) {
     if let Err(error) = ensure_runtime_loaded_without_start().await {
         logger::log_codex_api_info(&format!(
             "[CodexLocalAccess] 账号凭据更新后加载运行态失败（跳过调度状态重置）: account_id={}, error={}",
@@ -807,7 +837,7 @@ async fn reset_scheduler_state_after_credentials_update(account_id: String) {
         ));
         return;
     }
-    let (collection, port, running) = {
+    let (collection, port, running, bridge) = {
         let runtime = gateway_runtime().lock().await;
         let Some(collection) = runtime.collection.clone() else {
             return;
@@ -816,13 +846,23 @@ async fn reset_scheduler_state_after_credentials_update(account_id: String) {
             collection.clone(),
             runtime.actual_port.unwrap_or(collection.port),
             runtime.running,
+            runtime.native_health_source.as_ref().and_then(|host| host.upgrade()),
         )
     };
-    if !collection
-        .account_ids
-        .iter()
-        .any(|item| item == &account_id)
-    {
+    if !service_health_account_ids(&collection).into_iter().any(|id| id == &account_id) {
+        return;
+    }
+    if let Some(bridge) = bridge {
+        if let Err(error) = reset_native_scheduler_accounts(&bridge, &HashSet::from([account_id.clone()])).await {
+            logger::log_codex_api_warn(&format!(
+                "[CodexLocalAccess] 账号凭据更新后刷新本地调度失败: account_id={account_id}, error={error}"
+            ));
+            return;
+        }
+        let mut runtime = gateway_runtime().lock().await;
+        clear_runtime_account_health(&mut runtime, std::slice::from_ref(&account_id), false);
+        drop(runtime);
+        emit_local_access_state_updated();
         return;
     }
     if running {
@@ -854,17 +894,20 @@ async fn reset_scheduler_state_after_credentials_update(account_id: String) {
 /// 仅重置调度状态后下一次请求仍会立刻 401，表现为「点了恢复没反应」。这里复用后台
 /// 刷新链路做一次强制刷新并同步 sidecar auth 文件；刷新失败时保持原状，由界面引导
 /// 用户重新授权。
-async fn refresh_managed_account_for_recovery(account_id: &str) -> Result<(), String> {
+/// 返回是否为没有额度刷新接口的静态 API Key。
+async fn refresh_managed_account_for_recovery(account_id: &str) -> Result<bool, String> {
     if account_id.starts_with(ANTIGRAVITY_ACP_SOURCE_PREFIX)
         || account_id.starts_with(WORKBUDDY_ACP_SOURCE_PREFIX) {
-        return Ok(());
+        return Ok(false);
     }
     let id = account_id.to_owned();
-    let generation = tokio::task::spawn_blocking(move || {
+    let (static_key, generation) = tokio::task::spawn_blocking(move || {
         let account = codex_account::load_account_checked(&id)?
             .ok_or_else(|| "CODEX_ACCOUNT_NOT_FOUND".to_string())?;
-        Ok::<_, String>((!account.is_api_key_auth() && codex_account::account_has_refresh_token(&account))
-            .then_some(account.token_generation))
+        let static_key = account.is_api_key_auth();
+        let generation = (!static_key && codex_account::account_has_refresh_token(&account))
+            .then_some(account.token_generation);
+        Ok::<_, String>((static_key, generation))
     }).await.map_err(|error| error.to_string())??;
     if let Some(generation) = generation {
         // Use the refresh client's own deadline. Cancelling a successful
@@ -875,7 +918,7 @@ async fn refresh_managed_account_for_recovery(account_id: &str) -> Result<(), St
         tokio::task::spawn_blocking(move || sync_sidecar_auth_file_for_account(&account))
             .await.map_err(|error| error.to_string())??;
     }
-    Ok(())
+    Ok(static_key)
 }
 
 async fn update_sidecar_account_health_from_values(
@@ -1009,6 +1052,7 @@ async fn record_sidecar_usage_event(event: SidecarUsageEvent) {
             requested_model: requested_model.as_deref(),
             upstream_model: upstream_model.as_deref(),
             first_response_ms: event.first_response_ms,
+            response_timing: None,
             output_generation_ms: event.output_generation_ms,
             input_text_characters: None,
         },
@@ -1283,7 +1327,7 @@ fn bind_host_for_access_scope(scope: CodexLocalAccessScope) -> &'static str {
     }
 }
 
-fn bind_host_for_collection(collection: &CodexLocalAccessCollection) -> &'static str {
+pub(crate) fn bind_host_for_collection(collection: &CodexLocalAccessCollection) -> &'static str {
     bind_host_for_access_scope(collection.access_scope)
 }
 
@@ -1522,7 +1566,7 @@ fn build_runtime_account(
     runtime_account
 }
 
-fn profile_api_key_supports_websockets(
+pub(crate) fn profile_api_key_supports_websockets(
     collection: &CodexLocalAccessCollection,
     api_key: &str,
 ) -> bool {
@@ -1990,7 +2034,7 @@ fn write_local_access_profile_client_models(
         .and_then(Value::as_array_mut)
     {
         for model in models {
-            model["prefer_websockets"] = json!(supports_websockets);
+            model["prefer_websockets"] = json!(catalog_model_websockets(model, supports_websockets));
         }
     }
     let catalog = json!({
@@ -2613,9 +2657,10 @@ fn collect_local_access_routing_sync_dirs(collection: &CodexLocalAccessCollectio
     dirs
 }
 
-fn profile_model_catalog_websocket_preference_matches(
+fn profile_model_catalog_matches(
     profile_dir: &Path,
     catalog_file: Option<&str>,
+    collection: &CodexLocalAccessCollection,
     expected: bool,
 ) -> bool {
     let catalog_file = catalog_file
@@ -2636,10 +2681,16 @@ fn profile_model_catalog_websocket_preference_matches(
         return false;
     };
 
-    !models.is_empty()
-        && models
-            .iter()
-            .all(|model| model.get("prefer_websockets").and_then(Value::as_bool) == Some(expected))
+    let key = collection.api_keys.iter().find(|key| key.enabled && key.key == collection.api_key);
+    !models.is_empty() && models.iter().all(|model| {
+        // Refresh old local catalogs that lost the ACP contract on restart.
+        if collection.gateway_mode == CodexLocalAccessGatewayMode::Native
+            && model["slug"].as_str().is_some_and(|slug| is_acp_pool_model(slug, key))
+        {
+            return model["tool_mode"] == "direct" && model["prefer_websockets"] == false;
+        }
+        model["prefer_websockets"].as_bool() == Some(expected)
+    })
 }
 
 fn local_access_profile_takeover_needs_sync(
@@ -2681,7 +2732,7 @@ fn local_access_profile_takeover_needs_sync(
 
     config_provider_name != Some(CODEX_LOCAL_ACCESS_RUNTIME_PROVIDER_NAME)
         || config_supports_websockets != Some(expected)
-        || !profile_model_catalog_websocket_preference_matches(profile_dir, catalog_file, expected)
+        || !profile_model_catalog_matches(profile_dir, catalog_file, collection, expected)
         || (profile_api_key_uses_oauth_realtime(collection, &collection.api_key)
             && config_doc.as_ref().is_some_and(|doc| {
                 doc.get("experimental_realtime_webrtc_call_base_url")

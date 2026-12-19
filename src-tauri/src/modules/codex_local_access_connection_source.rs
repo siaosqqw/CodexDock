@@ -178,6 +178,7 @@ fn request_logs_with_rejections_cte(conn: &Connection) -> rusqlite::Result<Strin
         ("proxy_route_json", "''"),
         ("authorization_route", "''"),
         ("first_response_ms", "NULL"),
+        ("response_timing_json", "NULL"),
         ("output_generation_ms", "NULL"),
         ("input_text_characters", "NULL"),
         ("turn_state_length", "NULL"),

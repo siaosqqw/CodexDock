@@ -5,18 +5,38 @@ pub(in crate::modules::codex_native_api) async fn recover(
     state: &AppState,
     prepared: &mut Prepared,
 ) -> Result<(), ServiceError> {
+    recover_source(state, prepared, None).await
+}
+
+pub(in crate::modules::codex_native_api) async fn recover_socket(
+    state: &AppState,
+    prepared: &mut Prepared,
+    full: Value,
+) -> Result<(), ServiceError> {
+    recover_source(state, prepared, Some(full)).await
+}
+
+async fn recover_source(
+    state: &AppState,
+    prepared: &mut Prepared,
+    socket_input: Option<Value>,
+) -> Result<(), ServiceError> {
     let execution = prepared.execution.renew_open();
     execution
         .run(super::super::execution::prepare(
             state,
-            recover_inner(state, prepared),
+            recover_inner(state, prepared, socket_input),
         ))
         .await?;
     prepared.execution = execution;
     Ok(())
 }
 
-async fn recover_inner(state: &AppState, prepared: &mut Prepared) -> Result<(), ServiceError> {
+async fn recover_inner(
+    state: &AppState,
+    prepared: &mut Prepared,
+    socket_input: Option<Value>,
+) -> Result<(), ServiceError> {
     let headers = prepared.replay_headers().clone();
     let body = prepared.replay_body().clone();
     let mut context = inspect_mode(state, &prepared.caller, &headers, &body, true).await?;
@@ -33,8 +53,11 @@ async fn recover_inner(state: &AppState, prepared: &mut Prepared) -> Result<(), 
         }
         // This validates caller, thread, complete output, tool pairing and
         // opaque provenance, and inherits only parameters omitted by the client.
-        let plan = identity.expand_http_previous(&mut context, &headers, &body, &body)?;
-        if limit != usize::MAX && plan.body.to_string().len() > limit {
+        let plan = match socket_input {
+            Some(full) => identity.expand_socket_previous(&mut context, headers, full)?,
+            None => identity.expand_http_previous(&mut context, &headers, &body, &body)?,
+        };
+        if limit != usize::MAX && json_byte_len(&plan.body) > limit {
             return Err(ServiceError::new(
                 413,
                 "continuation_history_too_large",
@@ -47,7 +70,7 @@ async fn recover_inner(state: &AppState, prepared: &mut Prepared) -> Result<(), 
     context.retain_binding_generation(&prepared.binding);
     let (body, mut headers, binding) =
         rewrite_with_context(state, prepared, context, plan.body.clone()).await?;
-    if limit != usize::MAX && body.to_string().len() > limit {
+    if limit != usize::MAX && json_byte_len(&body) > limit {
         return Err(ServiceError::new(
             413,
             "continuation_history_too_large",

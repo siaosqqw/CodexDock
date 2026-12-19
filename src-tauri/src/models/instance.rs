@@ -103,6 +103,9 @@ impl InstanceStore {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DefaultInstanceSettings {
+    // Written atomically with the former CodexDock default's new instance row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) official_profile: bool,
     #[serde(default)]
     pub bind_account_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,6 +133,7 @@ fn default_follow_local_account() -> bool {
 impl Default for DefaultInstanceSettings {
     fn default() -> Self {
         Self {
+            official_profile: false,
             bind_account_id: None,
             model_routing: None,
             extra_args: String::new(),

@@ -2033,6 +2033,9 @@ pub async fn auto_refresh_loop() {
     }
     loop {
         tokio::time::sleep(Duration::from_secs(60)).await;
+        if !super::config::get_user_config().external_network_enabled {
+            continue;
+        }
         let due = blocking(|| {
             let now = chrono::Utc::now().timestamp_millis();
             Ok(due_sources(&read(&path()?)?.sources, now))
@@ -2044,9 +2047,6 @@ pub async fn auto_refresh_loop() {
                 if refresh(uuid::Uuid::new_v4().to_string(), id).await.is_ok() {
                     // 统一代理引用同一来源时必须同步快照，否则自动刷新后账号仍走旧节点。
                     super::codex_unified_proxy::resync_source(&source_id, false).await;
-                    if super::antigravity_proxy::resync_source(&source_id, false).await.is_err() {
-                        super::logger::log_warn("[AntigravityProxy] source identity check failed");
-                    }
                     if super::codex_client_proxy::resync_source(&source_id, false)
                         .await
                         .is_err()

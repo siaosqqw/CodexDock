@@ -1,8 +1,9 @@
 use std::{
+    collections::HashMap,
     net::SocketAddr,
     path::PathBuf,
-    sync::{atomic::Ordering, Arc},
-    time::Duration,
+    sync::{atomic::Ordering, Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -18,6 +19,7 @@ use tokio::{
     sync::{watch, Semaphore},
     task::JoinHandle,
 };
+use sha2::{Digest, Sha256};
 
 use super::{
     contract::{Caller, Host, ServiceError},
@@ -98,6 +100,15 @@ pub(super) struct AppState {
     pub workbuddy_delegate: Arc<super::workbuddy_delegate_runtime::Registry>,
     activity: Arc<Activity>,
     capacity: Arc<Semaphore>,
+    model_catalog_cache: Arc<Mutex<HashMap<String, CachedModelCatalog>>>,
+}
+
+const MODEL_CATALOG_CACHE_TTL: Duration = Duration::from_secs(2);
+
+struct CachedModelCatalog {
+    catalog: serde_json::Value,
+    etag: HeaderValue,
+    refreshed_at: Instant,
 }
 
 impl AppState {
@@ -115,7 +126,7 @@ impl AppState {
     }
 
     pub fn begin(&self) -> Result<RequestTracker, ServiceError> {
-        if self.stop.stopped() || !self.activity.accepting.load(Ordering::SeqCst) {
+        if self.stop.stopped() || !super::desk_live::accepting(&self.activity) {
             return Err(stopping_error());
         }
         let permit = if self.options.max_in_flight == 0 {
@@ -135,7 +146,7 @@ impl AppState {
             self.stop.clone(),
             permit,
         );
-        if self.stop.stopped() || !self.activity.accepting.load(Ordering::SeqCst) {
+        if self.stop.stopped() || !super::desk_live::accepting(&self.activity) {
             return Err(stopping_error());
         }
         Ok(tracker)
@@ -175,6 +186,39 @@ impl AppState {
             result = tokio::time::timeout(self.options.request_timeout, self.host.models(caller)) =>
                 result.map_err(|_| ServiceError::new(504, "model_catalog_timeout", "Model catalog lookup timed out"))?,
         }
+    }
+
+    async fn cached_model_catalog(
+        &self,
+        caller: &Caller,
+    ) -> Result<(serde_json::Value, HeaderValue), ServiceError> {
+        if let Some(cached) = self
+            .model_catalog_cache
+            .lock()
+            .expect("model catalog cache lock poisoned")
+            .get(&caller.id)
+            .filter(|cached| cached.refreshed_at.elapsed() < MODEL_CATALOG_CACHE_TTL)
+        {
+            return Ok((cached.catalog.clone(), cached.etag.clone()));
+        }
+        let catalog = self.model_catalog(caller).await?;
+        let bytes = serde_json::to_vec(&catalog).map_err(|error| {
+            ServiceError::new(500, "model_catalog_encoding_error", error.to_string())
+        })?;
+        let etag = HeaderValue::from_str(&format!("\"{:x}\"", Sha256::digest(bytes)))
+            .expect("SHA-256 ETag is always a valid header value");
+        self.model_catalog_cache
+            .lock()
+            .expect("model catalog cache lock poisoned")
+            .insert(
+                caller.id.clone(),
+                CachedModelCatalog {
+                    catalog: catalog.clone(),
+                    etag: etag.clone(),
+                    refreshed_at: Instant::now(),
+                },
+            );
+        Ok((catalog, etag))
     }
 }
 
@@ -359,6 +403,7 @@ pub async fn start(
     })?;
     let addr = listener.local_addr().map_err(|error| error.to_string())?;
     let activity = Arc::new(Activity::default());
+    super::desk_live::register(addr.port(), &activity);
     identity.set_session_identity_mapping_enabled(options.session_identity_mapping_enabled);
     identity.set_shared_continuation_references(options.shared_continuation_references);
     let identity = Arc::new(identity);
@@ -375,6 +420,7 @@ pub async fn start(
         options,
         stop: StopSignal(receiver.clone()),
         activity: activity.clone(),
+        model_catalog_cache: Default::default(),
     });
     let mut router = Router::<LiveState>::new()
         .route("/v1/models", get(models))
@@ -709,10 +755,27 @@ fn client_api_key(request: &axum::extract::Request) -> Option<String> {
 async fn models(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, ServiceError> {
+) -> Result<Response, ServiceError> {
     let _request = state.begin()?;
     let caller = state.authorize(&headers).await?;
-    state.model_catalog(&caller).await.map(Json)
+    let (catalog, etag) = state.cached_model_catalog(&caller).await?;
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.split(',').any(|tag| tag.trim() == etag.to_str().unwrap()))
+    {
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+        response.headers_mut().insert(header::ETAG, etag);
+        response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        response.headers_mut().insert(header::VARY, HeaderValue::from_static("Authorization"));
+        return Ok(response);
+    }
+    let mut response = Json(catalog).into_response();
+    response.headers_mut().insert(header::ETAG, etag);
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response.headers_mut().insert(header::VARY, HeaderValue::from_static("Authorization"));
+    Ok(response)
 }
 
 impl IntoResponse for ServiceError {

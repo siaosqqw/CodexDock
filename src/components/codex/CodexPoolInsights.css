@@ -1,0 +1,78 @@
+.dock-pool-insights, .dock-pool-report, .dock-pool-impact {
+  min-width: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.dock-pool-report, .dock-pool-impact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  line-height: 1.55;
+}
+.dock-pool-report { margin-block: 8px 12px; container-type: inline-size; }
+.dock-pool-report-list { min-width: 0; }
+.dock-pool-report-line {
+  display: grid;
+  grid-template-columns: minmax(110px, 1.5fr) 62px minmax(90px, .8fr) minmax(120px, 1.6fr) minmax(62px, auto);
+  align-items: center;
+  gap: 6px 12px;
+  padding: 10px 5px;
+  border-bottom: 1px solid var(--border-light);
+}
+.dock-log-account-name {
+  min-width: 0;
+  padding: 3px 0;
+  border: none;
+  background: none;
+  color: var(--desk-brand);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.dock-log-account-name:hover { text-decoration: underline; }
+.dock-log-account-usage {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--text-secondary);
+}
+.dock-log-account-usage .btn { padding: 2px 7px; font-size: 12px; }
+.dock-pool-share progress { accent-color: var(--desk-action); }
+.dock-pool-share progress { display: block; width: 100%; height: 5px; }
+.dock-pool-report-line small { display: block; font-size: 11px; color: var(--text-secondary); }
+.dock-pool-report p, .dock-pool-impact p { margin: 0; }
+.dock-pool-grade { font-weight: 550; }
+.dock-pool-grade[data-grade="优秀"] { color: var(--success); }
+.dock-pool-grade[data-grade="较慢"], .dock-pool-impact strong { color: var(--desk-brand); }
+.dock-pool-grade[data-grade="异常"], .dock-pool-forecast [role="alert"] { color: var(--danger); }
+.dock-pool-row-actions { display: grid; gap: 4px; }
+.dock-pool-row-actions button { cursor: pointer; border: 0; background: none; font: inherit; color: var(--primary); padding: 2px; }
+.dock-pool-row-actions button:hover { text-decoration: underline; }
+.dock-pool-forecast { grid-column: 1 / -1; padding: 10px; border-radius: 8px; background: var(--bg-hover); }
+.dock-pool-forecast .workspace-projection { padding: 5px 0; }
+.dock-pool-forecast .workspace-projection strong { font-size: 12px; }
+.dock-pool-impact {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--desk-wash);
+  max-height: min(30vh, 260px);
+  overflow: auto;
+  flex-shrink: 0;
+}
+.codex-local-access-modal > .dock-pool-impact { margin: 6px 20px; }
+.dock-pool-impact ul { margin: 0; display: grid; gap: 5px; padding: 0; }
+.dock-pool-impact li { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.dock-pool-impact b { color: var(--text-primary); }
+@container (max-width: 620px) {
+  .dock-pool-report-line { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .dock-pool-report-line > span:nth-child(4) { grid-column: 1 / 3; }
+}

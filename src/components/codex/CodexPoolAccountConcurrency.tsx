@@ -4,10 +4,11 @@ import { useTranslation } from 'react-i18next';
 interface Props {
   value: number | null;
   disabled?: boolean;
+  shared?: boolean;
   onSave: (value: number | null) => Promise<void>;
 }
 
-export function CodexPoolAccountConcurrency({ value, disabled, onSave }: Props) {
+export function CodexPoolAccountConcurrency({ value, disabled, shared, onSave }: Props) {
   const { t } = useTranslation();
   const name = t('codex.apiService.routing.accountConcurrencyLimit');
   const hintId = useId();
@@ -55,7 +56,8 @@ export function CodexPoolAccountConcurrency({ value, disabled, onSave }: Props) 
         {summarySuffix}
       </summary>
       <form onSubmit={(event) => void submit(event)}>
-        <p id={hintId}>{t('codex.apiService.routing.accountConcurrencyHint')}</p>
+        <p id={hintId}>{t('codex.apiService.routing.accountConcurrencyHint')}
+          {shared && ' 同一账号的多张卡片共享并发名额，按各卡生效上限中最小的非零值执行。'}</p>
         <div>
           <input
             type="text"

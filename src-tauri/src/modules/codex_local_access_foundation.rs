@@ -122,7 +122,7 @@ fn local_access_gateway_should_run(collection: &CodexLocalAccessCollection) -> b
 }
 
 /// All host-triggered Codex requests share this scheduler. The account permit
-/// prevents a wakeup and a Pelican run from concurrently refreshing/consuming
+/// prevents concurrent background requests from refreshing/consuming
 /// the same account while the global permit bounds total background pressure.
 pub(crate) async fn acquire_internal_request_permit(
     account_id: &str,
@@ -230,7 +230,7 @@ fn resolve_internal_api_service_target(target: &str) -> Result<String, String> {
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use toml_edit::{value, Document};
 
-const CODEX_LOCAL_ACCESS_FILE: &str = "codex_local_access.json";
+pub(crate) const CODEX_LOCAL_ACCESS_FILE: &str = "codex_local_access.json";
 const CODEX_LOCAL_ACCESS_CHAT_TEST_STREAM_EVENT: &str = "codex-local-access-chat-test-stream";
 const CODEX_LOCAL_ACCESS_MODEL_PRICING_REPRICE_EVENT: &str =
     "codex-local-access-model-pricing-reprice";
@@ -273,10 +273,10 @@ const SIDECAR_SERVICE_TIER_SUPPORTED_PAYLOAD_FORMATS: &[&str] =
 const CODEX_LOCAL_ACCESS_LOCALHOST_BIND_HOST: &str = "127.0.0.1";
 const CODEX_LOCAL_ACCESS_LAN_BIND_HOST: &str = "0.0.0.0";
 const CODEX_LOCAL_ACCESS_DEFAULT_CLIENT_URL_HOST: &str = "localhost";
-const CODEX_LOCAL_ACCESS_API_PORT_ENV: &str = "COCKPIT_TOOLS_API_PORT";
-const CODEX_LOCAL_ACCESS_DEV_DEFAULT_PORT: u16 = 1456;
+const CODEX_LOCAL_ACCESS_API_PORT_ENV: &str = "CODEX_DESK_API_PORT";
+const CODEX_LOCAL_ACCESS_DEV_DEFAULT_PORT: u16 = 21526;
 const CODEX_LOCAL_ACCESS_TAKEOVER_BACKUP_VERSION: u32 = 1;
-const CODEX_LOCAL_ACCESS_RUNTIME_PROVIDER_ID: &str = "codex_local_access";
+pub(crate) const CODEX_LOCAL_ACCESS_RUNTIME_PROVIDER_ID: &str = "codex_local_access";
 /// 托管 profile 写入的 provider 显示名。
 ///
 /// 客户端按 provider 能力选择压缩路径；当前 `ModelProviderInfo::is_openai()` 要求名字
@@ -575,6 +575,7 @@ async fn wait_for_model_provider_chat_test_cancellation(run_id: &str) {
 
 #[derive(Default)]
 struct GatewayRuntime {
+    desk_pool: DeskOverloadPool,
     loaded: bool,
     collection: Option<CodexLocalAccessCollection>,
     collection_dirty: bool,
@@ -976,6 +977,7 @@ struct RoutingCandidate {
     remaining_quota: Option<i32>,
     subscription_expiry_ms: Option<i64>,
     five_hour_reset_at: Option<i64>,
+    weekly_reset_at: Option<i64>,
 }
 
 fn gateway_runtime() -> &'static TokioMutex<GatewayRuntime> {
@@ -1770,7 +1772,7 @@ fn upstream_http_client(
     Ok(client)
 }
 
-fn local_access_file_path() -> Result<PathBuf, String> {
+pub(crate) fn local_access_file_path() -> Result<PathBuf, String> {
     Ok(account::get_data_dir()?.join(CODEX_LOCAL_ACCESS_FILE))
 }
 
@@ -1962,6 +1964,7 @@ fn sync_runtime_collection(
     // Start the maintenance thread without waiting for SQLite/schema/body cleanup.
     let _ = request_diagnostics_writer();
     ensure_request_diagnostics_poller_started();
+    runtime.desk_pool.sync_members(&collection);
     runtime.collection = Some(collection);
     runtime.loaded = true;
     runtime.last_error = None;
@@ -3849,7 +3852,7 @@ fn bound_oauth_quota_reserve_blocks_account(
     reserve: &CodexLocalAccessQuotaReserve,
     account: Option<&CodexAccount>,
 ) -> bool {
-    account.is_none_or(|account| !quota_reserve_allows(reserve, account))
+    account.is_none_or(|account| !quota_reserve_allows(reserve, &account.id, account))
 }
 
 fn quota_reserve_warning_threshold(reserve_percent: i32) -> i32 {

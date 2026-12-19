@@ -202,15 +202,10 @@ export function hasCodexAccountNoteFormDetails(
 export function getCodexAccountNoteTitle(
   account: CodexAccount,
   fallback: string,
+  privacyModeEnabled: boolean,
 ): string {
-  return (
-    account.account_note?.trim() ||
-    account.two_factor_secret?.trim() ||
-    account.account_password?.trim() ||
-    account.phone_number?.trim() ||
-    account.mail_url?.trim() ||
-    fallback
-  );
+  // Keep credentials out of tooltips and launch previews.
+  return privacyModeEnabled ? fallback : account.account_note?.trim() || fallback;
 }
 
 export function formatCodexAccountNoteMailPreviewTime(timestamp: number): string {

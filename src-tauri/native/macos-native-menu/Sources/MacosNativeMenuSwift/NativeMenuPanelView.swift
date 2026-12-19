@@ -55,11 +55,6 @@ struct NativeMenuPanelContentView: View {
 
                         VStack(alignment: .leading, spacing: 2) {
                             NativeMenuActionRow(
-                                title: snapshot.strings.open_details,
-                                systemName: "arrow.up.forward.app",
-                                action: { self.controller.dispatch(action: .openDetails) }
-                            )
-                            NativeMenuActionRow(
                                 title: snapshot.strings.view_all_accounts,
                                 systemName: "person.2",
                                 action: { self.controller.dispatch(action: .viewAllAccounts) }
@@ -78,6 +73,12 @@ struct NativeMenuPanelContentView: View {
                             title: snapshot.strings.open_cockpit_tools,
                             systemName: "macwindow",
                             action: { self.controller.dispatch(action: .openCockpitTools) }
+                        )
+                        NativeMenuActionRow(
+                            title: snapshot.strings.api_service,
+                            systemName: "network",
+                            lineLimit: 2,
+                            action: { self.controller.dispatch(action: .apiService) }
                         )
                         NativeMenuActionRow(
                             title: snapshot.strings.settings,
@@ -113,6 +114,7 @@ private struct NativeMenuSectionDivider: View {
 private struct NativeMenuActionRow: View {
     let title: String
     let systemName: String
+    var lineLimit = 1
     let action: () -> Void
     @State private var hovering = false
 
@@ -127,7 +129,7 @@ private struct NativeMenuActionRow: View {
                 Text(self.title)
                     .font(.system(size: 13))
                     .foregroundColor(self.foregroundColor)
-                    .lineLimit(1)
+                    .lineLimit(self.lineLimit)
                     .truncationMode(.tail)
 
                 Spacer(minLength: 0)

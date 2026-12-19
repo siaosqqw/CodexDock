@@ -125,6 +125,11 @@ fn create_instance_with_profile_copy(
         return Err("实例目录不能为空".to_string());
     }
 
+    modules::data_paths::validate_instance_directory(
+        Path::new(&user_data_dir),
+        &get_default_codex_home()?,
+    )?;
+
     // Resolve directory aliases before taking the registry lock (disk access can be slow).
     let _reservation = CodexInstanceCreationReservation::begin(&name, &user_data_dir)?;
     let _lock = CODEX_INSTANCE_STORE_LOCK

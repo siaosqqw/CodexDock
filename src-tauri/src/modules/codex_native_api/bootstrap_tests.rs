@@ -93,6 +93,7 @@ impl Host for FixtureHost {
                 websocket_endpoint: None,
                 default_service_tier: None,
                 permit: None,
+                overload: None,
             })
         })
     }

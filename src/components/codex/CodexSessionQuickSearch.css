@@ -1,0 +1,113 @@
+.modal-overlay.dock-session-overlay {
+  align-items: flex-start;
+  padding: clamp(24px, 10vh, 96px) 16px 20px;
+  z-index: 2500;
+}
+.dock-session-search {
+  display: flex;
+  flex-direction: column;
+  width: min(636px, 100%);
+  max-height: min(660px, 84vh);
+  overflow: hidden;
+  border: 1px solid var(--desk-line);
+  border-radius: 16px;
+  background: var(--desk-paper);
+  color: var(--desk-ink);
+  outline: none;
+  box-shadow: 0 18px 72px rgb(35 23 9 / 22%);
+  font-size: 13px;
+}
+.dock-session-search__field,
+.dock-session-search__summary,
+.dock-session-search__footer,
+.dock-session-search__footer span,
+.dock-session-search__item > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.dock-session-search__field {
+  padding: 14px 18px;
+  color: var(--desk-brand);
+  border-bottom: 1px solid var(--desk-line);
+}
+.dock-session-search__field input {
+  width: 0;
+  flex: 1;
+  font: inherit;
+  font-size: 15px;
+  padding: 3px 0;
+  background: none;
+  color: var(--desk-ink);
+  border: 0;
+  outline: none;
+}
+.dock-session-search__field input::placeholder { color: var(--desk-muted); }
+.dock-session-search__field button,
+.dock-session-search__more {
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  color: var(--desk-soft);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 6px;
+  border-radius: 6px;
+}
+.dock-session-search p {
+  margin: 0;
+  padding: 30px 18px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--desk-soft);
+}
+.dock-session-search__summary {
+  justify-content: space-between;
+  padding: 12px 19px 8px;
+  font-size: 12px;
+  color: var(--desk-soft);
+}
+.dock-session-search__items {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: 8px;
+}
+.dock-session-search__item {
+  border-radius: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.dock-session-search__item > div { justify-content: space-between; }
+.dock-session-search__item strong, .dock-session-search__item span, .dock-session-search__item code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dock-session-search__item strong { font-size: 14px; font-weight: 600; }
+.dock-session-search__instance { max-width: 45%; color: var(--desk-brand); flex-shrink: 0; }
+.dock-session-search__item > div + div, .dock-session-search__item code {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--desk-soft);
+}
+.dock-session-search__item code { display: block; font-size: 11px; }
+.dock-session-search__item time { flex: none; font-variant-numeric: tabular-nums; }
+.dock-session-search__field button:hover, .dock-session-search__more:hover,
+.dock-session-search__item:hover { background: var(--bg-hover); }
+.dock-session-search__item[aria-selected="true"] { background: var(--desk-wash); }
+.dock-session-search__footer {
+  padding: 11px 18px;
+  border-top: 1px solid var(--desk-line);
+  color: var(--desk-muted);
+  font-size: 12px;
+}
+.dock-session-search__footer span { gap: 3px; }
+.dock-session-search__footer span:last-child { margin-left: auto; }
+.dock-session-search__footer svg { width: 13px; height: 13px; }
+.codex-session-manager .codex-session-row[data-located-instance] {
+  outline: 2px solid var(--desk-brand);
+  outline-offset: -1px;
+}
+.codex-session-row[data-located-instance] strong { color: var(--desk-brand); }

@@ -3,7 +3,7 @@
 use super::*;
 use base64::Engine;
 
-fn fixture(
+pub(super) fn fixture(
     reset: Option<i64>,
 ) -> (
     tempfile::TempDir,
@@ -80,7 +80,7 @@ fn fixture(
     (root, host, request)
 }
 
-fn caller() -> native_contract::Caller {
+pub(super) fn caller() -> native_contract::Caller {
     native_contract::Caller {
         id: NATIVE_PRIMARY_CALLER.into(),
         label: "Fixture caller".into(),
@@ -1980,4 +1980,239 @@ async fn service_availability_preview_and_routing_ignore_unrelated_account_files
     assert_eq!(read().unwrap().openai_api_key, account.openai_api_key);
     codex_account::delete_account_file(&account.id).unwrap();
     assert!(read().is_none());
+}
+
+#[tokio::test]
+async fn provider_search_responses_http_preserves_only_negotiated_discovery_and_history() {
+    let (root, mut bridge, _) = fixture(None);
+    let model = "gpt-6.3-astra";
+    bridge.collection_override.as_mut().unwrap().account_ids = vec!["pool-b".into()];
+    bridge
+        .account_overrides
+        .get_mut("pool-b")
+        .unwrap()
+        .api_model_catalog = vec![model.into()];
+    let mut gateway = start_owner_quota_http(root.path(), bridge).await;
+    let base = format!("{}/pool-b", gateway.host.upstream);
+    {
+        let mut bridge = gateway.host.bridge.lock().await;
+        bridge
+            .account_overrides
+            .get_mut("pool-b")
+            .unwrap()
+            .api_base_url = Some(base.clone());
+    }
+    for enabled in [true, false] {
+        crate::modules::codex_provider_tool_search::fixture(
+            &base,
+            "fixture-unused-api-key",
+            "responses",
+            json!({"data":[{"id":model,"supports_search_tool":enabled}]}),
+        );
+        let models: Value = gateway
+            .client
+            .get(format!("http://{}/v1/models", gateway.service.addr))
+            .bearer_auth("fixture-primary-key")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let astra = models["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["slug"] == model)
+            .unwrap();
+        assert_eq!(astra["supports_search_tool"], enabled);
+        let thread = uuid::Uuid::new_v4().to_string();
+        let response = gateway.client.post(format!("http://{}/v1/responses",gateway.service.addr))
+            .bearer_auth("fixture-primary-key").header("session-id",&thread).header("thread-id",&thread)
+            .json(&json!({"model":model, "stream":false,
+                "tools":[{"type":"tool_search","execution":"client"}],
+                "input":[{"type":"message","role":"user","content":"test search"},
+                    {"type":"tool_search_call","execution":"client","call_id":"call_test","arguments":{"query":"weather"}},
+                    {"type":"tool_search_output","execution":"client","call_id":"call_test","tools":[]}
+                ]}))
+            .send().await.unwrap();
+        let status = response.status();
+        let output = response.text().await.unwrap();
+        assert!(status.is_success(), "{status} {output}");
+        let calls = gateway.calls.lock().unwrap();
+        let body = &calls.last().unwrap().1;
+        assert_eq!(body["tools"][0]["type"] == "tool_search", enabled);
+        for kind in ["tool_search_call", "tool_search_output"] {
+            assert_eq!(
+                body["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["type"] == kind),
+                enabled
+            );
+        }
+    }
+    gateway
+        .service
+        .shutdown(GATEWAY_SHUTDOWN_TIMEOUT)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn desk_speed_preview_checks_unrestored_budget_without_publishing_it() {
+    let Some(root) = isolated_owner_test_dir(concat!(
+        module_path!(), "::desk_speed_preview_checks_unrestored_budget_without_publishing_it"
+    )) else { return };
+    let (_fixture, mut host, request) = fixture(None);
+    let mut collection = host.collection_override.take().unwrap();
+    let mut key = build_local_access_api_key(Some("Isolated preview"));
+    key.budget.limit_microusd = Some(100);
+    key.budget_usage.lifetime_microusd = 10;
+    collection.api_keys = vec![key.clone()];
+    gateway_runtime().lock().await.collection = Some(collection);
+    let path = key_budget_path_at(&root, &key.id);
+    let preview = || desk_preview_candidates(&host, key.id.clone(), request.model.clone());
+
+    // A missing file is valid before the first metered request. The preview
+    // must not create it or mark the key restored.
+    assert!(read_key_budget_snapshot(&key.id).await.unwrap().is_none());
+    assert!(!path.parent().unwrap().exists());
+    let usage = CodexApiKeyBudgetUsage { lifetime_microusd: 110, ..Default::default() };
+    save_key_budget_to_path(&path, &usage).unwrap();
+    let before = fs::read(&path).unwrap();
+    let error = preview().await.err().unwrap();
+    assert_eq!((error.status, error.code), (429, "budget_limit_reached"));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(key_budget_needs_restore(&host, &key.id));
+    {
+        let runtime = gateway_runtime().lock().await;
+        assert!(!runtime.collection_dirty);
+        assert_eq!(runtime.collection.as_ref().unwrap().api_keys[0].budget_usage, key.budget_usage);
+    }
+
+    fs::write(&path, b"not-json").unwrap();
+    let error = preview().await.err().unwrap();
+    assert_eq!((error.status, error.code), (503, "budget_storage_unavailable"));
+    assert_eq!(fs::read(&path).unwrap(), b"not-json");
+    assert!(key_budget_needs_restore(&host, &key.id));
+    assert!(host.routing_cursors.lock().unwrap().is_empty());
+    assert!(host.gates.lock().unwrap().is_empty());
+
+    // Only real authorization may populate the runtime and mark restoration.
+    fs::write(&path, before).unwrap();
+    let error = native_contract::Host::authorize(&host, &key.key).await.err().unwrap();
+    assert_eq!((error.status, error.code), (429, "budget_limit_reached"));
+    assert!(!key_budget_needs_restore(&host, &key.id));
+    assert_eq!(host.collection().await.unwrap().api_keys[0].budget_usage, usage);
+}
+
+#[tokio::test]
+async fn desk_capacity_bound_reserve_uses_one_ledger_without_expanding_key_scope() {
+    use native_contract::Host;
+    let (_home, mut host, mut request) = fixture(Some(chrono::Utc::now().timestamp() + 3600));
+    let owner_id = "reserve-sandbox-owner";
+    let alias_id = "reserve-sandbox-alias";
+    request.preferred_account_id = None;
+    request.thread_id = None;
+    request.session_id = None;
+    let mut owner = host.account_overrides.remove("pool-a").unwrap();
+    owner.id = owner_id.into();
+    owner.account_id = Some("sandbox-team".into());
+    owner.user_id = Some("sandbox-user".into());
+    owner.quota.as_mut().unwrap().hourly_percentage = 25;
+    let mut alias = owner.clone();
+    alias.id = alias_id.into();
+    host.account_overrides.insert(owner.id.clone(), owner.clone());
+    host.account_overrides.insert(alias.id.clone(), alias);
+    let collection = host.collection_override.as_mut().unwrap();
+    collection.account_ids = vec![owner_id.into(), alias_id.into()];
+    collection.max_account_concurrency = 0;
+    collection.bound_oauth_account_id = Some(owner_id.into());
+    collection.bound_oauth_quota_reserve = Some(CodexLocalAccessQuotaReserve {
+        hourly_percent: 20,
+        weekly_percent: 5,
+        safety_margin_percent: 1,
+        strict: true,
+    });
+    let mut narrow = build_local_access_api_key(Some("Alias only"));
+    narrow.id = NATIVE_PRIMARY_CALLER.into();
+    narrow.inherit_account_pool = Some(false);
+    narrow.account_ids = vec![alias_id.into()];
+    collection.api_keys = vec![narrow];
+    let pool = DeskOverloadPool::default();
+    pool.sync_members(collection);
+    host.desk_pool = Some(pool);
+    let alias = host.load_routing_accounts(vec![alias_id.into()], false).await.unwrap();
+    let collection = host.collection_override.as_ref().unwrap();
+    assert_eq!(host.quota_owner_id(alias_id), owner_id);
+    assert_eq!(host.check_quota_before_send(alias_id).unwrap_err().code, "quota_reserved");
+    assert_eq!(host.route(&caller(), request.clone()).await.err().unwrap().code, "quota_reserved");
+    assert!(desk_preview_candidates(&host, caller().id, request.model.clone()).await.is_err());
+    assert_eq!(acquire_quota_admission(collection, &alias[0]).err().unwrap().code, "quota_reserved");
+
+    confirm_gateway_quota_refresh(owner_id, owner.quota.as_ref().unwrap(), Instant::now());
+    let mut low = alias[0].clone();
+    low.quota.as_mut().unwrap().hourly_percentage = 15;
+    confirm_member_quota_refresh(host.desk_pool.as_ref().unwrap(), &low, low.quota.as_ref().unwrap(), Instant::now());
+    assert_eq!(host.check_quota_before_send(owner_id).unwrap_err().code, "quota_reserved");
+    assert_eq!(host.route(&caller(), request.clone()).await.err().unwrap().code, "quota_reserved");
+    confirm_gateway_quota_refresh(owner_id, owner.quota.as_ref().unwrap(), Instant::now());
+    let route = host.route(&caller(), request).await.unwrap();
+    assert_eq!(route.account_id, alias_id);
+    host.check_quota_before_send(alias_id).unwrap();
+    assert_eq!(acquire_quota_admission(collection, &owner).err().unwrap().code, "quota_reserved");
+    host.quota_request_started(alias_id);
+    let headers = QuotaSnapshot::from_event(&json!({
+        "type": "codex.rate_limits",
+        "rate_limits": {"primary": {"used_percent": 83}}
+    })).unwrap();
+    host.observe_rate_limits(alias_id, headers, Instant::now());
+    assert_eq!(host.check_quota_before_send(owner_id).unwrap_err().code, "quota_reserved");
+    drop(route);
+    let mut runtime = quota_reserve_coordinator().lock().unwrap();
+    let state = runtime.accounts.remove(owner_id).unwrap();
+    assert_eq!(state.in_flight, 0);
+    assert!(state.awaiting_confirmation);
+    assert!(!runtime.accounts.contains_key(alias_id));
+}
+
+#[tokio::test]
+async fn desk_capacity_external_binding_only_protects_a_confirmed_pool_member() {
+    use native_contract::Host;
+    let (_root, mut host, mut request) = fixture(None);
+    set_owner_usable(&mut host);
+    let mut owner = host.account_overrides.remove("pool-a").unwrap();
+    owner.id = "out-of-pool-owner".into();
+    owner.user_id = Some("user".into());
+    owner.account_id = Some("protected".into());
+    let mut alias = owner.clone();
+    alias.id = "sole-pool-member".into();
+    host.account_overrides.insert(owner.id.clone(), owner.clone());
+    host.account_overrides.insert(alias.id.clone(), alias.clone());
+    let collection = host.collection_override.as_mut().unwrap();
+    collection.account_ids = vec![alias.id.clone()];
+    collection.bound_oauth_account_id = Some(owner.id.clone());
+    collection.bound_oauth_quota_reserve = Some(CodexLocalAccessQuotaReserve {
+        hourly_percent: 20, weekly_percent: 10, strict: true, safety_margin_percent: 1,
+    });
+    let pool = DeskOverloadPool::default();
+    pool.sync_members(collection);
+    host.desk_pool = Some(pool.clone());
+    request.preferred_account_id = None;
+    request.thread_id = None;
+    request.session_id = None;
+    let blocked = host.route(&caller(), request.clone()).await.err().unwrap();
+    assert_eq!(blocked.code, "quota_reserved");
+    assert_eq!(host.quota_owner_id(&alias.id), owner.id.as_str());
+    assert_eq!(host.check_quota_before_send(&alias.id).unwrap_err().code, "quota_reserved");
+    assert!(pool.snapshot().identity_ids.is_empty());
+    assert!(pool.move_members(std::slice::from_ref(&owner.id)).is_err());
+    let status = build_quota_reserve_status(host.collection_override.as_ref().unwrap(), &pool).unwrap();
+    assert_eq!(status.shared_account_ids, [alias.id.clone()]);
+    assert!(status.blocked);
+    host.account_overrides.get_mut(&alias.id).unwrap().account_id = Some("independent".into());
+    assert_eq!(host.route(&caller(), request).await.unwrap().account_id, alias.id);
+    assert_eq!(host.quota_owner_id(&alias.id), alias.id.as_str());
 }

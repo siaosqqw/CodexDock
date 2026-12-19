@@ -21,7 +21,7 @@ import { CodexExperimentalModelEditor } from './CodexExperimentalModelEditor';
 export function CodexQuickConfigCard({ onClose }: { onClose?: () => void }) {
   const { t } = useTranslation();
   useEscClose(true, onClose ?? (() => {}));
-  const [configPath, setConfigPath] = useState('~/.codex/config.toml');
+  const [configPath, setConfigPath] = useState<string>();
   const [loadedConfig, setLoadedConfig] = useState<CodexQuickConfig | null>(null);
   const [contextOverrideEnabled, setContextOverrideEnabled] = useState(false);
   const [contextWindow, setContextWindow] = useState('');
@@ -210,7 +210,7 @@ export function CodexQuickConfigCard({ onClose }: { onClose?: () => void }) {
         <div className="modal-body">
           <div className="codex-quick-config-card__path">
             <span>{t('codex.modelProviders.quickConfig.configPath')}</span>
-            <code>{configPath}</code>
+            {configPath && <code>{configPath}</code>}
           </div>
 
           <CodexContextManagementControl variant="settings" />

@@ -41,7 +41,6 @@ pub async fn codex_proxy_direct_hosts_save(
         })?
         .codex_proxy_direct_hosts;
         let _ = app.emit("codex:proxy-direct-hosts-changed", &saved);
-        crate::modules::t3code_provider_bindings::schedule_codex_proxy_sync();
         Ok::<_, String>(saved)
     });
     tokio::time::timeout(std::time::Duration::from_secs(5), task)

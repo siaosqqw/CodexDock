@@ -26,7 +26,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
-import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
+import { confirm as confirmDialog, open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   isPrivacyModeEnabledByDefault,
@@ -42,6 +42,7 @@ import {
   normalizeProviderPagePlatformId,
 } from '../utils/accountSyncEvents';
 import {
+  codexImportConfirmation,
   consumeQueuedExternalProviderImportForPlatform,
   EXTERNAL_PROVIDER_IMPORT_EVENT,
   type ExternalProviderImportPayload,
@@ -189,6 +190,7 @@ export interface ProviderPageConfig<TAccount extends ProviderAccountBase> {
   onExternalImportCompleted?: (accountIds: string[]) => void | Promise<void>;
   /** 首次渲染时使用的搜索内容 */
   searchPersistenceField?: string;
+  temporaryFilters?: boolean;
   defaultSortBy?: string;
   /**
    * 自定义删除确认的 Enter 行为（例如 Codex 批量删除）。
@@ -690,6 +692,7 @@ export function useProviderAccountsPage<TAccount extends ProviderAccountBase>(
     dataService,
     isAccountAuthExpired,
     searchPersistenceField,
+    temporaryFilters,
     defaultSortBy: defaultSortByConfig,
     onExternalImportCompleted,
   } = config;
@@ -796,7 +799,7 @@ export function useProviderAccountsPage<TAccount extends ProviderAccountBase>(
     () => {
       if (!searchPersistenceField || !readAccountsOverviewFilterPersistenceEnabled(filterPersistenceScope)) return '';
       return readAccountsOverviewFilterField(filterPersistenceScope, searchPersistenceField, '');
-    },
+    }, false, temporaryFilters,
   );
   const [filterType, setFilterType] = useAccountsOverviewFilterState<string>(filterPersistenceScope, FILTER_FIELD_FILTER_TYPE, () => {
     if (!readAccountsOverviewFilterPersistenceEnabled(filterPersistenceScope)) {
@@ -878,7 +881,7 @@ export function useProviderAccountsPage<TAccount extends ProviderAccountBase>(
     return normalizeStringArray(
       readAccountsOverviewFilterStringArray(filterPersistenceScope, FILTER_FIELD_TAGS),
     );
-  });
+  }, false, temporaryFilters);
   const [groupByTag, setGroupByTag] = useAccountsOverviewFilterState<boolean>(filterPersistenceScope, FILTER_FIELD_GROUP_BY_TAG, () => {
     if (!readAccountsOverviewFilterPersistenceEnabled(filterPersistenceScope)) {
       return false;
@@ -890,7 +893,7 @@ export function useProviderAccountsPage<TAccount extends ProviderAccountBase>(
         false,
       ),
     );
-  });
+  }, false, temporaryFilters);
   const [showTagFilter, setShowTagFilter] = useState(false);
   const [showTagModal, setShowTagModal] = useState<string | null>(null);
   const [tagDeleteConfirm, rawSetTagDeleteConfirm] = useState<{
@@ -932,11 +935,11 @@ export function useProviderAccountsPage<TAccount extends ProviderAccountBase>(
       if (prev.includes(tag)) return prev.filter((item) => item !== tag);
       return [...prev, tag];
     });
-  }, []);
+  }, [setTagFilter]);
 
   const clearTagFilter = useCallback(() => {
     setTagFilter([]);
-  }, []);
+  }, [setTagFilter]);
 
   const requestDeleteTag = useCallback(
     (tag: string) => {
@@ -989,7 +992,7 @@ export function useProviderAccountsPage<TAccount extends ProviderAccountBase>(
       setDeletingTag(false);
     }
   }, [tagDeleteConfirm, deletingTag, accounts, normalizeTag, updateAccountTags, fetchAccounts, maskAccountText,
-    config.getDisplayEmail, setTagDeleteConfirm, setTagDeleteConfirmError, t]);
+    config.getDisplayEmail, setTagDeleteConfirm, setTagDeleteConfirmError, setTagFilter, t]);
 
   const openTagModal = useCallback((accountId: string) => {
     setShowTagModal(accountId);
@@ -1023,10 +1026,10 @@ export function useProviderAccountsPage<TAccount extends ProviderAccountBase>(
     return () => document.removeEventListener('mousedown', handleClick);
   }, [showTagFilter]);
 
-  // ─── Fetch on mount ───────────────────────────────────────────────────
+  // CodexDock loads both the list and current account before the lazy page mounts.
   useEffect(() => {
-    fetchAccounts();
-  }, [fetchAccounts]);
+    if (platformId !== 'codex') void fetchAccounts();
+  }, [fetchAccounts, platformId]);
 
   // ─── CRUD ─────────────────────────────────────────────────────────────
   const [refreshing, setRefreshing] = useState<string | null>(null);
@@ -1314,6 +1317,7 @@ export function useProviderAccountsPage<TAccount extends ProviderAccountBase>(
   const exportModal = useExportJsonModal({
     exportFilePrefix,
     exportJsonByIds: dataService.exportAccounts,
+    privateFile: platformId === 'codex',
     onError: handleExportError,
   });
 
@@ -1578,6 +1582,17 @@ export function useProviderAccountsPage<TAccount extends ProviderAccountBase>(
               ? applyExplicitApiBaseUrlToExternalImportItems(resolvedItems, request, t('codex.modelProviders.validation.baseUrlInvalid'))
               : resolvedItems;
 
+          if (platformId === 'codex') {
+            const accepted = await confirmDialog(codexImportConfirmation(items, request.activate), {
+              title: '确认外部导入', kind: 'warning',
+              okLabel: request.activate ? '导入并切换' : '导入', cancelLabel: '取消',
+            });
+            if (!accepted) {
+              setExternalImportProgress(buildInitialExternalImportProgress());
+              return;
+            }
+          }
+
           let success = 0;
           const failures: ExternalImportProgressFailure[] = [];
           const importedAccountIds: string[] = [];
@@ -1707,6 +1722,8 @@ export function useProviderAccountsPage<TAccount extends ProviderAccountBase>(
             progress: 100,
             message: String(error).replace(/^Error:\s*/, ''),
           });
+        } finally {
+          request.onFinished?.();
         }
       })();
     },

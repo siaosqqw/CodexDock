@@ -1,8 +1,11 @@
 import { codexServiceModelScope } from "../utils/codexModelRoutingValue";
-import { openProxyManagement } from '../utils/proxyManagementNavigation';
+import { subscribeApiLaunchPreview } from "../components/codex/apiLaunchPreviewRequest";
+import { CODEX_LAUNCH_PREVIEW_API_SERVICE_CARD_KEY } from "../utils/codexLaunchPreviewInstancePreference";
+import { CodexInstanceGatewaysModal } from "../components/CodexInstanceGatewaysModal";
+import { CodexAddAccountDialog } from "./CodexAddAccountDialog";
 import { CodexDeviceRestrictions } from "../components/codex/CodexDeviceRestrictions";
 import { resolveCodexAccountDisplayName } from "../utils/codexAccountDisplayName";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import {
   RefreshCw,
@@ -15,7 +18,6 @@ import {
   Minimize2,
 } from "lucide-react";
 import { buildCodexAccountPresentation } from "../presentation/platformAccountPresentation";
-import { CodexOverviewTabsHeader } from "../components/CodexOverviewTabsHeader";
 import { CodexInstancesContent } from "./CodexInstancesPage";
 import { CodexLaunchPreviewModal } from "../components/codex/CodexLaunchPreviewModal";
 import { AccountFormReadDialog } from "../components/AccountFormReadDialog";
@@ -27,23 +29,18 @@ import { getCodexQuotaWindowLabel, isCodexApiKeyAccount, type CodexAccount } fro
 import type { useCodexAccountsPageController } from "./CodexAccountsPage";
 import { CodexOAuthBindingModal } from "./CodexOAuthBindingModal";
 import { CodexAccountsOverviewPanel } from "./CodexAccountsOverviewPanel";
-import { CodexTopLayoutPage } from "../components/codex/CodexTopLayoutPage";
 import { CodexQuotaHistoryPage } from "../components/codex/CodexQuotaHistoryPage";
-import {
-  normalizeCodexTopLayout,
-} from "../utils/codexTopLayoutPreferences";
 
-
-import { useCodexTopLayoutPreference } from "../hooks/useCodexTopLayoutPreference";
-
-import { codexPageRegistry } from '../components/codex/codexPageRegistry';
-
-export type CodexAccountsViewProps = ReturnType<typeof useCodexAccountsPageController> & { active: boolean };
+export type CodexAccountsViewProps = ReturnType<typeof useCodexAccountsPageController> & {
+  active: boolean;
+};
 
 /** 渲染 CodexAccountsPage 的界面；业务状态与动作统一由 Controller 提供。 */
 export function CodexAccountsView(props: CodexAccountsViewProps) {
   const {
     accounts,
+    applyAccountServiceState,
+    restoreLaunchPreviewInstanceId,
     activeBatchImportCheckQuota,
     activeLaunchPreviewAccount,
     activeTab,
@@ -136,27 +133,12 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
     wakeupPresetManagerSignal,
   } = props;
   const serviceModelScope = useMemo(() => codexServiceModelScope(localAccessCollection), [localAccessCollection]);
-  const [sessionUsageRequested, setSessionUsageRequested] = useState(false);
-  useEffect(() => {
-    if (activeTab !== "sessions") setSessionUsageRequested(false);
-  }, [activeTab]);
-  const { layout: savedTopLayout, changeLayout: setTopLayout, storageError, retry } = useCodexTopLayoutPreference();
-  const pageRegistry = useMemo(() => codexPageRegistry(t), [t]);
-  const topLayout = useMemo(() => normalizeCodexTopLayout(savedTopLayout, pageRegistry.map(page => page.id)), [savedTopLayout, pageRegistry]);
-  useEffect(() => {
-    if (activeTab === 'proxy') {
-      openProxyManagement({ section: 'accounts', platform: 'codex' });
-      setActiveTab('overview');
-    } else if (!pageRegistry.some(page => page.id === activeTab)) setActiveTab('overview');
-  }, [activeTab, pageRegistry, setActiveTab]);
-  useEffect(() => {
-    const openPage = (event: Event) => {
-      const id = (event as CustomEvent).detail;
-      if (pageRegistry.some(page => page.id === id)) setActiveTab(id);
-    };
-    window.addEventListener('codex:open-builtin-page', openPage);
-    return () => window.removeEventListener('codex:open-builtin-page', openPage);
-  }, [pageRegistry, setActiveTab]);
+  useEffect(() => subscribeApiLaunchPreview(state => {
+    applyAccountServiceState(state);
+    restoreLaunchPreviewInstanceId(CODEX_LAUNCH_PREVIEW_API_SERVICE_CARD_KEY);
+    setLocalAccessLaunchPreviewOpen(true);
+  }), [applyAccountServiceState, restoreLaunchPreviewInstanceId, setLocalAccessLaunchPreviewOpen]);
+
   /** 启动预览里的 OAuth 绑定信息（仅 API Key 账号展示）。 */
   const launchPreviewOAuthBindingAccount =
     activeLaunchPreviewAccount && isCodexApiKeyAccount(activeLaunchPreviewAccount)
@@ -220,30 +202,8 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
     <div
       className={`codex-accounts-page codex-accounts-page--${overviewLayoutMode}`}
     >
-      <CodexOverviewTabsHeader
-        pageRegistry={pageRegistry}
-        active={activeTab}
-        onTabChange={(tab) => tab === 'proxy' ? openProxyManagement({ section: 'accounts', platform: 'codex' }) : setActiveTab(tab)}
-        tabs={topLayout.order}
-        tabPlacement={topLayout.placement}
-      />
-
       {activeTab === "overview" && <CodexDeviceRestrictions accounts={accounts} maskAccountText={maskAccountText} />}
 
-      {storageError && (
-        <div className="codex-top-layout-save-error" role="alert">
-          <CircleAlert size={16} />
-          <span>{t(`codex.more.topLayout${storageError === "read" ? "Read" : "Save"}Failed`)}</span>
-          <button type="button" className="btn btn-secondary compact" onClick={retry}>{t("common.retry")}</button>
-        </div>
-      )}
-
-      {activeTab === "top-layout" && <CodexTopLayoutPage
-        pages={pageRegistry}
-        layout={topLayout}
-        onChange={setTopLayout}
-        onBack={() => setActiveTab("overview")}
-      />}
       {activeTab === "quota-history" && <CodexQuotaHistoryPage
         accounts={accounts}
         resolveDisplayName={(account) =>
@@ -417,7 +377,7 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
                     <div className="codex-batch-import-stat-grid">
                       <div>
                         <span>
-                          {t("codex.batchImport.groups.ready", "可导入")}
+                          可新增
                         </span>
                         <strong>{batchImportCounts.ready}</strong>
                       </div>
@@ -441,6 +401,13 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
                       </div>
                     </div>
 
+                    {(batchImportCounts.existing + batchImportCounts.duplicate + batchImportCounts.stale > 0) && (
+                      <p className="codex-batch-import-subtitle" role="status">
+                        默认只选新增账号。勾选已存在的账号会更新原记录。
+                        {batchImportCounts.duplicate > 0 && ` 同批重复 ${batchImportCounts.duplicate} 条，已跳过。`}
+                        {batchImportCounts.stale > 0 && ` 登录信息较旧 ${batchImportCounts.stale} 条，已保护本机记录。`}
+                      </p>
+                    )}
                     <div className="codex-batch-import-toolbar">
                       <div className="codex-batch-import-toolbar-main">
                         <span>{batchImportSelectedCountLabel}</span>
@@ -505,12 +472,12 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
                             batchImportBusy ||
                             !batchImportVisibleItems.some((item) =>
                               batchImportSelectableIdSet.has(item.itemId) &&
-                              (item.status === "ready" || item.status === "existing"),
+                              item.status === "ready",
                             )
                           }
                           onClick={selectReadyBatchImportAccounts}
                         >
-                          {t("codex.batchImport.selectReady", "选择正常账号")}
+                          只选新增账号
                         </button>
                         <button
                           type="button"
@@ -607,8 +574,8 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
                                 <span>{item.accountType}</span>
                               </div>
                               <div className="codex-batch-import-row-meta">
-                                <span>{item.source}</span>
-                                {item.provider && <span>{item.provider}</span>}
+                                <span>{maskAccountText(item.source)}</span>
+                                {item.provider && <span>{maskAccountText(item.provider)}</span>}
                                 {item.quotaWindows?.map(({ kind, percentage, windowMinutes }) => {
                                   const windowLabel = kind === "relay"
                                     ? t("codex.quota.monthlyCredits")
@@ -634,14 +601,9 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
                                     {t("codex.batchImport.quotaFailed", "异常")}
                                   </span>
                                 )}
-                                {item.status === "existing" && (
-                                  <span>
-                                    {t(
-                                      "codex.batchImport.groups.existing",
-                                      "已存在",
-                                    )}
-                                  </span>
-                                )}
+                                {item.existing && selectable && <span>已存在 · 可手动更新</span>}
+                                {item.status === "duplicate" && <span>同批重复 · 已跳过</span>}
+                                {item.status === "stale" && <span>登录信息较旧 · 已跳过</span>}
                                 {item.status === "invalid" && (
                                   <span>
                                     {t(
@@ -653,7 +615,7 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
                               </div>
                               {(item.quotaError || item.error) && (
                                 <small className="codex-batch-import-row-error">
-                                  {item.quotaError || item.error}
+                                  {item.error || item.quotaError}
                                 </small>
                               )}
                             </div>
@@ -938,17 +900,10 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
       {renderApiKeyUsageDetailModal()}
       {renderQuotaErrorDetailModal()}
 
-      {activeTab === "overview" && (
-        <CodexAccountsOverviewPanel
-          {...props}
-          onOpenSessionUsage={() => {
-            setSessionUsageRequested(true);
-            setActiveTab("sessions");
-          }}
-        />
-      )}
+      {activeTab === "overview" && <CodexAccountsOverviewPanel {...props} />}
+      {props.showAddModal && <CodexAddAccountDialog {...props} />}
 
-      {cliLaunchModal && (
+      {cliLaunchModal && createPortal(
         <CodexCliLaunchDialog
           subjectLabel={t("common.shared.columns.account", "账号")}
           subjectValue={cliLaunchModal.accountLabel}
@@ -990,7 +945,7 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
           onCopy={handleCopyCodexCliCommand}
           onExecute={(command) => void handleExecuteCodexCli(command)}
           showCancelButton
-        />
+        />, document.body
       )}
       {activeLaunchPreviewAccount && (
         <CodexLaunchPreviewModal
@@ -1018,7 +973,7 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
           onExecute={handleExecuteLaunchPreview}
         />
       )}
-      {localAccessLaunchPreviewOpen && (
+      {localAccessLaunchPreviewOpen && createPortal(
         <CodexLaunchPreviewModal
           accountLabel={t("codex.localAccess.title", "API 服务")}
           accountMetaLabel={t("codex.apiSwitchNotice.type.apiKey", "API 密钥")}
@@ -1043,14 +998,16 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
           }
           onClose={() => setLocalAccessLaunchPreviewOpen(false)}
           onExecute={handleExecuteLocalAccessLaunchPreview}
-        />
+        />, document.body
       )}
 
       {/* 账号级 OAuth 绑定弹框放在启动预览之后，保证从预览里打开时显示在最上层。 */}
-      <CodexOAuthBindingModal {...props} />
+      {createPortal(<CodexOAuthBindingModal {...props} />, document.body)}
 
       {activeTab === "instances" && (
         <CodexInstancesContent
+          onOpenGateways={props.openInstanceGateways}
+          active={props.active}
           accountsForSelect={sortedAccountsForInstances}
           serviceModelScope={serviceModelScope}
           resolveLaunchPreviewSummary={buildAccountLaunchPreviewSummary}
@@ -1068,15 +1025,25 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
         />
       )}
 
-      {activeTab === "sessions" && (
-        <CodexSessionManager initialView={sessionUsageRequested ? "usage" : "list"} />
-      )}
+      {props.instanceGatewaysOpen && <CodexInstanceGatewaysModal
+        isOpen
+        gateways={props.instanceGateways}
+        loading={props.instanceGatewaysLoading}
+        error={props.instanceGatewaysError}
+        maskAccountText={maskAccountText}
+        onRefresh={() => void props.refreshInstanceGateways()}
+        onStopGateway={props.stopInstanceGateway}
+        onRestartGateway={props.restartInstanceGateway}
+        onClose={props.closeInstanceGateways}
+      />}
+
+      {activeTab === "sessions" && <CodexSessionManager initialView="list" />}
 
       {apiKeyEditorRead.status !== 'ready' && <AccountFormReadDialog title={t('common.apiKeyAccount')}
         status={apiKeyEditorRead.status} error={apiKeyEditorReadError} onRetry={apiKeyEditorRead.retry} onClose={closeApiKeyCredentialsModal} />}
       {(activeTab === "providers" || editingApiKeyCredentialsId) && <CodexModelProviderManager
           accounts={accounts}
-          active={activeTab === "providers"}
+          active={props.active && activeTab === "providers"}
           initialProviders={managedProviders}
           editingAccountId={editingApiKeyCredentialsId}
           onAccountEditorClose={closeApiKeyCredentialsModal}

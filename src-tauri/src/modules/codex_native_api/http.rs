@@ -114,6 +114,9 @@ pub(super) async fn read_request(
     match result {
         Ok((caller, body, headers)) => {
             tracker.authorized(&caller, body["model"].as_str().unwrap_or(""));
+            if parts.uri.path().ends_with("/responses") {
+                tracker.observe_turn(&caller, &parts.headers, &body, "http");
+            }
             tracker.payload_with("client_request", "http", &parts.headers, || body.to_string());
             Ok(Input {
                 tracker,
@@ -330,6 +333,9 @@ pub(super) async fn dispatch_responses(
         raw_chat,
     } = input;
     let client_stream = !compact && body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    if client_stream {
+        tracker.response_stream(super::diagnostics::ResponseStream::Sse);
+    }
     let requested_model = body
         .get("model")
         .and_then(Value::as_str)
@@ -594,6 +600,7 @@ async fn forward_with_policy(
         );
     }
     if is_sse && status.is_success() && client_stream {
+        tracker.response_stream(super::diagnostics::ResponseStream::Sse);
         let event_limit = state.options.max_event_bytes;
         let fence = super::bootstrap::Fence::new(
             !prepared.route.chatgpt_plan || policy.continuous_overload_retry,
@@ -917,6 +924,19 @@ async fn forward_with_policy(
         }
         tracker.capture_upstream_error(status.as_u16(), value);
         if status.is_success() {
+            if !compact
+                && prepared.source_body["generate"] != false
+                && super::response_product::empty_completion(value)
+            {
+                let error = ServiceError::new(
+                    502,
+                    super::response_product::CODE,
+                    super::response_product::MESSAGE,
+                );
+                tracker.capture_usage(&value.get("response").unwrap_or(value).get("usage").cloned());
+                tracker.fail(&error).await;
+                return Err(error);
+            }
             if super::upstream_errors::chat_failure(value, 502).is_some() {
                 let error = super::output_error::event_failure(value, 502);
                 tracker.fail(&error).await;
@@ -961,9 +981,13 @@ async fn forward_with_policy(
             tracker.record_response_model(&prepared.route, value);
         }
         tracker.response_tier(value.get("service_tier").and_then(Value::as_str));
-        if let Err(error) = mapping::observe_event(&state, &prepared, value).await {
-            tracker.fail(&error).await;
-            return Err(error);
+        match mapping::observe_event(&state, &prepared, value).await {
+            Ok(Some(checkpoint)) => tracker.checkpoint_state(checkpoint),
+            Ok(None) => {}
+            Err(error) => {
+                tracker.fail(&error).await;
+                return Err(error);
+            }
         }
     }
     let failed_terminal = value
@@ -1105,6 +1129,7 @@ struct StreamingResponse {
 impl StreamingResponse {
     async fn observe_frames(&mut self, frames: Vec<SseFrame>) -> Result<Bytes, ServiceError> {
         let mut bytes = Vec::new();
+        let mut text_chars = 0;
         for mut frame in frames {
             // Observe original SSE names and payload before public normalization.
             self.stream_recovery.observe(&frame);
@@ -1136,6 +1161,12 @@ impl StreamingResponse {
             let mut outgoing = frame.bytes.clone();
             if let Some(mut event) = frame.value {
                 self.tracker.first_response_event(&event);
+                if !self.prepared.compact
+                    && self.observation.check_product(&mut event, &self.prepared.source_body)
+                {
+                    frame.identity_event = None;
+                    self.tracker.capture_usage(&event.pointer("/response/usage").cloned());
+                }
                 if self.prepared.route.chatgpt_plan {
                     super::chatgpt_plan_wire::validate_event(frame.identity_event.as_ref().unwrap_or(&event))?;
                 }
@@ -1158,12 +1189,14 @@ impl StreamingResponse {
                 if frame.identity_event.is_some() {
                     self.prepared.binding.abort_rebuild();
                 }
-                mapping::observe_event(
+                if let Some(checkpoint) = mapping::observe_event(
                     &self.state,
                     &self.prepared,
                     frame.identity_event.as_ref().unwrap_or(&event),
                 )
-                .await?;
+                .await? {
+                    self.tracker.checkpoint_state(checkpoint);
+                }
                 self.tracker.quota_event(&event);
                 self.observation.observe(&event);
                 if self.observation.succeeded {
@@ -1201,6 +1234,7 @@ impl StreamingResponse {
                 }
                 if !super::response_wire::visible(&event, super::output_error::is_codex_client(&self.prepared.source_headers)) { continue; }
                 if public_frame {
+                    text_chars += RequestTracker::output_text_chars(&event);
                     for notice in self.wire.present_switch(&mut event, &self.tracker, &self.prepared).await {
                         bytes.extend_from_slice(&super::output_error::event_sse(&notice));
                     }
@@ -1216,6 +1250,9 @@ impl StreamingResponse {
                 break;
             }
         }
+        // A later malformed frame can discard the whole batch. Record only
+        // when the body is ready to yield the visible text to the HTTP layer.
+        self.tracker.text_forwarded(text_chars);
         Ok(bytes.into())
     }
 
@@ -1345,6 +1382,12 @@ async fn collect_sse(
                     }
                     let Some(mut event) = frame.value else { continue };
                     tracker.first_response_event(&event);
+                    if !prepared.compact
+                        && observation.check_product(&mut event, &prepared.source_body)
+                    {
+                        frame.identity_event = None;
+                        tracker.capture_usage(&event.pointer("/response/usage").cloned());
+                    }
                     if prepared.route.chatgpt_plan {
                         super::chatgpt_plan_wire::validate_event(frame.identity_event.as_ref().unwrap_or(&event))?;
                     }
@@ -1355,12 +1398,14 @@ async fn collect_sse(
                     if frame.identity_event.is_some() {
                         prepared.binding.abort_rebuild();
                     }
-                    mapping::observe_event(
+                    if let Some(checkpoint) = mapping::observe_event(
                         state,
                         prepared,
                         frame.identity_event.as_ref().unwrap_or(&event),
                     )
-                    .await?;
+                    .await? {
+                        tracker.checkpoint_state(checkpoint);
+                    }
                     tracker.quota_event(&event);
                     wire.stamp_event(&mut event);
                     observation.observe(&event);
@@ -1401,6 +1446,12 @@ async fn collect_sse(
                     }
                     let Some(mut event) = frame.value else { continue };
                     tracker.first_response_event(&event);
+                    if !prepared.compact
+                        && observation.check_product(&mut event, &prepared.source_body)
+                    {
+                        frame.identity_event = None;
+                        tracker.capture_usage(&event.pointer("/response/usage").cloned());
+                    }
                     if prepared.route.chatgpt_plan {
                         super::chatgpt_plan_wire::validate_event(frame.identity_event.as_ref().unwrap_or(&event))?;
                     }
@@ -1411,12 +1462,14 @@ async fn collect_sse(
                     if frame.identity_event.is_some() {
                         prepared.binding.abort_rebuild();
                     }
-                    mapping::observe_event(
+                    if let Some(checkpoint) = mapping::observe_event(
                         state,
                         prepared,
                         frame.identity_event.as_ref().unwrap_or(&event),
                     )
-                    .await?;
+                    .await? {
+                        tracker.checkpoint_state(checkpoint);
+                    }
                     tracker.quota_event(&event);
                     wire.stamp_event(&mut event);
                     observation.observe(&event);

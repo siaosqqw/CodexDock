@@ -9,24 +9,10 @@ use std::path::{Path, PathBuf};
 
 const OVERRIDE_SUFFIX: &str = ".backup-directory.json";
 const MAX_OVERRIDE_BYTES: u64 = 128 * 1024;
-const DATA_ROOT_ENV_KEYS: [&str; 3] = [
-    "COCKPIT_TOOLS_TEST_DATA_DIR",
-    "COCKPIT_TEST_DATA_DIR",
-    "COCKPIT_TOOLS_DATA_DIR",
-];
 
 #[derive(Serialize, Deserialize)]
 struct BackupDirectoryOverride {
     directory_path: PathBuf,
-}
-
-fn environment_data_root(mut read: impl FnMut(&str) -> Option<String>) -> Option<PathBuf> {
-    DATA_ROOT_ENV_KEYS.iter().find_map(|key| {
-        read(key)
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    })
 }
 
 fn adjacent_override_path(root: &Path) -> Result<PathBuf, String> {
@@ -44,26 +30,21 @@ fn adjacent_override_path(root: &Path) -> Result<PathBuf, String> {
 }
 
 fn override_path() -> Result<PathBuf, String> {
-    if let Some(root) = environment_data_root(|key| std::env::var(key).ok()) {
-        return adjacent_override_path(&root);
-    }
-    {
-        if let Some(root) = crate::modules::data_paths::active_custom_data_dir()? {
-            // A drive root has no sibling directory in which to store its preference.
-            return if root.file_name().is_none() {
-                Ok(root.join(".cockpit_tools.backup-directory.json"))
-            } else {
-                adjacent_override_path(&root)
-            };
-        }
-        let home = dirs::home_dir().ok_or("无法获取用户主目录")?;
-        let name = if crate::modules::data_paths::is_dev_profile() {
-            crate::modules::data_paths::DEV_DATA_DIR
+    if let Some(root) = crate::modules::data_paths::active_custom_data_dir()? {
+        // A drive root has no sibling directory in which to store its preference.
+        return if root.file_name().is_none() {
+            Ok(root.join(".codex_desk.backup-directory.json"))
         } else {
-            crate::modules::data_paths::DATA_DIR
+            adjacent_override_path(&root)
         };
-        adjacent_override_path(&home.join(name))
     }
+    let home = dirs::home_dir().ok_or("无法获取用户主目录")?;
+    let name = if crate::modules::data_paths::is_dev_profile() {
+        crate::modules::data_paths::DEV_DATA_DIR
+    } else {
+        crate::modules::data_paths::DATA_DIR
+    };
+    adjacent_override_path(&home.join(name))
 }
 
 fn read_override_at(path: &Path) -> Result<Option<PathBuf>, String> {

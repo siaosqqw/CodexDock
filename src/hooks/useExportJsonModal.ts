@@ -6,6 +6,7 @@ import { presentWindowsOperationError } from '../utils/windowsOperationDialog';
 
 interface UseExportJsonModalOptions {
   exportFilePrefix: string;
+  privateFile?: boolean;
   exportJsonByIds: (ids: string[]) => Promise<string>;
   onError?: (error: unknown) => void;
 }
@@ -60,7 +61,7 @@ function getDirectoryPath(filePath: string): string {
 }
 
 export function useExportJsonModal(options: UseExportJsonModalOptions): UseExportJsonModalReturn {
-  const { exportFilePrefix, exportJsonByIds, onError } = options;
+  const { exportFilePrefix, exportJsonByIds, privateFile, onError } = options;
 
   const [preparing, setPreparing] = useState(false);
   const [showModal, setShowModal] = useState(false);
@@ -110,7 +111,7 @@ export function useExportJsonModal(options: UseExportJsonModalOptions): UseExpor
       });
       if (!filePath) return null;
       const writeFile = async () => {
-        await invoke('save_text_file', { path: filePath, content: json });
+        await invoke('save_text_file', { path: filePath, content: json, private: privateFile });
       };
       try {
         await writeFile();
@@ -133,7 +134,7 @@ export function useExportJsonModal(options: UseExportJsonModalOptions): UseExpor
       }
       return filePath;
     },
-    [resolveDefaultExportPath],
+    [privateFile, resolveDefaultExportPath],
   );
 
   const startExport = useCallback(

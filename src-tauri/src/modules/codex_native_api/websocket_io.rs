@@ -128,21 +128,19 @@ pub(super) trait MessageCodec: Sized {
     fn decode(frame: Frame) -> Result<Self, Error>;
     fn encode(self) -> Result<Frame, Error>;
 }
+fn invalid_utf8(_: std::str::Utf8Error) -> Error {
+    Error::Io(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "Invalid WebSocket UTF-8",
+    ))
+}
+
 impl MessageCodec for Message {
     fn decode(frame: Frame) -> Result<Self, Error> {
         let opcode = frame.opcode();
         let data = frame.into_payload();
         Ok(match opcode {
-            OpCode::Text => Message::Text(
-                String::from_utf8(data.to_vec())
-                    .map_err(|_| {
-                        Error::Io(std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            "Invalid WebSocket UTF-8",
-                        ))
-                    })?
-                    .into(),
-            ),
+            OpCode::Text => Message::Text(data.try_into().map_err(invalid_utf8)?),
             OpCode::Binary => Message::Binary(data),
             OpCode::Ping => Message::Ping(data),
             OpCode::Pong => Message::Pong(data),
@@ -164,7 +162,7 @@ impl MessageCodec for Message {
     }
     fn encode(self) -> Result<Frame, Error> {
         Ok(match self {
-            Message::Text(text) => Frame::text(text.to_string()),
+            Message::Text(text) => Frame::text(text),
             Message::Binary(bytes) => Frame::binary(bytes),
             Message::Ping(bytes) => Frame::ping(bytes),
             Message::Pong(bytes) => Frame::pong(bytes),
@@ -188,8 +186,13 @@ impl MessageCodec for Message {
 impl MessageCodec for axum::extract::ws::Message {
     fn decode(frame: Frame) -> Result<Self, Error> {
         use axum::extract::ws::{CloseFrame, Message as Client};
+        // Decode directly into the client's checked Bytes wrapper. Converting
+        // through the upstream wrapper would copy large histories twice.
+        if frame.opcode() == OpCode::Text {
+            return Ok(Client::Text(frame.into_payload().try_into().map_err(invalid_utf8)?));
+        }
         Ok(match Message::decode(frame)? {
-            Message::Text(text) => Client::Text(text.to_string().into()),
+            Message::Text(_) => unreachable!(),
             Message::Binary(bytes) => Client::Binary(bytes),
             Message::Ping(bytes) => Client::Ping(bytes),
             Message::Pong(bytes) => Client::Pong(bytes),
@@ -203,7 +206,7 @@ impl MessageCodec for axum::extract::ws::Message {
     fn encode(self) -> Result<Frame, Error> {
         use axum::extract::ws::Message as Client;
         match self {
-            Client::Text(text) => Message::Text(text.to_string().into()),
+            Client::Text(text) => return Ok(Frame::text(text)),
             Client::Binary(bytes) => Message::Binary(bytes),
             Client::Ping(bytes) => Message::Ping(bytes),
             Client::Pong(bytes) => Message::Pong(bytes),
@@ -276,5 +279,25 @@ impl<S: AsyncRead + AsyncWrite + Unpin, M: MessageCodec + Unpin> Sink<M> for Soc
         Pin::new(&mut self.get_mut().inner)
             .poll_close(cx)
             .map_err(error)
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::{Frame, Message, MessageCodec};
+    use axum::{body::Bytes, extract::ws::Message as Client};
+
+    #[test]
+    fn websocket_text_reuses_large_payload_and_preserves_utf8_checks() {
+        let bytes = Bytes::from("历史🚀".repeat(128 * 1024));
+        for frame in [
+            Client::decode(Frame::text(bytes.clone())).unwrap().encode().unwrap(),
+            Message::decode(Frame::text(bytes.clone())).unwrap().encode().unwrap(),
+        ] {
+            assert_eq!(frame.payload().as_ptr(), bytes.as_ptr());
+            assert_eq!(frame.payload(), &bytes);
+        }
+        assert!(Client::decode(Frame::text(vec![0xff])).is_err());
+        assert!(Message::decode(Frame::text(vec![0xff])).is_err());
     }
 }

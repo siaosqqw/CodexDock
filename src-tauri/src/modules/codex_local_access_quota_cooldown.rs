@@ -123,14 +123,16 @@ fn account_quota_cooldown(account: &CodexAccount, now: i64) -> Option<AccountQuo
 }
 
 fn prune_account_quota_floors(collection: &mut CodexLocalAccessCollection) -> bool {
+    if collection.account_quota_floors.is_empty() { return false; }
     let len = collection.account_quota_floors.len();
+    let members: HashSet<_> = desk_service_member_ids(collection).collect();
     let mut changed = false;
     collection.account_quota_floors.retain(|id, floors| {
         let previous = *floors;
         floors.hourly_percent = floors.hourly_percent.filter(|floor| (1..=100).contains(floor));
         floors.weekly_percent = floors.weekly_percent.filter(|floor| (1..=100).contains(floor));
         changed |= previous != *floors;
-        collection.account_ids.contains(id) && !floors.is_empty()
+        members.contains(id) && !floors.is_empty()
     });
     changed || len != collection.account_quota_floors.len()
 }
@@ -142,11 +144,11 @@ fn prune_account_speeds(collection: &mut CodexLocalAccessCollection) -> bool {
 }
 
 fn prune_account_concurrency_limits(collection: &mut CodexLocalAccessCollection) -> bool {
+    if collection.account_concurrency_limits.is_empty() { return false; }
     let mut changed = false;
     let len = collection.account_concurrency_limits.len();
-    collection
-        .account_concurrency_limits
-        .retain(|id, _| collection.account_ids.contains(id));
+    let members: HashSet<_> = desk_service_member_ids(collection).collect();
+    collection.account_concurrency_limits.retain(|id, _| members.contains(id));
     if collection.account_concurrency_limits.len() != len {
         changed = true;
     }
@@ -254,14 +256,31 @@ fn persist_account_speed(
     published.ok_or_else(|| "CODEX_LOCAL_ACCESS_MEMBER_SPEED_STORAGE".into())
 }
 
+fn strictest_quota_floors(
+    collection: &CodexLocalAccessCollection,
+    members: &[String],
+) -> CodexLocalAccessQuotaFloors {
+    let mut result = CodexLocalAccessQuotaFloors::default();
+    for floor in members.iter().filter_map(|id| collection.account_quota_floors.get(id)) {
+        result.hourly_percent = result.hourly_percent.max(floor.hourly_percent);
+        result.weekly_percent = result.weekly_percent.max(floor.weekly_percent);
+    }
+    result
+}
+
 fn configured_pool_quota_floors(
     collection: &CodexLocalAccessCollection,
     account: &CodexAccount,
 ) -> Option<CodexLocalAccessQuotaFloors> {
-    collection.account_quota_floors.get(&account.id).copied()
-        .filter(|floors| !floors.is_empty())
-        .filter(|_| !account.is_api_key_auth() && !account.is_agent_identity_auth() && !account.is_web_session_auth()
-            && !collection.official_account_bindings.contains_key(&account.id))
+    if collection.account_quota_floors.is_empty() || account.is_api_key_auth()
+        || account.is_agent_identity_auth() || account.is_web_session_auth()
+        || collection.official_account_bindings.contains_key(&account.id) {
+        return None;
+    }
+    let members = account.desk_quota_members.as_deref()
+        .unwrap_or_else(|| std::slice::from_ref(&account.id));
+    let floors = strictest_quota_floors(collection, members);
+    (!floors.is_empty()).then_some(floors)
 }
 
 fn pool_account_quota_cooldown(
@@ -270,10 +289,14 @@ fn pool_account_quota_cooldown(
     now: i64,
 ) -> Option<AccountQuotaCooldown> {
     let floors = configured_pool_quota_floors(collection, account).unwrap_or_default();
-    account_quota_cooldown_at_floors(account, now, CodexLocalAccessQuotaFloors {
+    account_quota_cooldown_at_floors(account, now, effective_quota_windows(floors))
+}
+
+fn effective_quota_windows(floors: CodexLocalAccessQuotaFloors) -> CodexLocalAccessQuotaFloors {
+    CodexLocalAccessQuotaFloors {
         hourly_percent: floors.hourly_percent.or(Some(0)),
         weekly_percent: floors.weekly_percent.or(Some(0)),
-    })
+    }
 }
 
 fn account_quota_cooldown_at_floors(
@@ -283,7 +306,16 @@ fn account_quota_cooldown_at_floors(
         return None;
     }
     let quota = account.quota.as_ref()?;
-    let updated_at_ms = account.usage_updated_at.unwrap_or_default().saturating_mul(1000);
+    Some(window_quota_cooldown(quota, account.usage_updated_at, now, floors))
+}
+
+fn window_quota_cooldown(
+    quota: &CodexQuota,
+    observed_at: Option<i64>,
+    now: i64,
+    floors: CodexLocalAccessQuotaFloors,
+) -> AccountQuotaCooldown {
+    let updated_at_ms = observed_at.unwrap_or_default().saturating_mul(1000);
     let can_use_credits = quota_has_usable_credits(quota);
     let has_presence_flags =
         quota.hourly_window_present.is_some() || quota.weekly_window_present.is_some();
@@ -310,15 +342,39 @@ fn account_quota_cooldown_at_floors(
             _ => None,
         };
     }
-    Some(AccountQuotaCooldown {
+    AccountQuotaCooldown {
         exhausted,
         reset_at_ms: if exhausted { reset_at_ms } else { None },
         updated_at_ms,
-    })
+    }
+}
+
+// A key may see just one of the cards. Recompute its status from the same
+// confirmed group and quota observation used for an actual request.
+fn duplicate_quota_snapshot(
+    runtime: &GatewayRuntime, collection: &CodexLocalAccessCollection, now: i64,
+) -> HashMap<String, AccountQuotaCooldown> {
+    // Keep the per-card observations untouched. Removing a sibling or changing
+    // its identity must immediately lift protection specific to that sibling.
+    let mut projected = HashMap::new();
+    let pool = runtime.desk_pool.state();
+    for (source, (at, quota, _)) in &pool.duplicates.snapshots {
+        let group = &pool.duplicates.groups[source];
+        let floors = effective_quota_windows(strictest_quota_floors(collection, group));
+        let result = window_quota_cooldown(quota, *at, now, floors);
+        for id in group.iter() {
+            if runtime.account_quota_cooldowns.get(id)
+                .is_none_or(|prior| prior.updated_at_ms <= result.updated_at_ms) {
+                projected.insert(id.clone(), result.clone());
+            }
+        }
+    }
+    projected
 }
 
 fn sync_runtime_quota_cooldowns(runtime: &mut GatewayRuntime, accounts: &[CodexAccount], now: i64) {
     let Some(collection) = runtime.collection.as_ref() else { return; };
+    runtime.desk_pool.state().duplicates.observe(accounts);
     let allowed: HashSet<String> = effective_sidecar_account_ids(collection).into_iter().collect();
     runtime.account_quota_cooldowns.retain(|id, _| allowed.contains(id));
     for account in accounts.iter().filter(|account| allowed.contains(&account.id)) {
@@ -388,3 +444,7 @@ async fn account_quota_blocks_dispatch(account_id: &str, model: &str) -> bool {
     let runtime = gateway_runtime().lock().await;
     runtime.account_quota_cooldowns.get(account_id).is_some_and(|quota| quota.active(now_ms()))
 }
+
+#[cfg(test)]
+#[path = "codex_local_access_desk_capacity_tests.rs"]
+mod desk_capacity_tests;

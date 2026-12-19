@@ -26,6 +26,7 @@ export function useAccountsOverviewFilterState<T>(
   field: string | undefined,
   load: () => T,
   alwaysRemember = false,
+  temporary = false,
 ) {
   const getSnapshot = () => field === undefined ? '[false,false,null,false]' : JSON.stringify([
     areDurableUiSettingsHydrated(),
@@ -36,6 +37,9 @@ export function useAccountsOverviewFilterState<T>(
   const source = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const [hydrated, enabled, saved, disabledOnDisk] = JSON.parse(source) as [boolean, boolean, string | null, boolean];
   const [value, setValue] = useState(load);
+  // A cross-page drill-down has its own draft. The persisted view remains
+  // untouched even if the app closes before the user returns.
+  const [draft, setDraft] = useState(value);
   const previous = useRef({ scope, field, source, hydrated, enabled, value, shouldClear: false });
 
   useEffect(() => {
@@ -61,5 +65,5 @@ export function useAccountsOverviewFilterState<T>(
     }
   }, [scope, field, source, hydrated, enabled, saved, disabledOnDisk, value, load]);
 
-  return [value, setValue] as const;
+  return temporary ? [draft, setDraft] as const : [value, setValue] as const;
 }

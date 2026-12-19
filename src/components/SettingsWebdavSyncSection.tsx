@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Cloud, Download, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import {
-  DataTransferImportResult,
-  importDataTransferJson,
-} from '../services/dataTransferService';
+import { useCodexAccountStore } from '../stores/useCodexAccountStore';
+import { useCodexRestorePreview } from './CodexBackupScope';
 import {
   backupMaintenanceWarning,
   createManagedBackup,
   getAutoBackupSettings,
   getSelectionFromAutoBackupSettings,
+  restoreCodexBackup,
 } from '../services/scheduledBackupService';
 import {
   WEBDAV_SYNC_STATE_CHANGED_EVENT,
@@ -66,43 +65,15 @@ function formatRemoteTime(value: string | null | undefined, fallback: string): s
   return date.toLocaleString();
 }
 
-function buildImportFeedback(
-  result: DataTransferImportResult,
-  t: (key: string, options?: Record<string, unknown>) => string,
-): string {
-  const parts: string[] = [];
-  if (result.imported_account_count > 0) {
-    parts.push(t('settings.transfer.feedback.accountsImported', {
-      count: result.imported_account_count,
-      defaultValue: '已导入 {{count}} 个账号',
-    }));
-  }
-  if (result.config_result?.applied) {
-    parts.push(t('settings.transfer.feedback.configImported', {
-      defaultValue: '配置数据已恢复',
-    }));
-  }
-  if (result.config_result?.needs_restart) {
-    parts.push(t('settings.transfer.feedback.restartRequired', {
-      defaultValue: '部分变更需重启应用后生效',
-    }));
-  }
-  return parts.length > 0
-    ? parts.join(' · ')
-    : t('settings.webdav.feedback.restoreEmpty', {
-        defaultValue: '远端备份未恢复任何数据',
-      });
-}
-
 export function SettingsWebdavSyncSection() {
   const { t } = useTranslation();
+  const { ask: previewRestore, modal: restoreModal } = useCodexRestorePreview();
 
   const [settings, setSettings] = useState<WebdavSyncSettings | null>(null);
   const [url, setUrl] = useState('https://dav.jianguoyun.com/dav/');
   const [username, setUsername] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
-  const [clearPassword, setClearPassword] = useState(false);
-  const [remoteDir, setRemoteDir] = useState('cockpit-tools');
+  const [remoteDir, setRemoteDir] = useState('codexdock');
   const [retentionInput, setRetentionInput] = useState('15');
   const [remoteFiles, setRemoteFiles] = useState<WebdavBackupFileEntry[]>([]);
   const [showAllRemote, setShowAllRemote] = useState(false);
@@ -161,7 +132,6 @@ export function SettingsWebdavSyncSection() {
     setRemoteDir(next.remote_dir);
     setRetentionInput(String(next.retention_days));
     setPasswordInput('');
-    setClearPassword(false);
   }, []);
 
   const loadRemoteFiles = useCallback(async () => {
@@ -216,7 +186,39 @@ export function SettingsWebdavSyncSection() {
     return () => window.removeEventListener(WEBDAV_SYNC_STATE_CHANGED_EVENT, handleStateChanged);
   }, [loadSettings]);
 
+  const hasUsableSavedCredential = Boolean(settings?.has_password && settings.username.trim());
+  const syncActive = Boolean(settings?.enabled && hasUsableSavedCredential);
+  const destinationChanged = settings && (
+    url !== settings.url || username !== settings.username || remoteDir !== settings.remote_dir
+  );
+
+  const toggleSync = async (enabled: boolean) => {
+    if (!settings) return;
+    if (enabled && !window.confirm(
+      `启用 WebDAV 后，定期备份会按选定范围将账号或配置压缩包上传至 ${settings.url} 的 ${settings.remote_dir} 目录。压缩包未加密，可能包含登录凭据及供应商密钥。过期的 CodexDock 备份会按保留天数清理。是否继续？`
+    )) return;
+    setTesting(true);
+    try {
+      const next = await saveWebdavSyncSettings({
+        enabled,
+        url: settings.url,
+        username: settings.username,
+        remoteDir: settings.remote_dir,
+        retentionDays: settings.retention_days,
+      });
+      applySettings(next);
+      setFeedback({ tone: 'success', text: enabled ? 'WebDAV 备份同步已启用' : 'WebDAV 备份同步已停用' });
+    } catch (error) {
+      setFeedback({ tone: 'error', text: normalizeError(error) });
+    } finally {
+      setTesting(false);
+    }
+  };
+
   const persistSettings = useCallback(async () => {
+    if (settings?.has_password && url !== settings.url && !passwordInput.trim()) {
+      throw new Error('更换 WebDAV 地址后，请重新填写应用密码');
+    }
     let parsedRetention = parseInt(retentionInput, 10);
     if (!Number.isInteger(parsedRetention) || parsedRetention < 1 || parsedRetention > 365) {
       parsedRetention = Math.max(1, Math.min(365, parsedRetention || 15));
@@ -224,17 +226,16 @@ export function SettingsWebdavSyncSection() {
     }
 
     const next = await saveWebdavSyncSettings({
-      enabled: true,
+      enabled: syncActive && !destinationChanged,
       url,
       username,
       password: passwordInput.trim() ? passwordInput : null,
-      clearPassword,
       remoteDir,
       retentionDays: parsedRetention,
     });
     applySettings(next);
     return next;
-  }, [applySettings, clearPassword, passwordInput, remoteDir, retentionInput, url, username]);
+  }, [applySettings, destinationChanged, passwordInput, remoteDir, retentionInput, settings, syncActive, url, username]);
 
   const handleTestAndSave = useCallback(async () => {
     setTesting(true);
@@ -250,7 +251,6 @@ export function SettingsWebdavSyncSection() {
         url,
         username,
         password: passwordInput.trim() ? passwordInput : null,
-        clearPassword,
         remoteDir,
       });
       if (result.ok) {
@@ -260,7 +260,7 @@ export function SettingsWebdavSyncSection() {
             defaultValue: '配置已保存，连接测试成功！',
           }),
         });
-        if (next.has_password && next.username.trim()) {
+        if (isRemoteExpandedRef.current && next.has_password && next.username.trim()) {
           await loadRemoteFiles();
         }
       } else {
@@ -283,7 +283,7 @@ export function SettingsWebdavSyncSection() {
     } finally {
       setTesting(false);
     }
-  }, [clearPassword, passwordInput, remoteDir, url, username, persistSettings, loadRemoteFiles, t]);
+  }, [passwordInput, remoteDir, url, username, persistSettings, loadRemoteFiles, t]);
 
   const handleUploadNow = useCallback(async () => {
     setUploading(true);
@@ -293,20 +293,16 @@ export function SettingsWebdavSyncSection() {
         defaultValue: '正在生成并上传备份...',
       }),
     });
+    let saved: string | undefined;
     try {
-      const savedSettings = await persistSettings();
-      if (!savedSettings.enabled) {
-        throw new Error(t('settings.webdav.errors.notEnabled', {
-          defaultValue: '请先启用 WebDAV 同步',
-        }));
-      }
       const backupSettings = await getAutoBackupSettings();
       const backup = await createManagedBackup({
         trigger: 'manual',
         selection: getSelectionFromAutoBackupSettings(backupSettings),
         retentionDays: backupSettings.retention_days,
-        markAsLastRun: true,
+        markAsLastRun: false,
       });
+      saved = backup.file_name;
       const result = await uploadAutoBackupToWebdav(backup.file_name);
       await loadSettings();
       setFeedback({
@@ -320,15 +316,14 @@ export function SettingsWebdavSyncSection() {
     } catch (error) {
       setFeedback({
         tone: 'error',
-        text: t('settings.webdav.feedback.uploadFailed', {
-          error: normalizeError(error),
-          defaultValue: 'WebDAV 上传失败：{{error}}',
-        }),
+        text: saved
+          ? `本地已保存 ${saved}。WebDAV 同步未完成，可在「定期备份」的文件列表中补传。${normalizeError(error)}`
+          : `本地备份失败，未上传。${normalizeError(error)}`,
       });
     } finally {
       setUploading(false);
     }
-  }, [loadSettings, persistSettings, t]);
+  }, [loadSettings, t]);
 
   const handleRefreshRemoteFiles = useCallback(async () => {
     setFeedback(null);
@@ -345,16 +340,35 @@ export function SettingsWebdavSyncSection() {
     });
   }, [loadRemoteFiles]);
 
+  const previewAndRestore = useCallback(async (fileName: string) => {
+    const content = await readWebdavBackupFile(fileName);
+    const selection = await previewRestore(content, fileName.startsWith('cockpit_'));
+    if (!selection) {
+      setFeedback(null);
+      return;
+    }
+    const result = await restoreCodexBackup(content, selection);
+    const store = useCodexAccountStore.getState();
+    await Promise.all([store.fetchAccounts(), store.fetchCurrentAccount()]);
+    const failure = result.account_result?.details.find(item => item.error);
+    if (failure?.error) throw new Error(failure.error);
+    if (!result.imported_account_count && !result.config_result?.applied) {
+      throw new Error('未恢复任何 Codex 数据');
+    }
+    const config = result.config_result;
+    const parts = [
+      result.imported_account_count > 0 && `已导入 ${result.imported_account_count} 个 Codex 账号`,
+      config?.applied && '配置已恢复，唤醒已暂停，请重启 CodexDock 后核对设置',
+      config?.skipped_deleted_provider_count && `已跳过 ${config.skipped_deleted_provider_count} 个本机已删除的供应商`,
+      config && config.unresolved_account_ref_count > 0 && `已跳过 ${config.unresolved_account_ref_count} 个未匹配的账号绑定`,
+    ];
+    setFeedback({ tone: 'success', text: parts.filter(Boolean).join(' · ') });
+  }, [previewRestore]);
+
   const handleRestore = useCallback(
     async (group: GroupedWebdavBackup) => {
       const fileToRestore = group.zip_file ?? group.json_file;
       if (!fileToRestore) return;
-      if (!window.confirm(t('settings.webdav.restoreConfirm', {
-        name: fileToRestore.file_name,
-        defaultValue: '确认从远端备份 {{name}} 恢复数据？',
-      }))) {
-        return;
-      }
       setRestoringFile(group.id);
       setFeedback({
         tone: 'loading',
@@ -363,16 +377,7 @@ export function SettingsWebdavSyncSection() {
         }),
       });
       try {
-        const content = await readWebdavBackupFile(fileToRestore.file_name);
-        const result = await importDataTransferJson(content, {
-          includeAccounts: true,
-          includeConfig: true,
-        });
-        setFeedback({
-          tone: 'success',
-          text: buildImportFeedback(result, t),
-        });
-        await loadSettings();
+        await previewAndRestore(fileToRestore.file_name);
       } catch (error) {
         setFeedback({
           tone: 'error',
@@ -385,7 +390,7 @@ export function SettingsWebdavSyncSection() {
         setRestoringFile(null);
       }
     },
-    [loadSettings, t],
+    [previewAndRestore, t],
   );
 
   const handleDelete = useCallback(
@@ -430,16 +435,14 @@ export function SettingsWebdavSyncSection() {
     setSyncingLatest(true);
     setFeedback({
       tone: 'loading',
-      text: t('settings.webdav.feedback.syncingLatest', {
-        defaultValue: '正在同步远端最新配置...',
-      }),
+      text: '正在读取远端最新 CodexDock 备份…',
     });
     try {
       const files = await listWebdavBackupFiles();
       setRemoteFiles(files);
 
       const latestBackup = files
-        .filter((f) => f.file_kind === 'json' || f.file_kind === 'zip')
+        .filter(f => f.file_name.startsWith('codexdock_'))
         .sort((a, b) => {
           const timeA = a.modified_at ? new Date(a.modified_at).getTime() : 0;
           const timeB = b.modified_at ? new Date(b.modified_at).getTime() : 0;
@@ -456,32 +459,7 @@ export function SettingsWebdavSyncSection() {
         return;
       }
 
-      if (!window.confirm(t('settings.webdav.syncLatestConfirm', {
-        name: latestBackup.file_name,
-        defaultValue: '确认拉取最新的远端备份 {{name}} 并同步到本地？此操作将覆盖本地现有数据。',
-      }))) {
-        setFeedback(null);
-        return;
-      }
-
-      setFeedback({
-        tone: 'loading',
-        text: t('settings.webdav.feedback.restoring', {
-          defaultValue: '正在读取远端备份并导入...',
-        }),
-      });
-
-      const content = await readWebdavBackupFile(latestBackup.file_name);
-      const result = await importDataTransferJson(content, {
-        includeAccounts: true,
-        includeConfig: true,
-      });
-
-      setFeedback({
-        tone: 'success',
-        text: buildImportFeedback(result, t),
-      });
-      await loadSettings();
+      await previewAndRestore(latestBackup.file_name);
     } catch (error) {
       setFeedback({
         tone: 'error',
@@ -493,9 +471,8 @@ export function SettingsWebdavSyncSection() {
     } finally {
       setSyncingLatest(false);
     }
-  }, [loadSettings, t]);
+  }, [previewAndRestore, t]);
 
-  const hasUsableSavedCredential = Boolean(settings?.has_password && settings.username.trim());
   const busy = testing || uploading || remoteLoading || restoringFile !== null || deletingFile !== null || syncingLatest;
   const passwordPlaceholder = settings?.has_password
     ? t('settings.webdav.passwordSavedPlaceholder', {
@@ -521,8 +498,23 @@ export function SettingsWebdavSyncSection() {
 
   return (
     <>
+      {restoreModal}
       <div className="group-title">{t('settings.webdav.groupTitle', 'WebDAV 同步')}</div>
       <div className="settings-group">
+        <div className="settings-row">
+          <div className="row-label">
+            <div className="row-title">启用 WebDAV 备份同步</div>
+            <div className="row-desc">先测试并保存配置，再手动开启。按「定期备份」选择的范围上传未加密 ZIP，可能含账号凭据和供应商密钥。更换地址、账号或目录后需重新开启。</div>
+          </div>
+          <div className="row-control">
+            <label className="switch">
+              <input type="checkbox" aria-label="启用 WebDAV 备份同步" checked={syncActive}
+                disabled={settingsLoading || busy || !hasUsableSavedCredential || Boolean(destinationChanged)}
+                onChange={event => void toggleSync(event.target.checked)} />
+              <span className="slider" />
+            </label>
+          </div>
+        </div>
         <div className="settings-row">
           <div className="row-label">
             <div className="row-title">{t('settings.webdav.urlTitle', '服务地址')}</div>
@@ -559,7 +551,7 @@ export function SettingsWebdavSyncSection() {
           <div className="settings-row" style={{ borderBottom: 'none', paddingLeft: '24px', borderLeft: '1px solid var(--border-light)' }}>
             <div className="row-label" style={{ minWidth: 'auto' }}>
               <div className="row-title">{t('settings.webdav.remoteDirTitle', '远端目录')}</div>
-              <div className="row-desc">{t('settings.webdav.remoteDirDesc', '只管理该目录下的 Cockpit 备份文件。')}</div>
+              <div className="row-desc">仅清理此目录中的 CodexDock 备份。要读取旧版备份，请选择原目录。</div>
             </div>
             <div className="row-control row-control--grow" style={{ maxWidth: '240px' }}>
               <input
@@ -641,7 +633,7 @@ export function SettingsWebdavSyncSection() {
             </button>
             <button
               className="btn btn-primary"
-              disabled={settingsLoading || busy || !hasUsableSavedCredential}
+              disabled={settingsLoading || busy || !syncActive || Boolean(destinationChanged)}
               onClick={() => void handleUploadNow()}
             >
               {uploading ? <RefreshCw size={16} className="loading-spinner" /> : <Upload size={16} />}
@@ -653,7 +645,7 @@ export function SettingsWebdavSyncSection() {
               onClick={() => void handleSyncConfigLatest()}
             >
               {syncingLatest ? <RefreshCw size={16} className="loading-spinner" /> : <RefreshCw size={16} />}
-              {t('settings.webdav.syncAction', '同步配置')}
+              恢复最新 CodexDock 备份
             </button>
           </div>
         </div>
@@ -667,7 +659,7 @@ export function SettingsWebdavSyncSection() {
         <div
           className="settings-row settings-row--align-start settings-row--no-border settings-webdav-remote-header"
           style={{ cursor: 'pointer', userSelect: 'none' }}
-          onClick={toggleRemoteExpanded}
+          onClick={hasUsableSavedCredential ? toggleRemoteExpanded : undefined}
         >
           <div className="row-label">
             <div className="row-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -676,7 +668,7 @@ export function SettingsWebdavSyncSection() {
               </span>
               {t('settings.webdav.remoteListTitle', '远端备份')}
             </div>
-            <div className="row-desc">{t('settings.webdav.remoteListDesc', '仅显示匹配 Cockpit 自动/手动备份命名的 JSON 与 ZIP 文件。')}</div>
+            <div className="row-desc">可预览后恢复。旧版 Cockpit 文件仅可读取其中的 Codex 账号。</div>
           </div>
           <div className="row-control" onClick={(e) => e.stopPropagation()}>
             {isRemoteExpanded && (
@@ -714,6 +706,7 @@ export function SettingsWebdavSyncSection() {
                         <div>
                           <div className="settings-backup-item-name">{group.display_name}</div>
                           <div className="settings-backup-item-tags">
+                            {group.id.startsWith('cockpit_') && <span className="settings-backup-tag">原版 · 只读</span>}
                             {group.zip_file && <span className="settings-backup-tag" style={{ marginRight: '4px' }}>ZIP</span>}
                             {group.json_file && <span className="settings-backup-tag">JSON</span>}
                           </div>
@@ -742,14 +735,14 @@ export function SettingsWebdavSyncSection() {
                           {isRestoring ? <RefreshCw size={16} className="loading-spinner" /> : <Download size={16} />}
                           {t('settings.webdav.restoreAction', '恢复')}
                         </button>
-                        <button
+                        {!group.id.startsWith('cockpit_') && <button
                           className="btn btn-secondary"
                           disabled={busy}
                           onClick={() => void handleDelete(group)}
                         >
                           {isDeleting ? <RefreshCw size={16} className="loading-spinner" /> : <Trash2 size={16} />}
                           {t('settings.transfer.backup.deleteAction', '删除')}
-                        </button>
+                        </button>}
                       </div>
                     </div>
                   );

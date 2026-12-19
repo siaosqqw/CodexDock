@@ -3,48 +3,18 @@
 #![recursion_limit = "256"]
 
 mod commands;
+use modules::{desk_migration, desk_official_codex};
 pub mod error;
 mod models;
 mod modules;
 mod utils;
 mod frontend_smoke;
-
-#[cfg(windows)]
-pub fn try_run_antigravity_background_worker() -> Option<i32> {
-    modules::antigravity_background::windows::try_run()
-}
-
-#[cfg(target_os = "windows")]
-pub fn try_record_antigravity_ssh_host_key_proof() -> Option<i32> {
-    modules::antigravity_ssh::try_record_host_key_proof()
-}
+#[cfg(target_os = "macos")]
+mod macos_login_restore;
 
 #[cfg(target_os = "windows")]
 pub fn try_run_codex_package_launcher() -> Option<i32> {
     modules::process::codex_package_launcher::try_run()
-}
-
-pub fn try_run_codebuddy_cli() -> Option<i32> {
-    use modules::codebuddy_cli::{
-        run_follow_pointer_from_terminal, run_from_terminal, FOLLOW_POINTER_ARG, RUN_ARG,
-    };
-    let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new(RUN_ARG)) {
-        return None;
-    }
-    let result = match args.next().and_then(|arg| arg.into_string().ok()) {
-        Some(arg) if arg == FOLLOW_POINTER_ARG => match args.next() {
-            Some(pointer_path) => {
-                return Some(run_follow_pointer_from_terminal(std::path::Path::new(
-                    &pointer_path,
-                )));
-            }
-            None => Err("launchFailed".into()),
-        },
-        Some(encoded) => run_from_terminal(&encoded),
-        None => Err("launchFailed".into()),
-    };
-    Some(result.unwrap_or_else(|error| modules::codebuddy_cli::report_terminal_error("en", &error)))
 }
 
 pub fn try_run_codex_cli_resume() -> Option<i32> {
@@ -58,10 +28,8 @@ pub fn try_run_codex_cli_resume() -> Option<i32> {
     let codex_home = args.next();
     let result = match (instance, data_dir, codex_home, args.next()) {
         (Some(instance), Some(data_dir), Some(codex_home), None) => {
-            // Login shells can have a different Cockpit profile or CODEX_HOME.
-            // This runs before Cockpit initializes any config or worker threads.
-            std::env::set_var("COCKPIT_TOOLS_DATA_DIR", data_dir);
-            std::env::set_var("CODEX_HOME", &codex_home);
+            // Resolve the selected instance from the same CodexDock registry as the launcher.
+            std::env::set_var("CODEX_DESK_DATA_DIR", data_dir);
             run_from_terminal(&instance, std::path::Path::new(&codex_home))
         }
         _ => Err("缺少要续跑的 Codex 实例或目录".into()),
@@ -78,7 +46,6 @@ use std::sync::OnceLock;
 use tauri::RunEvent;
 use tauri::WindowEvent;
 use tauri::{Emitter, Manager};
-use tauri_plugin_deep_link::DeepLinkExt;
 use tracing::info;
 
 /// 全局 AppHandle 存储
@@ -186,30 +153,7 @@ fn should_preserve_main_window_for_menu_bar_refresh(
 }
 
 pub(crate) fn has_enabled_periodic_account_refresh(config: &modules::config::UserConfig) -> bool {
-    [
-        config.codex_auto_refresh_minutes,
-        config.zed_auto_refresh_minutes,
-        config.ghcp_auto_refresh_minutes,
-        config.windsurf_auto_refresh_minutes,
-        config.kiro_auto_refresh_minutes,
-        config.cursor_auto_refresh_minutes,
-        config.grok_auto_refresh_minutes,
-        config.claude_auto_refresh_minutes,
-        config.codebuddy_auto_refresh_minutes,
-        config.codebuddy_cn_auto_refresh_minutes,
-        config.workbuddy_auto_refresh_minutes,
-        config.minimax_code_auto_refresh_minutes,
-        config.qoder_auto_refresh_minutes,
-        config.qoder_cn_auto_refresh_minutes,
-        config.zcode_auto_refresh_minutes,
-        config.t3code_auto_refresh_minutes,
-        config.trae_auto_refresh_minutes,
-        config.trae_solo_auto_refresh_minutes,
-        config.trae_cn_auto_refresh_minutes,
-        config.trae_solo_cn_auto_refresh_minutes,
-    ]
-    .into_iter()
-    .any(|minutes| minutes > 0)
+    config.codex_auto_refresh_minutes > 0
 }
 
 fn should_preserve_main_window_for_background_refresh(
@@ -259,33 +203,21 @@ fn apply_tray_visibility(app: &tauri::AppHandle, visible: bool) -> Result<(), St
     modules::tray::set_tray_visibility(app, visible)
 }
 
-fn handle_zcode_oauth_deep_links(args: &[String]) -> bool {
-    let callbacks: Vec<String> = args
-        .iter()
-        .filter(|value| value.trim().to_ascii_lowercase().starts_with("zcode://"))
-        .cloned()
-        .collect();
-    if callbacks.is_empty() {
-        return false;
+fn finish_main_window_startup(
+    app: &tauri::AppHandle,
+    state: Option<modules::main_window_state::MainWindowState>,
+) {
+    // The initial size is already in the config. Restore placement before startup minimize.
+    if let (Some(main), Some(state)) = (app.get_webview_window("main"), state) {
+        modules::main_window_state::restore_saved_placement(&main, state);
     }
-    for callback in callbacks {
-        tauri::async_runtime::spawn(async move {
-            modules::zcode_oauth::handle_deep_link(&callback).await;
-        });
-    }
-    true
+    apply_startup_minimized(app);
 }
 
-fn summarize_deep_link_args(args: &[String]) -> Vec<String> {
-    args.iter()
-        .map(|value| {
-            if value.trim().to_ascii_lowercase().starts_with("zcode://") {
-                "zcode://<oauth-callback>".to_string()
-            } else {
-                value.clone()
-            }
-        })
-        .collect()
+fn show_startup_floating_card(app: &tauri::AppHandle) {
+    if let Err(err) = modules::floating_card_window::show_floating_card_window_on_startup(app) {
+        logger::log_warn(&format!("[FloatingCard] 启动时显示悬浮卡片失败: {}", err));
+    }
 }
 
 fn configure_main_window_decorations(config: &mut tauri::Config, is_linux: bool) {
@@ -309,9 +241,21 @@ pub fn run() {
     if let Some(code) = modules::codex_continuity_worker::try_run() {
         std::process::exit(code);
     }
+    #[cfg(target_os = "macos")]
+    if modules::desk_versions::cancel_legacy_handoff() {
+        return;
+    }
+    let data_root = match modules::data_paths::resolve_data_dir() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("CodexDock 数据目录不可用: {error}");
+            std::process::exit(1);
+        }
+    };
+    #[cfg(target_os = "macos")]
+    let launch_probe = macos_login_restore::probe();
     logger::init_logger();
     modules::diagnostics::install_panic_hook();
-    modules::diagnostics::start_frontend_ready_watchdog();
     raise_process_file_descriptor_limit();
     // 启动时先加载一次配置，确保进程级代理环境与用户设置同步。
     let _ = modules::config::get_user_config();
@@ -334,39 +278,30 @@ pub fn run() {
         .iter_mut()
         .find(|window| window.label == "main")
         .and_then(modules::main_window_state::apply_state_to_window_config);
+    #[cfg(target_os = "macos")]
+    let window_probe = macos_login_restore::prepare(context.config_mut(), launch_probe);
+    #[cfg(target_os = "macos")]
+    let defer_windows = window_probe.is_some();
+    #[cfg(not(target_os = "macos"))]
+    let defer_windows = false;
+    if !defer_windows {
+        modules::diagnostics::start_frontend_ready_watchdog();
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            logger::log_info(&format!(
-                "[SingleInstance] 收到唤起请求: arg_count={}",
-                args.len()
-            ));
-            let zcode_oauth_handled = handle_zcode_oauth_deep_links(&args);
-            let handled = zcode_oauth_handled
-                || modules::external_import::handle_external_import_args(
-                    app,
-                    &args,
-                    "single-instance",
-                );
-            logger::log_info(&format!(
-                "[SingleInstance] 外部导入处理结果: handled={}",
-                handled
-            ));
-            if handled {
-                return;
-            }
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Err(err) = modules::floating_card_window::show_main_window(app) {
                 logger::log_warn(&format!("[Window] 单实例唤起恢复主窗口失败: {}", err));
             }
         }))
         .setup(move |app| {
-            modules::qoder_oauth::set_account_proxy_resolver(modules::platform_account_proxy::qoder_request_proxy);
-            info!("Cockpit Tools 启动...");
+            std::fs::create_dir_all(&data_root)?;
+            modules::desk_migration::separate_legacy_default(&data_root)?;
+            info!("CodexDock 启动...");
             let current_exe = std::env::current_exe()
                 .map(|path| path.display().to_string())
                 .unwrap_or_else(|err| format!("unknown: {}", err));
@@ -386,70 +321,16 @@ pub fn run() {
             let _ = APP_HANDLE.set(app.handle().clone());
             modules::codex_quota_history::start_maintenance();
             modules::acp_storage::start_maintenance();
-            modules::claude_account::start_desktop_storage_maintenance();
 
             if let Err(err) = modules::app_lifecycle::install_system_shutdown_listener() {
                 logger::log_warn(&format!("[Lifecycle] 安装系统关机监听失败: {}", err));
             }
 
-            // 启动时清理 WebKit LocalStorage WAL，防止无限膨胀
+            // Recover pending user operations before maintaining managed catalogs.
             std::thread::spawn(|| {
-                modules::webkit_cache_maintenance::checkpoint_webkit_localstorage();
-                modules::workbuddy_auto_checkin::schedule_log_migration();
-                modules::trae_auto_checkin::schedule_log_migration();
-                modules::minimax_code_auto_checkin::schedule_log_migration();
-                for result in [
-                    modules::wakeup_history::schedule_migration(),
-                    modules::account_groups_store::schedule_legacy_groups(),
-                    modules::account::schedule_index_migration(),
-                    modules::codex_account::schedule_codex_index_migration(),
-                    modules::instance_store::schedule_legacy_registries(),
-                    modules::provider_index_maintenance::schedule_all(),
-                    modules::cursor_account::schedule_index_migration(),
-                    modules::provider_current_state::schedule_migration(),
-                    modules::wakeup_verification::schedule_migration(),
-                    modules::codex_wakeup::schedule_history_migration(),
-                    modules::antigravity_switch_history::schedule_migration(),
-                ] {
-                    if let Err(error) = result {
-                        logger::log_warn(&format!("[LocalHistory] 无法启动历史迁移: {error}"));
-                    }
-                }
-                modules::kiro_account::schedule_identity_maintenance();
-                modules::windsurf_account::schedule_identity_maintenance();
-                modules::trae_account::schedule_identity_maintenance();
-            });
-
-            // 当前主线不再使用 platform-packages；启动时回收旧版本遗留的孤儿 adapter。
-            std::thread::spawn(|| {
-                match modules::process::close_orphaned_legacy_platform_adapter_processes(5) {
-                    Ok(0) => {}
-                    Ok(count) => logger::log_info(&format!(
-                        "[LegacyAdapterCleanup] 已清理旧平台 adapter 进程: count={}",
-                        count
-                    )),
-                    Err(err) => logger::log_warn(&format!(
-                        "[LegacyAdapterCleanup] 清理旧平台 adapter 进程失败: {}",
-                        err
-                    )),
-                }
-            });
-
-            // 一次性迁移：历史版本可能被自动开启的「模型管理」统一关闭，之后由用户自己决定。
-            std::thread::spawn(|| {
-                modules::config::persist_codex_native_predictions_default();
                 // Recover interrupted explicit imports before other model maintenance
                 // can touch the same profiles. None of this gates the main window.
                 modules::codex_account::recover_pending_model_config_imports_for_known_profiles();
-                let migrated =
-                    modules::codex_account::migrate_model_management_default_off_for_all_profiles();
-                if migrated > 0 {
-                    logger::log_info(&format!(
-                        "[Codex模型目录] 已按新默认关闭历史模型管理: profiles={}",
-                        migrated
-                    ));
-                }
-                // 受管模型目录版本校验在恢复和迁移后继续执行。
                 let rebuilt = modules::codex_account::rebuild_stale_managed_model_catalogs();
                 if rebuilt > 0 {
                     logger::log_info(&format!(
@@ -459,65 +340,29 @@ pub fn run() {
                 }
             });
 
-            // 初始化 Updater 插件
             #[cfg(desktop)]
             {
-                app.handle()
-                    .plugin(tauri_plugin_updater::Builder::new().build())?;
                 app.handle().plugin(tauri_plugin_process::init())?;
                 app.handle().plugin(tauri_plugin_autostart::init(
                     tauri_plugin_autostart::MacosLauncher::LaunchAgent,
                     None::<Vec<&'static str>>,
                 ))?;
-                info!("[Updater] Tauri Updater + Process 插件已初始化");
             }
 
-            // 启动时同步设置合并（移至后台线程，不阻塞窗口显示）
-            std::thread::spawn(|| {
-                let current_config = modules::config::get_user_config();
-                if let Some(merged_language) = modules::sync_settings::merge_setting_on_startup(
-                    "language",
-                    &current_config.language,
-                    None,
-                ) {
-                    info!(
-                        "[SyncSettings] 启动时合并语言设置: {} -> {}",
-                        current_config.language, merged_language
-                    );
-                    if let Err(e) = modules::config::patch_user_config(|config| {
-                        config.language = merged_language;
-                        Ok(())
-                    }) {
-                        logger::log_error(&format!("[SyncSettings] 保存合并后的配置失败: {}", e));
-                    }
-                }
-            });
-
             tauri::async_runtime::spawn(modules::codex_proxy_catalog::auto_refresh_loop());
-            tauri::async_runtime::spawn(commands::account::auto_refresh::run(app.handle().clone()));
-            tauri::async_runtime::spawn(modules::account_usage_attribution::run());
-            modules::codex_reset_automation::schedule_migration();
             tauri::async_runtime::spawn(modules::codex_subscription_refresh::run());
-            tauri::async_runtime::spawn(async {
-                modules::codex_proxy_desktop_router::restore_on_startup().await;
-                // T3 providers also need their stable entries after a host restart,
-                // independently of whether composer UI injection is enabled.
-                modules::t3code_provider_bindings::schedule_codex_proxy_sync();
-            });
+            tauri::async_runtime::spawn(modules::codex_proxy_desktop_router::restore_on_startup());
             tauri::async_runtime::spawn(modules::ssh_server::run_api_service_sync());
-
-            // 启动 WebSocket 服务（使用 Tauri 的 async runtime）
-            tauri::async_runtime::spawn(async {
-                modules::websocket::start_server().await;
-            });
-
-            // 启动网页查询服务（网络服务配置中的独立模块）
-            tauri::async_runtime::spawn(async {
-                if let Err(error) = modules::web_report::apply_server_config().await {
-                    logger::log_warn(&format!("[WebReport] {error}"));
-                }
-            });
-
+            if modules::config::get_user_config().ws_enabled {
+                tauri::async_runtime::spawn(modules::websocket::start_server());
+            }
+            if modules::config::get_user_config().report_enabled {
+                tauri::async_runtime::spawn(async {
+                    if let Err(error) = modules::web_report::apply_server_config().await {
+                        logger::log_warn(&format!("[WebReport] 无法启动本机额度报表：{error}"));
+                    }
+                });
+            }
             tauri::async_runtime::spawn(modules::codex_model_catalog::initialize());
             tauri::async_runtime::spawn(async {
                 modules::codex_local_access::restore_local_access_gateway().await;
@@ -526,61 +371,21 @@ pub fn run() {
                 modules::codex_local_access::restore_instance_gateways_on_startup().await;
             });
 
-            // 后台一次性迁移各 profile 的 SQLite 会话历史，修复第三方推理项。
-            std::thread::spawn(|| {
-                match modules::codex_session_history_sanitize::run_one_time_reasoning_history_sanitize()
-                {
-                    Ok(summary) if summary.changed_anything() => logger::log_info(&format!(
-                        "[Codex History Sanitize] 一次性清理第三方推理历史完成: databases={}, updated_items={}, changed_threads={}",
-                        summary.database_count,
-                        summary.updated_item_count,
-                        summary.changed_thread_count
-                    )),
-                    Ok(_) => {}
-                    Err(error) => logger::log_warn(&format!(
-                        "[Codex History Sanitize] 一次性清理第三方推理历史失败: error={}",
-                        error
-                    )),
-                }
-            });
-
             commands::codex_instance::start_mixed_model_gateway_watchdog(app.handle().clone());
 
-            {
-                let app_handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    match modules::codex_app_injection::restore_running_profiles(app_handle) {
-                        Ok(0) => {}
-                        Ok(count) => logger::log_info(&format!(
-                            "[Codex App Injection] 启动恢复完成: count={}",
-                            count
-                        )),
-                        Err(err) => logger::log_warn(&format!(
-                            "[Codex App Injection] 启动恢复失败: {}",
-                            err
-                        )),
-                    }
-                });
-            }
-
-            tauri::Listener::listen(app.handle(), "codex-local-access-usage-committed", |_| {
-                modules::t3code_app_injection::notify_gateway_usage_committed();
-            });
-            std::thread::spawn(|| {
-                if let Err(error) = modules::t3code_app_injection::restore_running_instances() {
-                    logger::log_warn(&format!("[T3 Code Injection] 启动恢复失败: {error}"));
+            // Restore requested enhancements for recognized profiles.
+            let profile_app = app.handle().clone();
+            std::thread::spawn(move || {
+                if let Err(error) = modules::codex_app_injection::restore_running_profiles(profile_app) {
+                    logger::log_warn(&format!("[CodexDock] 恢复受管实例增强失败：{error}"));
                 }
             });
 
-            {
-                let app_handle = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    modules::codex_oauth::restore_pending_oauth_listener(app_handle);
-                    modules::kiro_oauth::restore_pending_oauth_listener();
-                    modules::trae_oauth::restore_pending_oauth_listener();
-                    modules::zed_oauth::restore_pending_oauth_listener();
-                });
-            }
+            // Restore a pending CodexDock login, without attaching to running external clients.
+            let oauth_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                modules::codex_oauth::restore_pending_oauth_listener(oauth_app);
+            });
 
             modules::provider_token_keeper::ensure_started(app.handle().clone());
             modules::auto_local_import::ensure_started(app.handle().clone());
@@ -589,13 +394,9 @@ pub fn run() {
             modules::codex_temp_login::ensure_cleanup_loop_started();
             modules::codex_quota_sync::ensure_started();
 
-            // Wakeup restore/start and Deep Link registration/read can hit disk or OS
-            // APIs — never block setup (window + skeleton tray first).
             {
                 let app_handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    modules::wakeup_scheduler::restore_state_from_disk();
-                    modules::wakeup_scheduler::ensure_started(app_handle.clone());
                     modules::codex_wakeup_scheduler::ensure_started(app_handle.clone());
                     modules::codex_wakeup_scheduler::trigger_startup_tasks_if_needed(app_handle);
                 });
@@ -603,73 +404,8 @@ pub fn run() {
 
             #[cfg(target_os = "macos")]
             modules::app_presence::apply_configured_policy(&app.handle());
-
-            #[cfg(any(windows, target_os = "linux"))]
-            {
-                let app_handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    if let Err(err) = app_handle.deep_link().register_all() {
-                        logger::log_warn(&format!("[DeepLink] register_all 失败: {}", err));
-                    } else {
-                        logger::log_info("[DeepLink] register_all 已完成");
-                    }
-                });
-            }
-
-            {
-                let app_handle = app.handle().clone();
-                app.deep_link().on_open_url(move |event| {
-                    let urls = event.urls();
-                    let args: Vec<String> = urls.iter().map(|url| url.to_string()).collect();
-                    logger::log_info(&format!(
-                        "[DeepLink] 收到 on_open_url 事件: url_count={}, urls={:?}",
-                        args.len(),
-                        summarize_deep_link_args(&args)
-                    ));
-                    let zcode_oauth_handled = handle_zcode_oauth_deep_links(&args);
-                    let handled = zcode_oauth_handled
-                        || modules::external_import::handle_external_import_args(
-                            &app_handle,
-                            &args,
-                            "deep-link-open-url",
-                        );
-                    logger::log_info(&format!(
-                        "[DeepLink] on_open_url 外部导入处理结果: handled={}",
-                        handled
-                    ));
-                });
-            }
-
-            {
-                let app_handle = app.handle().clone();
-                std::thread::spawn(move || match app_handle.deep_link().get_current() {
-                    Ok(Some(urls)) => {
-                        let args: Vec<String> = urls.iter().map(|url| url.to_string()).collect();
-                        logger::log_info(&format!(
-                            "[DeepLink] 启动时 get_current 命中: url_count={}, urls={:?}",
-                            args.len(),
-                            summarize_deep_link_args(&args)
-                        ));
-                        let zcode_oauth_handled = handle_zcode_oauth_deep_links(&args);
-                        let handled = zcode_oauth_handled
-                            || modules::external_import::handle_external_import_args(
-                                &app_handle,
-                                &args,
-                                "deep-link-current",
-                            );
-                        logger::log_info(&format!(
-                            "[DeepLink] get_current 外部导入处理结果: handled={}",
-                            handled
-                        ));
-                    }
-                    Ok(None) => {
-                        logger::log_info("[DeepLink] 启动时 get_current: empty");
-                    }
-                    Err(err) => {
-                        logger::log_warn(&format!("[DeepLink] get_current 失败: {}", err));
-                    }
-                });
-            }
+            #[cfg(target_os = "macos")]
+            modules::macos_native_menu::start_service_status_refresh(app.handle().clone());
 
             if modules::config::get_user_config().show_tray_icon {
                 // 创建骨架托盘（无账号文件 I/O，秒出）
@@ -692,37 +428,15 @@ pub fn run() {
                 }
             }
 
-            if let Err(err) =
-                modules::floating_card_window::show_floating_card_window_on_startup(&app.handle())
-            {
-                logger::log_warn(&format!("[FloatingCard] 启动时显示悬浮卡片失败: {}", err));
+            if defer_windows {
+                #[cfg(target_os = "macos")]
+                if let Some(probe) = window_probe {
+                    macos_login_restore::schedule(app.handle(), startup_main_window_state, probe);
+                }
+            } else {
+                show_startup_floating_card(app.handle());
+                finish_main_window_startup(app.handle(), startup_main_window_state);
             }
-
-            let startup_args: Vec<String> = std::env::args().collect();
-            logger::log_info(&format!("[Startup] 启动参数数量: {}", startup_args.len()));
-            let startup_external_import_handled =
-                modules::external_import::handle_external_import_args(
-                    &app.handle(),
-                    &startup_args,
-                    "startup",
-                );
-            logger::log_info(&format!(
-                "[Startup] 外部导入处理结果: handled={}",
-                startup_external_import_handled
-            ));
-
-            // The initial size is already in the config. Restore placement before startup minimize.
-            if let (Some(main), Some(state)) =
-                (app.get_webview_window("main"), startup_main_window_state)
-            {
-                modules::main_window_state::restore_saved_placement(&main, state);
-            }
-
-            apply_startup_minimized(&app.handle());
-            modules::workbuddy_auto_checkin::start_auto_checkin_scheduler(app.handle().clone());
-            modules::trae_auto_checkin::start_trae_auto_checkin_scheduler(app.handle().clone());
-            modules::minimax_code_auto_checkin::start_auto_checkin_scheduler(app.handle().clone());
-
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -837,138 +551,69 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
-            commands::codex_pelican::codex_pelican_start,
-            commands::codex_pelican::codex_pelican_retry,
-            commands::codex_pelican::codex_pelican_active,
-            commands::codex_pelican::codex_pelican_get,
-            commands::codex_pelican::codex_pelican_history,
-            commands::codex_pelican::codex_pelican_retention_settings,
-            commands::codex_pelican::codex_pelican_update_retention_days,
-            commands::codex_pelican::codex_pelican_cleanup_expired,
-            commands::codex_pelican::codex_pelican_clear_all,
-            commands::codex_pelican::codex_pelican_cancel,
-            commands::codex_pelican::codex_pelican_dismiss,
-            commands::codex_pelican::codex_pelican_artifact,
-            commands::codex_pelican::codex_pelican_delete,
-            modules::codex_pelican_preview::codex_pelican_preview,
-            modules::codex_pelican_preview::codex_pelican_browser,
-            // Account Commands
+            commands::instance_storage_cleanup::read_cached_storage_overview,
+            commands::instance_storage_cleanup::refresh_storage_overview,
+            commands::instance_storage_cleanup::cancel_storage_overview_scan,
+            commands::instance_storage_cleanup::scan_orphan_instance_dirs,
+            commands::instance_storage_cleanup::delete_orphan_instance_dirs,
+            commands::client_extensions::client_extensions_reload,
+            commands::client_extensions::client_extensions_get_mcp_snapshot,
+            commands::client_extensions::client_extensions_sync_mcp,
+            commands::client_extensions::client_extensions_toggle_mcp,
+            commands::client_extensions::client_extensions_remove_mcp,
+            commands::client_extensions::client_extensions_get_skills_snapshot,
+            commands::client_extensions::client_extensions_get_skill_detail,
+            commands::client_extensions::client_extensions_sync_skill,
+            commands::client_extensions::client_extensions_remove_skill,
+            commands::client_extensions::client_extensions_save_mcp_library,
+            commands::client_extensions::client_extensions_remove_mcp_library,
+            commands::client_extensions::client_extensions_import_skill,
+            commands::client_extensions::client_extensions_import_skill_path,
+            commands::client_extensions::client_extensions_search_skills,
+            commands::client_extensions::client_extensions_install_remote_skill,
+            commands::client_extensions::client_extensions_remove_skill_library,
+            modules::codex_session_manager::desk_check_session_compatibility,
+            desk_migration::desk_migration_preview,
+            desk_migration::desk_migrate,
+            desk_migration::desk_data_status,
+            modules::desk_health::desk_check_configuration,
+            modules::desk_health::desk_build_info,
+            modules::desk_versions::desk_select_version,
+            modules::desk_versions::desk_switch_version,
+            modules::desk_versions::desk_version_busy,
+            modules::codex_native_api::desk_live::desk_live_requests,
+            modules::codex_local_access::desk_request_insights,
+            modules::codex_local_access::desk_account_impact,
+            modules::codex_local_access::desk_overload_settings,
+            modules::codex_local_access::desk_speed_dispatch,
+            modules::codex_local_access::desk_route_preview,
+            modules::codex_local_access::desk_gateway_pulse,
+            modules::codex_local_access::desk_pool_pause_members,
+            modules::codex_local_access::desk_archive_requests,
+            modules::desk_versions::desk_previous_version,
+            modules::codex_local_access::desk_overload_members,
+            modules::codex_local_access::desk_overload_history,
+            desk_migration::desk_backup_database,
+            desk_migration::desk_restore_previous,
+            desk_official_codex::desk_official_codex_status,
+            desk_official_codex::desk_connect_official_codex,
+            desk_official_codex::desk_restore_official_codex,
+            // ACP source lists and quota refresh are also used by the Codex gateway.
             commands::account::list_accounts,
-            commands::account::add_account,
-            commands::account::create_pending_oauth_account,
-            commands::account::delete_account,
-            commands::account::delete_accounts,
-            commands::account::start_antigravity_batch_delete,
-            commands::account::list_antigravity_recycled_accounts,
-            commands::account::restore_antigravity_recycled_account,
-            commands::account::export_antigravity_recycled_accounts,
-            commands::account::delete_antigravity_recycled_accounts,
-            commands::account::reorder_accounts,
-            commands::account::get_current_account,
-            commands::account::get_antigravity_quota_capsule_sync_status,
-            commands::account::set_current_account,
             commands::account::fetch_account_quota,
-            commands::account::refresh_all_quotas,
-            commands::account::refresh_current_quota,
-            commands::account::switch_account,
-            commands::account::switch_antigravity_account_from_dialog,
-            modules::antigravity_ssh::list_antigravity_ssh_targets,
-            modules::antigravity_ssh::get_antigravity_ssh_sync_config,
-            modules::antigravity_ssh::save_antigravity_ssh_sync_config,
-            commands::account::antigravity_launch_current,
-            commands::account::sync_antigravity_standalone_acp,
-            commands::account::cli_launch::switch_antigravity_cli,
-            commands::account::cli_launch::launch_antigravity_cli,
-            commands::account::cli_launch::antigravity_cli_launch_command,
-            commands::account::load_antigravity_switch_history,
-            commands::account::clear_antigravity_switch_history,
-            commands::account::update_account_tags,
-            commands::account::update_account_notes,
-            commands::account::update_account_note,
-            commands::antigravity_cli_install::antigravity_cli_install_status,
-            commands::antigravity_cli_install::antigravity_cli_install_start,
-            commands::antigravity_cli_install::antigravity_cli_install_cancel,
-            commands::antigravity_proxy::antigravity_proxy_list,
             commands::platform_account_proxy::platform_account_proxy_list,
             commands::platform_account_proxy::platform_account_proxy_get,
             commands::platform_account_proxy::platform_account_proxy_bind,
             commands::platform_account_proxy::platform_account_proxy_clear,
-            commands::antigravity_proxy::antigravity_proxy_get,
-            commands::antigravity_proxy::antigravity_proxy_bind,
-            commands::antigravity_proxy::antigravity_proxy_bind_direct,
-            commands::antigravity_proxy::antigravity_proxy_set_mode,
-            commands::antigravity_proxy::antigravity_proxy_clear,
             commands::account::fetch_account_note_mail_url,
+            commands::account::load_account_group_revision,
             commands::account::load_account_group_snapshot,
             commands::account::seed_account_groups,
             commands::account::load_account_groups,
             commands::account::save_account_groups,
             commands::account::load_platform_account_groups,
             commands::account::save_platform_account_groups,
-            commands::account::sync_current_from_client,
-            commands::account::sync_from_extension,
-            // Device Commands
-            // OAuth Commands
-            commands::oauth::start_oauth_login,
-            commands::oauth::prepare_oauth_url,
-            commands::oauth::complete_oauth_login,
-            commands::oauth::submit_oauth_callback_url,
-            commands::oauth::cancel_oauth_login,
-            // Import/Export Commands
-            commands::import::import_from_old_tools,
-            commands::import::import_from_local,
-            commands::import::import_from_json,
-            commands::import::import_from_files,
-            commands::import::export_accounts,
-            commands::data_transfer::data_transfer_get_user_config,
-            commands::data_transfer::data_transfer_apply_user_config,
-            commands::data_transfer::data_transfer_get_instance_store,
-            commands::data_transfer::data_transfer_replace_instance_store,
             commands::provider_current::get_provider_current_account_id,
-            commands::provider_current::get_trae_current_accounts,
-            // Claude Commands
-            commands::claude::list_claude_accounts,
-            commands::claude::delete_claude_account,
-            commands::claude::delete_claude_accounts,
-            commands::claude::claude_uninstall_desktop_login_component,
-            commands::claude::claude_get_desktop_login_component_storage,
-            commands::claude::import_claude_from_json,
-            commands::claude::import_claude_api_key,
-            commands::claude::import_claude_desktop_gateway,
-            commands::claude::update_claude_desktop_gateway,
-            commands::claude::claude_desktop_gateway_list_models,
-            commands::claude::claude_cli_login_open,
-            commands::claude::claude_cli_login_status,
-            commands::claude::import_claude_cli_from_local,
-            commands::claude::claude_desktop_login_start,
-            commands::claude::claude_desktop_login_complete,
-            commands::claude::claude_desktop_login_cancel,
-            commands::claude::claude_open_verification_window,
-            commands::claude::export_claude_accounts,
-            commands::claude::refresh_claude_quota,
-            commands::claude::refresh_all_claude_quotas,
-            commands::claude::update_claude_account_tags,
-            commands::claude::update_claude_account_plan,
-            commands::claude::update_claude_account_note,
-            commands::claude::get_claude_accounts_index_path,
-            commands::claude::claude_get_cli_launch_command,
-            commands::claude::claude_execute_cli_launch_command,
-            commands::claude::claude_launch_cli,
-            commands::claude::switch_claude_account,
-            commands::claude_instance::claude_apply_cli_account_to_user_config,
-            // Claude Instance Commands
-            commands::claude_instance::claude_get_instance_defaults,
-            commands::claude_instance::claude_list_instances,
-            commands::claude_instance::claude_create_instance,
-            commands::claude_instance::claude_update_instance,
-            commands::claude_instance::claude_delete_instance,
-            commands::claude_instance::claude_start_instance,
-            commands::claude_instance::claude_stop_instance,
-            commands::claude_instance::claude_open_instance_window,
-            commands::claude_instance::claude_close_all_instances,
-            commands::claude_instance::claude_get_instance_launch_command,
-            commands::claude_instance::claude_execute_instance_launch_command,
-            // System Commands
             commands::system::open_data_folder,
             commands::system::get_data_directory_settings,
             commands::system::set_data_directory,
@@ -985,60 +630,12 @@ pub fn run() {
             commands::system::list_auto_backup_files,
             commands::system::find_mfa_recovery_records,
             commands::system::read_mfa_vault,
+            commands::system::read_legacy_webkit_vault,
             commands::system::create_mfa_recovery_checkpoint,
             commands::system::verify_mfa_recovery_checkpoint,
             commands::system::restore_mfa_recovery_checkpoint,
-            commands::system::read_legacy_webkit_vault,
             commands::system::import_mfa_vault_batch,
             commands::system::change_mfa_vault,
-            commands::system::load_apikey_fun_vault,
-            commands::system::write_apikey_fun_vault,
-            commands::system::schedule_apikey_fun_recovery_checkpoint,
-            commands::system::restore_apikey_fun_vault,
-            commands::system::export_legacy_apikey_fun_vault,
-            commands::system::apply_apikey_fun_gemini_cli_env,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop::gemini_desktop_status,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop::gemini_desktop_launch,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop::gemini_desktop_client_info,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop::switch_gemini_desktop_account,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::list_gemini_desktop_accounts,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::get_current_gemini_desktop_account_id,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::delete_gemini_desktop_account,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::delete_gemini_desktop_accounts,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::update_gemini_desktop_account_tags,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::get_gemini_desktop_account_note,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::update_gemini_desktop_account_note,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::gemini_desktop_oauth_start,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::gemini_desktop_oauth_peek,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::gemini_desktop_oauth_complete,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::gemini_desktop_oauth_submit_callback,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::gemini_desktop_oauth_cancel,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::refresh_gemini_desktop_account,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::refresh_all_gemini_desktop_accounts,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::list_gemini_desktop_recycled_accounts,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::restore_gemini_desktop_recycled_account,
-            #[cfg(target_os = "macos")]
-            commands::gemini_desktop_accounts::delete_gemini_desktop_recycled_accounts,
             commands::system::delete_auto_backup_file,
             commands::system::cleanup_auto_backup_files,
             commands::system::open_auto_backup_dir,
@@ -1054,6 +651,8 @@ pub fn run() {
             commands::system::list_webdav_backup_files,
             commands::system::read_webdav_backup_file,
             commands::system::delete_webdav_backup_file,
+            commands::system::external_import_take_pending,
+            commands::system::external_import_fetch_import_url,
             commands::system::get_network_config,
             commands::system::get_global_proxy_config,
             commands::system::save_global_proxy_config,
@@ -1066,7 +665,6 @@ pub fn run() {
             commands::system::diagnostics_frontend_stage,
             commands::system::diagnostics_frontend_ready,
             commands::system::diagnostics_capture_event,
-
             commands::system::get_general_config,
             commands::system::get_available_terminals,
             commands::system::patch_general_config,
@@ -1090,33 +688,11 @@ pub fn run() {
             commands::desktop_cli::desktop_cli_add_to_path,
             commands::desktop_cli::desktop_cli_mcp_config,
             commands::desktop_cli::desktop_cli_export_skill,
-            commands::client_extensions::client_extensions_reload,
-            commands::client_extensions::client_extensions_get_mcp_snapshot,
-            commands::client_extensions::client_extensions_sync_mcp,
-            commands::client_extensions::client_extensions_toggle_mcp,
-            commands::client_extensions::client_extensions_remove_mcp,
-            commands::client_extensions::client_extensions_get_skills_snapshot,
-            commands::client_extensions::client_extensions_get_skill_detail,
-            commands::client_extensions::client_extensions_sync_skill,
-            commands::client_extensions::client_extensions_remove_skill,
-            commands::client_extensions::client_extensions_save_mcp_library,
-            commands::client_extensions::client_extensions_remove_mcp_library,
-            commands::client_extensions::client_extensions_import_skill,
-            commands::client_extensions::client_extensions_import_skill_path,
-            commands::client_extensions::client_extensions_search_skills,
-            commands::client_extensions::client_extensions_install_remote_skill,
-            commands::client_extensions::client_extensions_remove_skill_library,
-            commands::system::launch_opencode_current,
             commands::system::validate_codex_app_path,
-            commands::system::set_claude_app_scan_roots,
-            commands::system::set_trae_app_scan_roots,
             commands::system::set_codex_launch_on_switch,
             commands::system::set_codex_local_access_entry_visible,
             commands::system::detect_app_path,
-            commands::system::scan_claude_desktop_launch_targets,
             commands::system::scan_app_launch_targets,
-            commands::system::get_antigravity_installed_version_info,
-            commands::system::set_wakeup_override,
             commands::system::handle_window_close,
             commands::system::main_window_take_pending_navigation,
             commands::system::show_floating_card_window,
@@ -1132,8 +708,6 @@ pub fn run() {
             commands::system::set_floating_card_confirm_on_close,
             commands::system::save_floating_card_position,
             commands::system::show_main_window_and_navigate,
-            commands::system::external_import_take_pending,
-            commands::system::external_import_fetch_import_url,
             commands::system::open_folder,
             commands::system::delete_corrupted_file,
             commands::system::load_user_memory,
@@ -1143,67 +717,15 @@ pub fn run() {
             commands::system::migrate_ui_preference_values,
             commands::system::update_ui_preference,
             commands::system::save_ui_preferences,
-            // Logs Commands
             commands::logs::logs_get_snapshot,
             commands::logs::logs_open_log_directory,
-            // Wakeup Commands
-            commands::wakeup::wakeup_get_default_transport_mode,
-            commands::wakeup::wakeup_ensure_runtime_ready,
-            commands::wakeup::trigger_wakeup,
-            commands::wakeup::fetch_available_models,
             commands::wakeup::wakeup_validate_crontab,
-            commands::wakeup::wakeup_sync_state,
-            commands::wakeup::wakeup_load_state,
-            commands::wakeup::wakeup_initialize_state,
-            commands::wakeup::wakeup_run_enabled_tasks,
             commands::wakeup::wakeup_take_failure_alerts,
-            commands::wakeup::wakeup_load_history,
-            commands::wakeup::wakeup_add_history,
-            commands::wakeup::wakeup_clear_history,
-            commands::wakeup::wakeup_verification_load_state,
-            commands::wakeup::wakeup_verification_load_history,
-            commands::wakeup::wakeup_verification_delete_history,
-            commands::wakeup::wakeup_verification_run_batch,
-            commands::wakeup::confirm_wakeup_task,
-            commands::wakeup::cancel_wakeup_task,
-            commands::wakeup::check_wakeup_timeouts,
-            // Update Commands
-            commands::update::should_check_updates,
-            commands::update::update_last_check_time,
-            commands::update::get_update_settings,
-            commands::update::patch_update_settings,
-            commands::update::check_version_jump,
-            commands::update::get_release_history,
-            commands::update::get_bundled_release_notes,
-            commands::update::get_pending_release_notes,
-            commands::update::save_pending_update_notes,
-            commands::update::update_log,
-            commands::update::get_update_runtime_info,
-            commands::update::install_linux_update,
-            commands::update::relaunch_after_update,
-            // Announcement Commands
-            commands::announcement::announcement_get_state,
-            commands::announcement::announcement_mark_as_read,
-            commands::announcement::announcement_mark_all_as_read,
-            commands::announcement::announcement_force_refresh,
-            commands::announcement::announcement_get_top_right_ad,
-            commands::announcement::announcement_force_refresh_top_right_ad,
-            commands::announcement::announcement_get_sponsor_module,
-            commands::announcement::announcement_force_refresh_sponsor_module,
-            commands::announcement::announcement_sync_sponsor_routes,
-            commands::remote_config::remote_config_get_state,
-            commands::remote_config::remote_config_force_refresh,
-            // Group Commands
-            commands::group::get_group_settings,
-            commands::group::save_group_settings,
-            commands::group::set_model_group,
-            commands::group::remove_model_group,
-            commands::group::set_group_name,
-            commands::group::delete_group,
-            commands::group::update_group_order,
-            commands::group::get_display_groups,
-            // Codex Commands
             commands::codex::list_codex_accounts,
+            commands::codex::scan_codex_account_duplicates,
+            commands::codex::merge_codex_account_duplicates,
+            commands::codex::preview_codex_account_merge,
+            commands::codex::restore_codex_account_merge,
             commands::codex::get_codex_account,
             commands::codex::get_current_codex_account,
             commands::codex::get_codex_profile_lifetime_tokens,
@@ -1228,6 +750,7 @@ pub fn run() {
             commands::codex::force_refresh_codex_tokens,
             commands::codex::switch_codex_account,
             commands::codex::codex_cancel_account_switch,
+            commands::codex::active_switch::codex_defer_active_switch,
             commands::codex::list_codex_recycled_accounts,
             commands::codex::export_codex_recycled_accounts,
             commands::codex::restore_codex_recycled_account,
@@ -1269,6 +792,7 @@ pub fn run() {
             modules::codex_device_restrictions::codex_list_device_restrictions,
             modules::codex_device_restrictions::codex_allow_device_restriction_retry,
             commands::codex::refresh_codex_quotas_batch,
+            commands::codex::refresh_codex_quotas_detailed,
             commands::codex::get_codex_reset_credits,
             commands::codex::get_codex_reset_credit_confirmation,
             commands::codex::get_codex_reset_credit_history,
@@ -1411,6 +935,8 @@ pub fn run() {
             commands::codex::codex_local_access_save_accounts,
             commands::codex::codex_local_access_append_accounts,
             commands::codex::codex_local_access_remove_account,
+            commands::codex::codex_local_access_remove_members,
+            commands::codex::codex_local_access_update_member_rule,
             commands::codex::codex_local_access_recover_accounts,
             commands::codex::codex_local_access_clear_pool_failure,
             commands::codex::codex_local_access_rotate_api_key,
@@ -1419,7 +945,6 @@ pub fn run() {
             commands::codex::codex_local_access_query_stats,
             commands::codex::codex_local_access_monthly_token_alert,
             commands::codex::codex_local_access_query_account_window_stats,
-
             commands::codex::codex_local_access_query_request_logs,
             commands::codex::codex_account_proxy_recent_requests,
             commands::codex::codex_local_access_prepare_restart,
@@ -1462,95 +987,6 @@ pub fn run() {
             commands::codex::codex_local_access_test,
             commands::codex::codex_local_access_chat_test,
             commands::codex::codex_local_access_chat_test_stream,
-            // GitHub Copilot Commands
-            commands::github_copilot::list_github_copilot_accounts,
-            commands::github_copilot::delete_github_copilot_account,
-            commands::github_copilot::delete_github_copilot_accounts,
-            commands::github_copilot::import_github_copilot_from_json,
-            commands::github_copilot::import_github_copilot_from_local,
-            commands::github_copilot::export_github_copilot_accounts,
-            commands::github_copilot::refresh_github_copilot_token,
-            commands::github_copilot::refresh_all_github_copilot_tokens,
-            commands::github_copilot::github_copilot_oauth_login_start,
-            commands::github_copilot::github_copilot_oauth_login_complete,
-            commands::github_copilot::github_copilot_oauth_login_cancel,
-            commands::github_copilot::add_github_copilot_account_with_token,
-            commands::github_copilot::update_github_copilot_account_tags,
-            commands::github_copilot::get_github_copilot_accounts_index_path,
-            commands::github_copilot::inject_github_copilot_to_vscode,
-            // GitHub Copilot Instance Commands
-            commands::github_copilot_instance::github_copilot_get_instance_defaults,
-            commands::github_copilot_instance::github_copilot_list_instances,
-            commands::github_copilot_instance::github_copilot_create_instance,
-            commands::github_copilot_instance::github_copilot_update_instance,
-            commands::github_copilot_instance::github_copilot_delete_instance,
-            commands::github_copilot_instance::github_copilot_start_instance,
-            commands::github_copilot_instance::github_copilot_stop_instance,
-            commands::github_copilot_instance::github_copilot_open_instance_window,
-            commands::github_copilot_instance::github_copilot_close_all_instances,
-            // Windsurf Commands
-            commands::windsurf::list_windsurf_accounts,
-            commands::windsurf::delete_windsurf_account,
-            commands::windsurf::delete_windsurf_accounts,
-            commands::windsurf::import_windsurf_from_json,
-            commands::windsurf::import_windsurf_from_local,
-            commands::windsurf::export_windsurf_accounts,
-            commands::windsurf::refresh_windsurf_token,
-            commands::windsurf::refresh_all_windsurf_tokens,
-            commands::windsurf::add_windsurf_account_with_devin_code,
-            commands::windsurf::add_windsurf_account_with_token,
-            commands::windsurf::add_windsurf_account_with_password,
-            commands::windsurf::add_windsurf_accounts_with_password,
-            commands::windsurf::update_windsurf_account_tags,
-            commands::windsurf::get_windsurf_accounts_index_path,
-            commands::windsurf::inject_windsurf_to_vscode,
-            // Kiro Commands
-            commands::kiro::list_kiro_accounts,
-            commands::kiro::delete_kiro_account,
-            commands::kiro::delete_kiro_accounts,
-            commands::kiro::import_kiro_from_json,
-            commands::kiro::import_kiro_from_local,
-            commands::kiro::export_kiro_accounts,
-            commands::kiro::refresh_kiro_token,
-            commands::kiro::refresh_all_kiro_tokens,
-            commands::kiro::kiro_open_official_login,
-            commands::kiro::kiro_oauth_login_start,
-            commands::kiro::kiro_oauth_login_complete,
-            commands::kiro::kiro_oauth_submit_callback_url,
-            commands::kiro::kiro_oauth_login_cancel,
-            commands::kiro::add_kiro_account_with_token,
-            commands::kiro::update_kiro_account_tags,
-            commands::kiro::get_kiro_accounts_index_path,
-            commands::kiro::inject_kiro_to_vscode,
-            // CodeBuddy Commands
-            commands::codebuddy::list_codebuddy_accounts,
-            commands::codebuddy::delete_codebuddy_account,
-            commands::codebuddy::delete_codebuddy_accounts,
-            commands::codebuddy::import_codebuddy_from_json,
-            commands::codebuddy::import_codebuddy_from_local,
-            commands::codebuddy::export_codebuddy_accounts,
-            commands::codebuddy::refresh_codebuddy_token,
-            commands::codebuddy::refresh_all_codebuddy_tokens,
-            commands::codebuddy::codebuddy_oauth_login_start,
-            commands::codebuddy::codebuddy_oauth_login_complete,
-            commands::codebuddy::codebuddy_oauth_login_cancel,
-            commands::codebuddy::add_codebuddy_account_with_token,
-            commands::codebuddy::update_codebuddy_account_tags,
-            commands::codebuddy::get_codebuddy_accounts_index_path,
-            commands::codebuddy::inject_codebuddy_to_vscode,
-            commands::codebuddy_cli::codebuddy_cli_available,
-            commands::codebuddy_cli::codebuddy_cli_working_dir,
-            commands::codebuddy_cli::codebuddy_cli_list_instances,
-            commands::codebuddy_cli::codebuddy_cli_save_instance,
-            commands::codebuddy_cli::codebuddy_cli_remove_instance,
-            commands::codebuddy_cli::codebuddy_cli_launch,
-            commands::codebuddy_cli::codebuddy_cli_launch_command,
-            commands::codebuddy_cli::codebuddy_cli_terminal_follow_status,
-            commands::codebuddy_cli::codebuddy_cli_terminal_follow_install,
-            commands::codebuddy_cli::codebuddy_cli_terminal_follow_uninstall,
-            commands::codebuddy_session::codebuddy_list_sessions,
-            commands::codebuddy_session::codebuddy_list_session_overview,
-            commands::codebuddy_session::workbuddy_rebind_workspace,
             commands::ssh_server::list_ssh_servers,
             commands::ssh_server::upsert_ssh_server,
             commands::ssh_server::delete_ssh_server,
@@ -1558,429 +994,12 @@ pub fn run() {
             commands::ssh_server::set_ssh_server_selected,
             commands::ssh_server::test_ssh_server_connection,
             commands::ssh_server::sync_current_codex_account_to_ssh_server,
-            // CodeBuddy CN Commands
-            commands::codebuddy_cn::list_codebuddy_cn_accounts,
-            commands::codebuddy_cn::delete_codebuddy_cn_account,
-            commands::codebuddy_cn::delete_codebuddy_cn_accounts,
-            commands::codebuddy_cn::import_codebuddy_cn_from_json,
-            commands::codebuddy_cn::import_codebuddy_cn_from_local,
-            commands::codebuddy_cn::export_codebuddy_cn_accounts,
-            commands::codebuddy_cn::refresh_codebuddy_cn_token,
-            commands::codebuddy_cn::refresh_all_codebuddy_cn_tokens,
-            commands::codebuddy_cn::codebuddy_cn_oauth_login_start,
-            commands::codebuddy_cn::codebuddy_cn_oauth_login_complete,
-            commands::codebuddy_cn::codebuddy_cn_oauth_login_cancel,
-            commands::codebuddy_cn::codebuddy_cn_wxide_login_start,
-            commands::codebuddy_cn::codebuddy_cn_wxide_login_complete,
-            commands::codebuddy_cn::codebuddy_cn_wxide_login_cancel,
-            commands::codebuddy_cn::add_codebuddy_cn_account_with_token,
-            commands::codebuddy_cn::update_codebuddy_cn_account_tags,
-            commands::codebuddy_cn::get_codebuddy_cn_accounts_index_path,
-            commands::codebuddy_cn::inject_codebuddy_cn_to_vscode,
-            commands::codebuddy_cn::issue_inject_confirm_token,
-            commands::codebuddy_cn::inject_codebuddy_cn_to_vscode_ext,
-            commands::codebuddy_cn::inject_codebuddy_cn_to_cli,
-            commands::codebuddy_cn::sync_codebuddy_cn_to_workbuddy,
-            commands::jetbrains::jetbrains_list_targets,
-            commands::jetbrains::inject_codebuddy_cn_to_jetbrains,
-            // WorkBuddy Commands
-            commands::workbuddy_ai::list_workbuddy_ai_accounts,
-            commands::workbuddy_ai::delete_workbuddy_ai_accounts,
-            commands::workbuddy_ai::import_workbuddy_ai_from_json,
-            commands::workbuddy_ai::import_workbuddy_ai_from_local,
-            commands::workbuddy_ai::export_workbuddy_ai_accounts,
-            commands::workbuddy_ai::workbuddy_ai_oauth_login_start,
-            commands::workbuddy_ai::workbuddy_ai_oauth_login_complete,
-            commands::workbuddy_ai::workbuddy_ai_oauth_login_cancel,
-            commands::workbuddy_ai::add_workbuddy_ai_account_with_token,
-            commands::workbuddy_ai::refresh_workbuddy_ai_token,
-            commands::workbuddy_ai::refresh_all_workbuddy_ai_tokens,
-            commands::workbuddy_ai::update_workbuddy_ai_account_tags,
-            commands::workbuddy_ai::switch_workbuddy_ai_account,
-            commands::workbuddy_ai::workbuddy_ai_launch_current,
             commands::workbuddy::list_workbuddy_accounts,
-            commands::workbuddy::get_workbuddy_credit_packages,
-            commands::workbuddy::get_workbuddy_recent_credit_usage,
-            commands::workbuddy::delete_workbuddy_account,
-            commands::workbuddy::delete_workbuddy_accounts,
-            commands::workbuddy::import_workbuddy_from_json,
-            commands::workbuddy::import_workbuddy_from_local,
-            commands::workbuddy::export_workbuddy_accounts,
             commands::workbuddy::refresh_workbuddy_token,
-            commands::workbuddy::refresh_all_workbuddy_tokens,
-            commands::workbuddy::workbuddy_oauth_login_start,
-            commands::workbuddy::workbuddy_oauth_login_complete,
-            commands::workbuddy::workbuddy_oauth_login_cancel,
-            commands::workbuddy::add_workbuddy_account_with_token,
-            commands::workbuddy::update_workbuddy_account_tags,
-            commands::workbuddy::get_workbuddy_accounts_index_path,
-            commands::workbuddy::inject_workbuddy_to_vscode,
-            commands::workbuddy::sync_workbuddy_to_codebuddy_cn,
-            commands::workbuddy::get_checkin_status_workbuddy,
-            commands::workbuddy::checkin_workbuddy,
-            // WorkBuddy WebView (网页会话) Commands
-            modules::workbuddy_webview::is_workbuddy_webview_supported,
-            modules::workbuddy_webview::open_workbuddy_webview,
-            modules::workbuddy_webview::close_workbuddy_webview,
-            modules::workbuddy_webview::list_workbuddy_webview_sessions,
-            commands::workbuddy::get_workbuddy_auto_checkin_config,
-            commands::workbuddy::migrate_workbuddy_auto_checkin_config,
-            commands::workbuddy::save_workbuddy_auto_checkin_config,
-            commands::workbuddy::get_workbuddy_auto_checkin_logs,
-            commands::workbuddy::stage_workbuddy_auto_checkin_legacy_logs,
-            commands::workbuddy::clear_workbuddy_auto_checkin_logs,
-            commands::workbuddy::run_workbuddy_auto_checkin_now,
-            commands::workbuddy::probe_workbuddy_model,
-            commands::workbuddy::fetch_workbuddy_cloud_models,
-            modules::workbuddy_log_limits::scan_workbuddy_log_limits,
-            commands::workbuddy::probe_codebuddy_cn_model,
-            commands::workbuddy::fetch_codebuddy_cn_cloud_models,
-            // MiniMax Code Commands
-            commands::minimax_code::list_minimax_code_accounts,
-            commands::minimax_code::delete_minimax_code_account,
-            commands::minimax_code::delete_minimax_code_accounts,
-            commands::minimax_code::import_minimax_code_from_json,
-            commands::minimax_code::import_minimax_code_from_local,
-            commands::minimax_code::export_minimax_code_accounts,
-            commands::minimax_code::refresh_minimax_code_token,
-            commands::minimax_code::refresh_all_minimax_code_tokens,
-            commands::minimax_code::add_minimax_code_account_with_token,
-            commands::minimax_code::update_minimax_code_account_tags,
-            commands::minimax_code::get_minimax_code_accounts_index_path,
-            commands::minimax_code::inject_minimax_code_to_client,
-            commands::minimax_code::minimax_code_oauth_login_start,
-            commands::minimax_code::minimax_code_oauth_login_peek,
-            commands::minimax_code::minimax_code_oauth_login_complete,
-            commands::minimax_code::minimax_code_oauth_login_cancel,
-            commands::minimax_code::get_checkin_status_minimax_code,
-            commands::minimax_code::checkin_minimax_code,
-            commands::minimax_code::get_minimax_code_auto_checkin_config,
-            commands::minimax_code::migrate_minimax_code_auto_checkin_config,
-            commands::minimax_code::save_minimax_code_auto_checkin_config,
-            commands::minimax_code::get_minimax_code_auto_checkin_logs,
-            commands::minimax_code::clear_minimax_code_auto_checkin_logs,
-            commands::minimax_code::run_minimax_code_auto_checkin_now,
-            // WorkBuddy Instance Commands
-            commands::workbuddy_instance::workbuddy_get_instance_defaults,
-            commands::workbuddy_instance::workbuddy_list_instances,
-            commands::workbuddy_instance::workbuddy_create_instance,
-            commands::workbuddy_instance::workbuddy_update_instance,
-            commands::workbuddy_instance::workbuddy_delete_instance,
-            commands::workbuddy_instance::workbuddy_start_instance,
-            commands::workbuddy_instance::workbuddy_stop_instance,
-            commands::workbuddy_instance::workbuddy_open_instance_window,
-            commands::workbuddy_instance::workbuddy_close_all_instances,
-            // MiniMax Code Instance Commands
-            commands::minimax_code_instance::minimax_code_get_instance_defaults,
-            commands::minimax_code_instance::minimax_code_list_instances,
-            commands::minimax_code_instance::minimax_code_create_instance,
-            commands::minimax_code_instance::minimax_code_update_instance,
-            commands::minimax_code_instance::minimax_code_delete_instance,
-            commands::minimax_code_instance::minimax_code_start_instance,
-            commands::minimax_code_instance::minimax_code_stop_instance,
-            commands::minimax_code_instance::minimax_code_open_instance_window,
-            commands::minimax_code_instance::minimax_code_close_all_instances,
-            // CodeBuddy Instance Commands
-            commands::codebuddy_instance::codebuddy_get_instance_defaults,
-            commands::codebuddy_instance::codebuddy_list_instances,
-            commands::codebuddy_instance::codebuddy_create_instance,
-            commands::codebuddy_instance::codebuddy_update_instance,
-            commands::codebuddy_instance::codebuddy_delete_instance,
-            commands::codebuddy_instance::codebuddy_start_instance,
-            commands::codebuddy_instance::codebuddy_launch_current,
-            commands::codebuddy_instance::codebuddy_stop_instance,
-            commands::codebuddy_instance::codebuddy_open_instance_window,
-            commands::codebuddy_instance::codebuddy_close_all_instances,
-            // CodeBuddy CN Instance Commands
-            commands::codebuddy_cn_instance::codebuddy_cn_get_instance_defaults,
-            commands::codebuddy_cn_instance::codebuddy_cn_list_instances,
-            commands::codebuddy_cn_instance::codebuddy_cn_create_instance,
-            commands::codebuddy_cn_instance::codebuddy_cn_update_instance,
-            commands::codebuddy_cn_instance::codebuddy_cn_delete_instance,
-            commands::codebuddy_cn_instance::codebuddy_cn_start_instance,
-            commands::codebuddy_cn_instance::codebuddy_cn_launch_current,
-            commands::codebuddy_cn_instance::codebuddy_cn_stop_instance,
-            commands::codebuddy_cn_instance::codebuddy_cn_open_instance_window,
-            commands::codebuddy_cn_instance::codebuddy_cn_close_all_instances,
-            // Qoder Commands
-            commands::qoder::list_qoder_accounts,
-            commands::qoder::delete_qoder_account,
-            commands::qoder::delete_qoder_accounts,
-            commands::qoder::import_qoder_from_json,
-            commands::qoder::import_qoder_from_local,
-            commands::qoder::import_qoder_native,
-            commands::qoder::inject_qoder_native,
-            commands::qoder::qoder_oauth_login_start,
-            commands::qoder::qoder_oauth_login_peek,
-            commands::qoder::qoder_oauth_login_complete,
-            commands::qoder::qoder_oauth_login_cancel,
-            commands::qoder::export_qoder_accounts,
-            commands::qoder::refresh_qoder_token,
-            commands::qoder::refresh_all_qoder_tokens,
-            commands::qoder::inject_qoder_account,
-            commands::qoder::update_qoder_account_tags,
-            commands::qoder::get_qoder_accounts_index_path,
-            commands::qoder_cn::list_qoder_cn_accounts,
-            commands::qoder_cn::import_qoder_cn_native,
-            commands::qoder_cn::import_qoder_cn_from_local,
-            commands::qoder_cn::import_qoder_cn_from_json,
-            commands::qoder_cn::export_qoder_cn_accounts,
-            commands::qoder_cn::inject_qoder_cn_native,
-            commands::qoder_cn::qoder_open_client,
-            commands::qoder_cn::inject_qoder_cn_account,
-            commands::qoder_cn::get_qoder_cn_checkin_status,
-            commands::qoder_cn::claim_qoder_cn_checkin,
-            commands::qoder_cn::delete_qoder_cn_account,
-            commands::qoder_cn::delete_qoder_cn_accounts,
-            commands::qoder_cn::update_qoder_cn_account_tags,
-            commands::qoder_cn::get_qoder_cn_accounts_index_path,
-            commands::qoder_cn::qoder_cn_oauth_login_start,
-            commands::qoder_cn::qoder_cn_oauth_login_peek,
-            commands::qoder_cn::qoder_cn_oauth_login_complete,
-            commands::qoder_cn::qoder_cn_oauth_login_cancel,
-            commands::qoder_cn::refresh_qoder_cn_token,
-            commands::qoder_cn::refresh_all_qoder_cn_tokens,
-            // Zed Commands
-            commands::zed::list_zed_accounts,
-            commands::zed::delete_zed_account,
-            commands::zed::delete_zed_accounts,
-            commands::zed::import_zed_from_json,
-            commands::zed::import_zed_from_local,
-            commands::zed::export_zed_accounts,
-            commands::zed::refresh_zed_token,
-            commands::zed::refresh_all_zed_tokens,
-            commands::zed::update_zed_account_tags,
-            commands::zed::zed_oauth_login_start,
-            commands::zed::zed_oauth_login_peek,
-            commands::zed::zed_oauth_login_complete,
-            commands::zed::zed_oauth_login_cancel,
-            commands::zed::zed_oauth_submit_callback_url,
-            commands::zed::inject_zed_account,
-            commands::zed::zed_logout_current_account,
-            commands::zed::zed_get_runtime_status,
-            commands::zed::zed_start_default_session,
-            commands::zed::zed_stop_default_session,
-            commands::zed::zed_restart_default_session,
-            commands::zed::zed_focus_default_session,
-            // ZCode Commands
             commands::zcode::list_zcode_accounts,
-            commands::zcode::delete_zcode_account,
-            commands::zcode::delete_zcode_accounts,
-            commands::zcode::import_zcode_from_json,
-            commands::zcode::import_zcode_from_file,
-            commands::zcode::import_zcode_from_local,
-            commands::zcode::import_zcode_api_key,
-            commands::zcode::export_zcode_accounts,
-            commands::zcode::zcode_oauth_login_start,
-            commands::zcode::zcode_oauth_login_complete,
-            commands::zcode::zcode_oauth_submit_callback_url,
-            commands::zcode::zcode_oauth_open_window,
-            commands::zcode::zcode_oauth_login_cancel,
-            commands::zcode::refresh_zcode_account,
-            commands::zcode::refresh_all_zcode_accounts,
-            commands::zcode::inject_zcode_account,
-            commands::zcode::zcode_launch_current,
-            commands::zcode::update_zcode_account_tags,
-            commands::zcode::get_zcode_current_account_id,
-            commands::zcode::get_zcode_accounts_index_path,
-            // ZCode Instance Commands
-            commands::zcode_instance::zcode_get_instance_defaults,
-            commands::zcode_instance::zcode_list_instances,
-            commands::zcode_instance::zcode_create_instance,
-            commands::zcode_instance::zcode_update_instance,
-            commands::zcode_instance::zcode_delete_instance,
-            commands::zcode_instance::zcode_start_instance,
-            commands::zcode_instance::zcode_stop_instance,
-            commands::zcode_instance::zcode_open_instance_window,
-            commands::zcode_instance::zcode_close_all_instances,
-            // T3 Code Commands
-            commands::t3code::list_t3code_accounts,
-            commands::t3code::delete_t3code_account,
-            commands::t3code::delete_t3code_accounts,
-            commands::t3code::import_t3code_from_json,
-            commands::t3code::import_t3code_from_file,
-            commands::t3code::import_t3code_from_local,
-            commands::t3code::import_t3code_token,
-            commands::t3code::export_t3code_accounts,
-            commands::t3code::refresh_t3code_account,
-            commands::t3code::refresh_all_t3code_accounts,
-            commands::t3code::inject_t3code_account,
-            commands::t3code::t3code_launch_current,
-            commands::t3code::update_t3code_account_tags,
-            commands::t3code::get_t3code_current_account_id,
-            commands::t3code::get_t3code_accounts_index_path,
-            commands::t3code::get_t3code_native_settings,
-            commands::t3code::update_t3code_native_settings,
-            commands::t3code::get_t3code_privacy_settings,
-            commands::t3code::update_t3code_privacy_settings,
-            commands::t3code::get_t3code_provider_workspace,
-            commands::t3code::get_t3code_api_service_quota,
-            commands::t3code::t3code_sync_provider_launch_paths,
-            commands::t3code::t3code_install_antigravity_runtime,
-            commands::t3code::get_t3code_provider_runtime_status,
-            commands::t3code::bind_t3code_provider_instance_account,
-            commands::t3code::switch_t3code_provider_instance_account,
-            commands::t3code::promote_t3code_provider_account,
-            commands::t3code::upsert_t3code_provider_instance,
-            commands::t3code::remove_t3code_provider_instance,
-            commands::t3code::refresh_t3code_provider_account_quota,
-            commands::t3code::retry_t3code_provider_models,
-            commands::t3code::get_t3code_usage_summary,
-            // Orca Commands
-            commands::orca::get_orca_workspace,
-            commands::orca::get_orca_api_service_quota,
-            commands::orca::add_orca_provider_account,
-            commands::orca::activate_orca_provider_binding,
-            commands::orca::switch_orca_provider_binding_account,
-            commands::orca::remove_orca_provider_binding,
-            commands::orca::update_orca_agent_runtime,
-            commands::orca::refresh_orca_binding_quota,
-            commands::orca::get_orca_native_settings,
-            commands::orca::update_orca_native_settings,
-            commands::orca::orca_start_or_restart,
-            commands::orca::orca_launch_current,
-            commands::orca::import_accounts_from_local_orca,
-            commands::orca::get_orca_usage_summary,
-            // T3 Code Instance Commands
-            commands::t3code_instance::t3code_get_instance_defaults,
-            commands::t3code_instance::t3code_list_instances,
-            commands::t3code_instance::t3code_create_instance,
-            commands::t3code_instance::t3code_update_instance,
-            commands::t3code_instance::t3code_delete_instance,
-            commands::t3code_instance::t3code_start_instance,
-            commands::t3code_instance::t3code_stop_instance,
-            commands::t3code_instance::t3code_open_instance_window,
-            commands::t3code_instance::t3code_close_all_instances,
-            // Qoder Instance Commands
-            commands::qoder_instance::qoder_get_instance_defaults,
-            commands::qoder_instance::qoder_list_instances,
-            commands::qoder_instance::qoder_create_instance,
-            commands::qoder_instance::qoder_update_instance,
-            commands::qoder_instance::qoder_delete_instance,
-            commands::qoder_instance::qoder_start_instance,
-            commands::qoder_instance::qoder_stop_instance,
-            commands::qoder_instance::qoder_open_instance_window,
-            commands::qoder_instance::qoder_close_all_instances,
-            // Trae Commands
-            commands::trae::list_trae_accounts,
-            commands::trae::delete_trae_account,
-            commands::trae::delete_trae_accounts,
-            commands::trae::import_trae_from_json,
-            commands::trae::import_trae_from_local,
-            commands::trae::trae_oauth_login_start,
-            commands::trae::trae_oauth_login_complete,
-            commands::trae::trae_oauth_submit_callback_url,
-            commands::trae::trae_oauth_login_cancel,
-            commands::trae::export_trae_accounts,
-            commands::trae::refresh_trae_token,
-            commands::trae::refresh_all_trae_tokens,
-            commands::trae::refresh_trae_tokens_for_platform,
-            commands::trae::add_trae_account_with_token,
-            commands::trae::update_trae_account_tags,
-            commands::trae::get_trae_accounts_index_path,
-            commands::trae::inject_trae_account,
-            commands::trae::get_trae_checkin_status,
-            commands::trae::claim_trae_checkin,
-            commands::trae::get_trae_auto_checkin_config,
-            commands::trae::migrate_trae_auto_checkin_config,
-            commands::trae::save_trae_auto_checkin_config,
-            commands::trae::get_trae_auto_checkin_logs,
-            commands::trae::clear_trae_auto_checkin_logs,
-            commands::trae::run_trae_auto_checkin_now,
-            // Trae Instance Commands
-            commands::trae_instance::trae_get_instance_defaults,
-            commands::trae_instance::trae_list_instances,
-            commands::trae_instance::trae_create_instance,
-            commands::trae_instance::trae_update_instance,
-            commands::trae_instance::trae_delete_instance,
-            commands::trae_instance::trae_start_instance,
-            commands::trae_instance::trae_launch_current,
-            commands::trae_instance::trae_stop_instance,
-            commands::trae_instance::trae_open_instance_window,
-            commands::trae_instance::trae_close_all_instances,
-            // Cursor Commands
-            commands::cursor::list_cursor_accounts,
-            commands::cursor::delete_cursor_account,
-            commands::cursor::delete_cursor_accounts,
-            commands::cursor::import_cursor_from_json,
-            commands::cursor::import_cursor_from_local,
-            commands::cursor::export_cursor_accounts,
-            commands::cursor::refresh_cursor_token,
-            commands::cursor::refresh_all_cursor_tokens,
-            commands::cursor::retry_cursor_failed_quotas,
-            commands::cursor::add_cursor_account_with_token,
-            commands::cursor::update_cursor_account_tags,
-            commands::cursor::get_cursor_accounts_index_path,
-            commands::cursor::cursor_oauth_login_start,
-            commands::cursor::cursor_oauth_login_complete,
-            commands::cursor::cursor_oauth_login_cancel,
-            commands::cursor::inject_cursor_account,
-            // Grok Commands
-            commands::grok::grok_get_cli_status,
-            commands::grok::grok_execute_cli_install_command,
-            commands::grok::grok_update_cli_runtime_config,
             commands::grok::list_grok_accounts,
-            commands::grok::delete_grok_account,
-            commands::grok::delete_grok_accounts,
-            commands::grok::import_grok_from_json,
-            commands::grok::add_grok_account_with_api_key,
-            commands::grok::import_grok_from_local,
-            commands::grok::export_grok_accounts,
-            commands::grok::grok_oauth_login_start,
-            commands::grok::grok_oauth_login_complete,
-            commands::grok::grok_oauth_login_cancel,
             commands::grok::refresh_grok_account,
             commands::grok::force_refresh_grok_account,
-            commands::grok::refresh_all_grok_accounts,
-            commands::grok::switch_grok_account,
-            commands::grok::update_grok_account_tags,
-            commands::grok::update_grok_account_working_dir,
-            commands::grok::get_grok_current_account_id,
-            commands::grok::get_grok_accounts_index_path,
-            // Grok Instance Commands
-            commands::grok_instance::grok_get_instance_defaults,
-            commands::grok_instance::grok_list_instances,
-            commands::grok_instance::grok_create_instance,
-            commands::grok_instance::grok_update_instance,
-            commands::grok_instance::grok_delete_instance,
-            commands::grok_instance::grok_start_instance,
-            commands::grok_instance::grok_stop_instance,
-            commands::grok_instance::grok_close_all_instances,
-            commands::grok_instance::grok_open_instance_window,
-            commands::grok_instance::grok_get_instance_launch_command,
-            commands::grok_instance::grok_execute_instance_launch_command,
-            // Cursor Instance Commands
-            commands::cursor_instance::cursor_get_instance_defaults,
-            commands::cursor_instance::cursor_list_instances,
-            commands::cursor_instance::cursor_create_instance,
-            commands::cursor_instance::cursor_update_instance,
-            commands::cursor_instance::cursor_delete_instance,
-            commands::cursor_instance::cursor_start_instance,
-            commands::cursor_instance::cursor_launch_current,
-            commands::cursor_instance::cursor_stop_instance,
-            commands::cursor_instance::cursor_open_instance_window,
-            commands::cursor_instance::cursor_close_all_instances,
-            // Windsurf Instance Commands
-            commands::windsurf_instance::windsurf_get_instance_defaults,
-            commands::windsurf_instance::windsurf_list_instances,
-            commands::windsurf_instance::windsurf_create_instance,
-            commands::windsurf_instance::windsurf_update_instance,
-            commands::windsurf_instance::windsurf_delete_instance,
-            commands::windsurf_instance::windsurf_start_instance,
-            commands::windsurf_instance::windsurf_stop_instance,
-            commands::windsurf_instance::windsurf_open_instance_window,
-            commands::windsurf_instance::windsurf_close_all_instances,
-            // Kiro Instance Commands
-            commands::kiro_instance::kiro_get_instance_defaults,
-            commands::kiro_instance::kiro_list_instances,
-            commands::kiro_instance::kiro_create_instance,
-            commands::kiro_instance::kiro_update_instance,
-            commands::kiro_instance::kiro_delete_instance,
-            commands::kiro_instance::kiro_start_instance,
-            commands::kiro_instance::kiro_stop_instance,
-            commands::kiro_instance::kiro_open_instance_window,
-            commands::kiro_instance::kiro_close_all_instances,
-            // Codex Instance Commands
             commands::codex_instance::codex_get_instance_defaults,
             commands::codex_instance::codex_list_instances,
             commands::codex_instance::codex_get_instance_quick_config,
@@ -2013,6 +1032,7 @@ pub fn run() {
             commands::codex_instance::codex_open_session_rollout,
             commands::codex_instance::codex_get_session_resume_settings,
             commands::codex_instance::codex_retry_desktop_resume,
+            commands::codex_instance::codex_cancel_pending_resume,
             commands::codex_instance::codex_save_session_resume_settings,
             commands::codex_instance::codex_create_instance,
             commands::codex_instance::codex_update_instance,
@@ -2027,51 +1047,17 @@ pub fn run() {
             commands::codex_instance::codex_preview_instance_launch_command,
             commands::codex_instance::codex_get_instance_launch_command,
             commands::codex_instance::codex_execute_instance_launch_command,
-            // Instance Commands
-            commands::instance::get_instance_defaults,
-            commands::instance_storage_cleanup::read_cached_storage_overview,
-            commands::instance_storage_cleanup::refresh_storage_overview,
-            commands::instance_storage_cleanup::cancel_storage_overview_scan,
-            commands::instance_storage_cleanup::scan_acp_storage,
-            commands::instance_storage_cleanup::cancel_acp_storage_scan,
-            commands::instance_storage_cleanup::clear_acp_storage,
-            commands::instance_storage_cleanup::scan_orphan_instance_dirs,
-            commands::instance_storage_cleanup::delete_orphan_instance_dirs,
-            commands::instance::list_instances,
-            commands::instance::create_instance,
-            commands::instance::update_instance,
-            commands::instance::delete_instance,
-            commands::instance::start_instance,
-            commands::instance::initialization::antigravity_ide_needs_initialization,
-            commands::instance::initialization::initialize_antigravity_ide,
-            commands::instance::stop_instance,
-            commands::instance::open_instance_window,
-            commands::instance::close_all_instances,
-            commands::antigravity_legacy_instance::antigravity_legacy_get_instance_defaults,
-            commands::antigravity_legacy_instance::antigravity_legacy_list_instances,
-            commands::antigravity_legacy_instance::antigravity_legacy_active_accounts,
-            commands::antigravity_legacy_instance::antigravity_legacy_create_instance,
-            commands::antigravity_legacy_instance::antigravity_legacy_update_instance,
-            commands::antigravity_legacy_instance::antigravity_legacy_delete_instance,
-            commands::antigravity_legacy_instance::antigravity_legacy_start_instance,
-            commands::antigravity_legacy_instance::antigravity_legacy_stop_instance,
-            commands::antigravity_legacy_instance::antigravity_legacy_open_instance_window,
-            commands::antigravity_legacy_instance::antigravity_legacy_close_all_instances,
-            commands::antigravity_token_usage::antigravity_query_token_usage,
-            commands::antigravity_token_usage::antigravity_read_cached_usage_overview,
-            commands::antigravity_token_usage::antigravity_query_account_window_costs,
-            commands::antigravity_token_usage::antigravity_sync_token_usage,
-            commands::antigravity_token_usage::antigravity_get_conversation_token_detail,
-            commands::antigravity_token_usage::antigravity_get_token_usage_settings,
-            commands::antigravity_token_usage::antigravity_set_token_usage_data_dir,
-            commands::antigravity_token_usage::antigravity_set_rehydrate_enabled,
-            commands::antigravity_token_usage::antigravity_analyze_quota_capacity,
         ])
         .build(context)
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| {
         match &event {
+            #[cfg(target_os = "macos")]
+            RunEvent::Opened { urls } => {
+                let args: Vec<_> = urls.iter().map(ToString::to_string).collect();
+                modules::external_import::handle_external_import_args(app_handle, &args, "macos-opened");
+            }
             RunEvent::WindowEvent {
                 label,
                 event: WindowEvent::Destroyed,
@@ -2113,8 +1099,6 @@ pub fn run() {
                         commands::codex_instance::restore_mixed_model_profiles_for_app_exit();
                     }
                     modules::codex_app_injection::stop_all();
-                    modules::t3code_app_injection::stop_all();
-                    modules::antigravity_composer_status::stop_all();
                     modules::codex_proxy_engine::shutdown_all();
                     let app_to_exit = app_handle.clone();
                     tauri::async_runtime::spawn(async move {
@@ -2142,8 +1126,6 @@ pub fn run() {
                     commands::codex_instance::restore_mixed_model_profiles_for_app_exit();
                 }
                 modules::codex_app_injection::stop_all();
-                modules::t3code_app_injection::stop_all();
-                modules::antigravity_composer_status::stop_all();
                 modules::codex_proxy_engine::shutdown_all();
                 tauri::async_runtime::spawn(async {
                     modules::codex_local_access::shutdown_local_access_gateway_for_app_exit().await;
@@ -2159,25 +1141,6 @@ pub fn run() {
                     if let Err(err) = modules::floating_card_window::show_main_window(app_handle) {
                         logger::log_warn(&format!("[Window] Dock 重新打开主窗口失败: {}", err));
                     }
-                }
-                RunEvent::Opened { urls } => {
-                    let args: Vec<String> = urls.iter().map(|url| url.to_string()).collect();
-                    logger::log_info(&format!(
-                        "[RunEvent] 收到 Opened 事件: url_count={}, urls={:?}",
-                        args.len(),
-                        summarize_deep_link_args(&args)
-                    ));
-                    let zcode_oauth_handled = handle_zcode_oauth_deep_links(&args);
-                    let handled = zcode_oauth_handled
-                        || modules::external_import::handle_external_import_args(
-                            app_handle,
-                            &args,
-                            "run-event-opened",
-                        );
-                    logger::log_info(&format!(
-                        "[RunEvent] Opened 外部导入处理结果: handled={}",
-                        handled
-                    ));
                 }
                 _ => {}
             }

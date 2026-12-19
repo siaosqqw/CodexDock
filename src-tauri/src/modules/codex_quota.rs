@@ -1220,7 +1220,7 @@ pub fn supports_quota_refresh(account: &CodexAccount) -> bool {
     !account.is_api_key_auth() || (is_new_api_account(account) && !relay_balance_disabled())
 }
 
-fn supports_quota_refresh_for_priority(
+pub(crate) fn supports_quota_refresh_for_priority(
     account: &CodexAccount,
     priority: crate::modules::codex_quota_refresh_scheduler::RefreshPriority,
 ) -> bool {
@@ -2094,16 +2094,13 @@ async fn refresh_account_quota_once(
     // Commit only quota fields against the current credential/workspace identity.
     let fresh_quota = result.quota.clone();
     let fresh_plan = result.plan_type.clone();
-    tokio::task::spawn_blocking(move || {
+    let committed = tokio::task::spawn_blocking(move || {
         codex_account::save_refreshed_quota(&account, fresh_quota, fresh_plan, quota_query_started)
     })
     .await
     .map_err(|e| e.to_string())??;
-    crate::modules::codex_local_access::confirm_gateway_quota_refresh(
-        account_id, &result.quota, quota_query_started,
-    );
-    crate::modules::codex_local_access::clear_native_quota_cooldown_after_refresh(
-        account_id, &result.quota, quota_query_started,
+    crate::modules::codex_local_access::publish_native_quota_refresh(
+        &committed, &result.quota, quota_query_started,
     ).await;
     Ok(result.quota)
 }

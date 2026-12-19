@@ -1,41 +1,38 @@
-import { ResponsiveDisclosure } from '../components/ResponsiveDisclosure';
+import { serviceSuccessRate } from "../utils/codexRequestOutcome";
 import { CodexKeyMonthlyTokenAlert } from '../components/codex/CodexKeyMonthlyTokenAlert';
 import { CodexClaudeCodeSettings } from "../components/codex/CodexClaudeCodeSettings";
+import { CodexOfficialAccess } from "../components/codex/CodexOfficialAccess";
 import { CodexApiModelRefreshButton } from "../components/codex/CodexApiModelRefreshButton";
 import { appendClaudeCodeModelAliases } from "../utils/codexServiceModelAliases";
 import { ModalErrorMessage } from "../components/ModalErrorMessage";
 import { CodexKeyBudgetEditor, CodexKeyBudgetSummary } from '../components/codex/CodexKeyBudgetEditor';
-import { useChatGptPlanOverview } from "../hooks/useChatGptPlanOverview";
-import { CodexServiceAccountDetails } from "../components/codex/CodexServiceAccountDetails";
+import { requestApiLaunchPreview } from "../components/codex/apiLaunchPreviewRequest";
+import { usePlatformRuntimeSupport } from "../hooks/usePlatformRuntimeSupport";
 import { CodexApiServiceAccountLabel, CodexApiServiceKey } from "../components/codex/CodexApiServiceFields";
-import { codexServiceDisplayRows } from "../utils/chatgptPlanOverview";
+import { OverloadSettings, PoolCapacity, useOverloadPool } from "../components/codex/CodexOverloadPool";
+import { defaultPoolGroups, poolAttention, poolAuthorizationHint } from "../components/codex/codexOverloadPoolModel";
 import { countCodexServiceSourceAccounts } from "../utils/codexServiceMemberView";
 import { aggregateCodexServiceAccountStats, codexServiceAccountSources } from "../utils/codexServiceAccountStats";
-import { summarizeAccountPoolHealth } from "../components/codex/codexLocalAccessModalModel";
-import { CodexPoolAccountConcurrency } from "../components/codex/CodexPoolAccountConcurrency";
-import { CodexPoolQuotaFloor } from "../components/codex/CodexPoolQuotaFloor";
+import { defaultPoolCapacity } from "../components/codex/codexPoolCapacity";
 import { CodexLongContextRateInputs } from "../components/codex/CodexLongContextRateInputs";
-import { CodexPoolMemberSpeed } from "../components/codex/CodexPoolMemberSpeed";
-import { CodexServiceEmptyMembers } from "../components/codex/CodexServiceEmptyMembers";
 import { AcpRuntimeHelp } from "../components/codex/AcpRuntimeHelp";
 import { acpRuntimeMembers } from "../utils/acpRuntime";
 import { CodexApiRequestLogs } from "./CodexApiRequestLogs";
 import { SwitchNoticeSelect } from "../components/codex/SwitchNoticeSelect";
 import { CodexKeyReasoningLimitEditor } from "../components/codex/CodexKeyReasoningLimitEditor";
 import { CodexKeyModelAllowlistEditor } from "../components/codex/CodexKeyModelAllowlistEditor";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { openServiceAccounts, useServiceLogTarget } from "../desk/accountNavigation";
+import { CodexRoutingMemberSettings } from "../components/codex/CodexRoutingMemberSettings";
+import { CodexCustomRoutingDialog } from "../components/CodexCustomRoutingDialog";
 import { CodexReceiveTimeoutField } from "../components/codex/CodexReceiveTimeoutField";
 import { CodexOverloadHistory, useCodexOverloadCounts } from "./CodexOverloadHistory";
-import { isCodexAgentIdentityAccount, isCodexApiKeyAccount, isCodexChatgptPlanAccount, isCodexWebSessionAccount } from "../types/codex";
+import { isCodexApiKeyAccount, isCodexChatgptPlanAccount } from "../types/codex";
 import { formatCodexGatewayModeError } from "../utils/codexGatewayError";
 import { CodexSessionIdentityMappingControl } from "../components/codex/CodexSessionIdentityMappingControl";
 import { CodexSpeedControl } from "../components/codex/CodexSpeedControl";
-import { Activity, BadgeDollarSign, ChevronDown, Check, CircleAlert, Copy, FolderPlus, Gauge, Image, Pin, PinOff, Play, Plus, Power, RefreshCw, Route, ShieldCheck, SlidersHorizontal, Trash2, Undo2, Wrench, X } from "lucide-react";
+import { Activity, BadgeDollarSign, ChevronRight, CircleHelp, Clock3, Code2, KeyRound, Server, Users, ChevronDown, Check, CircleAlert, Copy, Gauge, Image, Pin, PinOff, Play, Plus, Power, RefreshCw, RotateCw, Route, ShieldCheck, SlidersHorizontal, Trash2, Undo2, Wrench, X } from "lucide-react";
 import { CodexIcon } from "../components/icons/CodexIcon";
-import { AccountPageHeader } from '../components/platform/AccountPageHeader';
-import { PlatformGroupSwitcher } from "../components/platform/PlatformGroupSwitcher";
-import { resolveGroupChildName } from "../stores/usePlatformLayoutStore";
-import { getPlatformLabel } from "../utils/platformMeta";
 import { isCodexApiKeyScopeAccountActive, selectCodexApiKeyScopeAccounts } from "../utils/codexApiKeyAccountScope";
 import * as codexLocalAccessService from "../services/codexLocalAccessService";
 import { buildCodexAccountPresentation } from "../presentation/platformAccountPresentation";
@@ -44,28 +41,34 @@ import { CodexServiceProviderQuotaRows } from "../components/codex/CodexServiceP
 import { CodexAcpPoolQuota } from "../components/codex/CodexAcpPoolQuota";
 import { CODEX_LOCAL_ACCESS_STATUS_KEYS, resolveCodexLocalAccessRuntimeStatus } from "../utils/codexLocalAccessStatus";
 import { SingleSelectDropdown } from "../components/SingleSelectDropdown";
-import { CodexLocalAccessModal } from "../components/CodexLocalAccessModal";
 import { CodexApiServiceTestDialog } from "../components/codex/CodexApiServiceTestDialog";
 import { CodexImageForwardConfig } from "../components/CodexImageForwardConfig";
 import { CodexImageModelSelect } from "../components/CodexImageModelConfig";
 import { CodexAccountPoolHealthModal } from "../components/CodexAccountPoolHealthModal";
+import { CodexOverloadHistory as PoolHistory } from "../components/codex/CodexOverloadHistory";
+import { CodexPoolInsights } from "../components/codex/CodexPoolInsights";
 import { CodexNamedAccountPools } from "../components/codex/CodexNamedAccountPools";
 import { CodexStatsRangePicker } from "../components/CodexStatsRangePicker";
+import { CodexServiceOverview } from "../components/codex/CodexServiceOverview";
+import { CodexRoutePreviewPanel } from "../components/codex/CodexRoutePreview";
+import { CodexLiveRequests, LiveCount } from "../components/codex/CodexLiveRequests";
+import { CodexRequestInsights } from "../components/codex/CodexRequestInsights";
+import { CodexRequestPerformance } from "../components/codex/CodexRequestPerformance";
 import { CodexUsageTrend } from "../components/codex/CodexUsageTrend";
-import { CodexApiServiceAddAccount } from "../components/codex/CodexApiServiceAddAccount";
 import { requestCodexOpenAddAccount } from "../utils/codexAddAccountRequest";
 import { codexApiKeyInspectionCardId } from "../hooks/useCodexApiKeyInspection";
 import { isCodexGatewayKeyRecoveryError } from "../utils/codexGatewayKeyRecovery";
 import type {
-  CodexLocalAccessCustomRoutingRule,
-  CodexLocalAccessScope,
   CodexLocalAccessUsageStats,
 } from "../types/codexLocalAccess";
 import "./CodexApiServicePage.css";
+import "./CodexApiWorkspace.css";
 import type {
   CopyField,
   useCodexApiServicePageController,
 } from "./CodexApiServicePage";
+
+const imageStatusLabels = { available: "可用", unavailable: "不可用", disabled: "已停用", unknown: "未检测" };
 
 export type CodexApiServiceViewProps = ReturnType<typeof useCodexApiServicePageController> & { active: boolean };
 
@@ -94,7 +97,6 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
     activating,
     activeTab,
     addAccountModelMappingRow,
-    addressKind,
     apiKeyDrafts,
     apiKeyHasFixedAccountScope,
     apiKeyInheritsAccountPool,
@@ -113,8 +115,6 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
     compatibilityExamples,
     cooldownCount,
     copiedField,
-    currentGroup,
-    currentPlatformId,
     disableCoolingDraft,
     displayBaseUrl,
     error,
@@ -128,7 +128,6 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
     formatLatencyMs,
     formatRequestResultDetail,
     formatUsdCost,
-    groups,
     handleActivateService,
     handleApplyAccountModelRuleBulk,
     handleClearStats,
@@ -151,7 +150,6 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
     handleOpenPricingModal,
     handleOpenTestDialog,
     handleRecoverAccounts,
-    handleRemoveMember,
     handleRepriceRequestLogs,
     handleResetApiKeyPolicy,
     handleResetTimeoutDrafts,
@@ -161,8 +159,6 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
     handleSaveAccountModelRules,
     handleSaveApiKeyLabel,
     handleSaveApiKeyPolicy,
-    handleSaveMembersFromModal,
-    handleAddGrokMemberToApiService,
     handleSaveModelPricings,
     handleSaveModelRules,
     handleSavePort,
@@ -193,13 +189,9 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
     memberAccountIds,
     memberAccounts,
     memberIds,
-    memberModalOpen,
-    memberView,
     modelAliasesText,
     modelIds,
-    normalizeAddressKind,
     notice,
-    parseModelRuleText,
     portInput,
     portKilling,
     pricingDrafts,
@@ -226,6 +218,8 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
     selectedTimeoutPresetId,
     selectedTimeoutPresetIsCustom,
     serviceTabs,
+    configTabs,
+    planOverview: planGrants,
     sessionIdentityMappingEnabledDraft,
     sessionAffinityDraft,
     sessionAffinityTtlDraft,
@@ -233,7 +227,6 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
     setAccountModelRuleDrafts,
     setAccountModelRuleSelected,
     setActiveTab,
-    setAddressKind,
     setApiKeyDrafts,
     setApiKeyPolicyDrafts,
     setAccountConcurrencyWaitDraft,
@@ -247,7 +240,6 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
     setSwitchNoticeModeDraft, switchNoticeModeDraft,
     setMaxRetryCredentialsDraft,
     setMaxRetryIntervalDraft,
-    setMemberModalOpen,
     setModelAliasesText,
     setNotice,
     setPortInput,
@@ -273,7 +265,6 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
     statsRangeError,
     statsTimeRange,
     summaryCards,
-    switchOptions,
     t,
     testChatInput,
     testChatMessages,
@@ -297,20 +288,73 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
     updatePricingDraft,
     updateTimeoutDraft,
   } = props;
-  const planGrants = useChatGptPlanOverview(collection?.accountIds, collection?.officialAccountBindings);
-  const displayMemberAccounts = useMemo(() => codexServiceDisplayRows(memberAccounts), [memberAccounts]);
-  const [overloadAccount, setOverloadAccount] = useState<{ id: string; name: string } | null>(null);
-  const overload = useCodexOverloadCounts(statsTimeRange.startAt, statsTimeRange.endAt, activeTab === "accounts" ||
-    (activeTab === "logs" && statsLogTab === "accounts"));
+  const selectedClientKey = collection?.apiKeys.find(item => item.key === collection.apiKey && item.enabled);
+  const configuring = configTabs.some(tab => tab.key === activeTab);
+  const [showAnalysis, setShowAnalysis] = useState(false);
+  const [editingWeights, setEditingWeights] = useState(false);
+  const logTarget = useServiceLogTarget();
+  const { overloadAccount, setOverloadAccount, setOverviewRange } = props;
+  useEffect(() => {
+    if (!logTarget) return;
+    setOverviewRange(null);
+    setOverloadAccount({ id: logTarget.id, name: logTarget.name });
+    setStatsLogTab("logs");
+    setActiveTab("logs");
+    setShowAnalysis(false);
+  }, [logTarget, setActiveTab, setStatsLogTab, setOverviewRange, setOverloadAccount]);
+  const [expandLive, setExpandLive] = useState(false);
+  const openLogs = (live = false) => {
+    setExpandLive(live);
+    setOverloadAccount(null);
+    setStatsLogTab("logs");
+    setActiveTab("logs");
+  };
+  const pool = useOverloadPool(memberAccounts, accounts, healthAccounts, collection, state, healthByAccountId, props.displaying &&
+    (activeTab === "overview" || (activeTab === "logs" && statsLogTab === "accounts")));
+  const defaultPool = useMemo(() => activeTab === "overview" && accountsLoaded && state
+    ? defaultPoolGroups(pool.cards, pool.defaultIds) : null, [activeTab, accountsLoaded, state, pool.cards, pool.defaultIds]);
+  const attention = defaultPool && pool.cards.find(card => pool.defaultIds.has(card.account.id) && poolAttention(card));
+  const reauthorizePoolAccount = (targetAccountId: string) => {
+    const account = accounts.find(item => item.id === targetAccountId);
+    const hint = account ? poolAuthorizationHint(account, Boolean(collection?.officialAccountBindings?.[targetAccountId]))
+      : "找不到原账号，请刷新后重试。";
+    if (hint) return setError(hint);
+    requestCodexOpenAddAccount({ targetAccountId, tab: "oauth" });
+  };
+  const overload = useCodexOverloadCounts(statsTimeRange.startAt, statsTimeRange.endAt, props.displaying &&
+    activeTab === "logs" && statsLogTab === "accounts");
   const showOverloadHistory = (id: string, name: string) => {
     setOverloadAccount({ id, name });
     setStatsLogTab("logs");
     setActiveTab("logs");
   };
+  const renderOverloadRecords = (row: (typeof pool.rows)[number], name: string) => row.accountIds.map(id => (
+    <button key={id} type="button" className="btn btn-secondary btn-sm"
+      title={t("codex.overload.countHint")} onClick={() => showOverloadHistory(id, name)}>
+      {row.accountIds.length > 1 && (collection?.officialAccountBindings?.[id] ||
+        accounts.some(endpoint => endpoint.id === id && isCodexChatgptPlanAccount(endpoint)) ? "官方 · " : "Codex · ")}
+      {overload.counts && !overload.error &&
+        t("codex.overload.count", { count: overload.counts[id] ?? 0 }) + " · "}
+      查看记录
+    </button>
+  ));
   const accountStats = useMemo(() => aggregateCodexServiceAccountStats(selectedStatsWindow?.accounts ?? [], accounts,
     planGrants.accounts, planGrants.displaySourceIds), [selectedStatsWindow?.accounts, accounts, planGrants.accounts, planGrants.displaySourceIds]);
   const accountSources = useMemo(() => codexServiceAccountSources(accounts, planGrants.accounts, planGrants.displaySourceIds),
     [accounts, planGrants.accounts, planGrants.displaySourceIds]);
+  const lastSeen = useMemo(() => {
+    const times = new Map<string, number>();
+    if (activeTab !== "logs" || statsLogTab !== "accounts") return times;
+    for (const item of stats?.accounts ?? []) {
+      const id = accountSources.get(item.accountId) ?? item.accountId;
+      times.set(id, Math.max(times.get(id) ?? 0, item.updatedAt));
+    }
+    for (const [endpoint, source] of accountSources) {
+      const at = times.get(source);
+      if (at != null) times.set(endpoint, at);
+    }
+    return times;
+  }, [stats?.accounts, accountSources, activeTab, statsLogTab]);
   const showHighTokenRequests = (account?: { id: string; name: string }) => {
     setOverloadAccount(null);
     if (!account) {
@@ -328,154 +372,71 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
       {" · "}{formatInputTextCoverage(usage)}
     </span>;
   };
-  const displayPoolHealth = summarizeAccountPoolHealth(healthAccounts, memberIds, state, unconfirmedAccountIds);
-  const busy = controllerBusy;
+  const capacity = useMemo(() => state && accountsLoaded && activeTab === "overview"
+    ? defaultPoolCapacity(state, healthAccounts, Date.now()) : null, [state, accountsLoaded, activeTab, healthAccounts, pool.rows]);
+  const [savingOfficialAccess, setSavingOfficialAccess] = useState(false);
+  const busy = controllerBusy || savingOfficialAccess;
+  const activationDisabled = !collection || busy || activating || sidecarRestarting || state?.preparing || testDialogRunning;
   const claudeCodeAliasDraft = activeTab === "models" && collection?.accountIds.length
     ? appendClaudeCodeModelAliases(modelAliasesText, modelIds)
     : modelAliasesText;
   const lanBaseUrl = state?.lanBaseUrl;
   const localAccessStatus = resolveCodexLocalAccessRuntimeStatus(collection, state);
+  const isMacOS = usePlatformRuntimeSupport("macos-only");
   const keyRecoveryRequired = isCodexGatewayKeyRecoveryError(state?.lastError);
   return (
-    <div className="codex-api-service-page">
-      <AccountPageHeader>
-        <div className="page-tabs-leading">
-          <PlatformGroupSwitcher
-            currentPlatformId={currentPlatformId}
-            currentLabel={
-              currentGroup
-                ? resolveGroupChildName(
-                    currentGroup,
-                    currentPlatformId,
-                    getPlatformLabel(currentPlatformId, t),
-                  )
-                : getPlatformLabel(currentPlatformId, t)
-            }
-            options={switchOptions}
-            currentGroupId={currentGroup?.id ?? null}
-          />
-        </div>
-        <div className="page-tabs filter-tabs">
-          {serviceTabs.map((tab) => (
-            <button
-              key={tab.key}
-              className={`filter-tab${activeTab === tab.key ? " active" : ""}`}
-              onClick={() => setActiveTab(tab.key)}
-            >
-              {tab.icon}
-              <span>{tab.label}</span>
-            </button>
-          ))}
-        </div>
-      </AccountPageHeader>
+    <div className="codex-api-service-page dock-api" data-tab={activeTab}>
+      <nav className="desk-section-tabs dock-api-nav" aria-label="API 服务">
+        {serviceTabs.map(tab => (
+          <button key={tab.key} type="button" aria-pressed={activeTab === tab.key}
+            onClick={() => tab.key === "logs" ? openLogs() : setActiveTab(tab.key)}>
+            {tab.label}
+          </button>
+        ))}
+        <button type="button" aria-pressed={configuring} onClick={() => setActiveTab("keys")}>
+          <SlidersHorizontal size={15} />配置
+        </button>
+      </nav>
 
       <main className="codex-api-service-content">
-        <section className="codex-api-service-hero">
-          <div className="codex-api-service-hero-main">
-            <div className="codex-api-service-title-row">
-              <span className="codex-api-service-title-icon" aria-hidden="true">
-                <CodexIcon size={24} />
-              </span>
-              <div className="codex-api-service-title-copy">
-                <div className="codex-api-service-title-line">
-                  <h1>{t("codex.apiService.title", "Codex API 服务")}</h1>
-                  {apiServiceIsCurrent && (
-                    <span className="codex-api-service-current-tag">
-                      {t("codex.current", "当前")}
-                    </span>
-                  )}
-                  <span
-                    className={`codex-api-service-status ${localAccessStatus}`}
-                  >
-                    {!state?.running && collection?.enabled && (state?.preparing || state?.recovering)
-                      ? t("instances.status.starting", "启动中")
-                      : t(CODEX_LOCAL_ACCESS_STATUS_KEYS[localAccessStatus])}
-                  </span>
-                  {state?.preparing && state.preparationTotal > 0 && (
-                    <span className="codex-api-service-current-tag">
-                      {t("common.loading", "加载中...")} {state.preparationCompleted}/
-                      {state.preparationTotal}
-                    </span>
-                  )}
-                  {state?.refreshingAccounts && state.accountRefreshTotal > 0 && (
-                    <span className="codex-api-service-current-tag">
-                      {t("common.loading", "加载中...")} {state.accountRefreshCompleted}/
-                      {state.accountRefreshTotal}
-                    </span>
-                  )}
-                  <span className="codex-api-service-current-tag">
-                    {t("codex.localAccess.title", "API 服务")}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div className="codex-api-service-hero-actions">
-            <ResponsiveDisclosure>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => void reloadState()}
-                disabled={busy || activating || testDialogRunning || sidecarRestarting}
-              >
-                <RefreshCw size={14} />
-                {t("codex.localAccess.refreshStats", "刷新统计")}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => void handleRestartSidecar()}
-                disabled={!collection || busy || activating || sidecarRestarting}
-                title={t("codex.localAccess.restartAction")}
-              >
-                <RefreshCw
-                  size={14}
-                  className={sidecarRestarting ? "loading-spinner" : ""}
-                />
-                {t("codex.localAccess.restartAction")}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleOpenTestDialog}
-                disabled={
-                  !collection ||
-                  busy ||
-                  activating ||
-                  state?.preparing ||
-                  testDialogRunning
-                }
-              >
-                <ShieldCheck
-                  size={14}
-                  className={testDialogRunning ? "loading-spinner" : ""}
-                />
-                {t("codex.localAccess.testAction", "测试")}
-              </button>
-            </ResponsiveDisclosure>
-            <button
-              type="button"
-              className={`btn ${apiServiceIsCurrent ? "btn-secondary" : "btn-primary"}`}
-              onClick={() => void handleActivateService()}
-              disabled={
-                !collection ||
-                busy ||
-                activating ||
-                state?.preparing ||
-                testDialogRunning
-              }
-              title={t("codex.apiService.useInCodexHint")}
+        <section className="dock-api-toolbar" aria-label={t("codex.apiService.title", "Codex API 服务")}>
+          <div className="dock-api-runtime" role="status">
+            <span
+              className={`codex-api-service-status ${localAccessStatus}`}
             >
-              {activating ? (
-                <RefreshCw size={14} className="loading-spinner" />
-              ) : (
-                <Play size={14} />
-              )}
-              {t("codex.apiService.useInCodex")}
-            </button>
-            <button
+              {!state ? (error ? "状态未知" : "正在读取服务状态…")
+                : !state.running && collection?.enabled && (state.preparing || state.recovering)
+                ? t("instances.status.starting", "启动中")
+                : t(CODEX_LOCAL_ACCESS_STATUS_KEYS[localAccessStatus])}
+            </span>
+            {state?.preparing && state.preparationTotal > 0 && (
+              <span className="codex-api-service-current-tag">
+                {t("common.loading", "加载中...")} {state.preparationCompleted}/
+                {state.preparationTotal}
+              </span>
+            )}
+            {state?.refreshingAccounts && state.accountRefreshTotal > 0 && (
+              <span className="codex-api-service-current-tag">
+                {t("common.loading", "加载中...")} {state.accountRefreshCompleted}/
+                {state.accountRefreshTotal}
+              </span>
+            )}
+            {collection && <span className="dock-api-port">端口 {collection.port}</span>}
+          </div>
+          <div className="dock-api-operations">
+            {activeTab === "overview" && props.displaying && state?.running && collection?.gatewayMode === "native" &&
+              <div className="dock-api-live-count"><LiveCount openLogs={() => openLogs(true)} /></div>}
+            {!state && error && (
+              <button type="button" className="btn btn-secondary" onClick={() => {
+                setError("");
+                void reloadState().catch(reason => setError(String(reason).replace(/^Error:\s*/, "")));
+              }}>
+                <RefreshCw size={14} />重新读取
+              </button>
+            )}
+            {state && <button
               type="button"
-              className={`btn ${collection?.enabled ? "btn-danger" : "btn-secondary"}`}
+              className={`btn ${collection?.enabled ? "btn-secondary dock-api-stop" : "btn-primary"}`}
               onClick={() => void handleToggleEnabled()}
               disabled={!collection || busy || activating || sidecarRestarting || (!collection.enabled && testDialogRunning)}
             >
@@ -483,15 +444,27 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
               {collection?.enabled
                 ? t("codex.localAccess.disableService", "停用服务")
                 : t("codex.localAccess.enableService", "启用服务")}
-            </button>
-          </div>
-          <div className="codex-api-service-hero-speed">
-            <CodexSpeedControl scope="api" disabled={busy || activating || sidecarRestarting}
-              onError={(message) => props.setError(message ?? "")} showHint />
+            </button>}
           </div>
         </section>
 
-        {props.active && !memberModalOpen && collection && acpRuntimeMembers(
+        {configuring && (
+          <nav className="codex-api-service-subtabs dock-api-config-tabs" aria-label="服务配置">
+            {configTabs.map(tab => (
+              <button key={tab.key} type="button" aria-pressed={activeTab === tab.key}
+                className={activeTab === tab.key ? "active" : ""} onClick={() => setActiveTab(tab.key)}>
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+        )}
+        {activeTab !== "logs" && props.needsRangeStats && statsRangeError && (
+          <div className="codex-api-service-message error" role="alert">
+            <CircleAlert size={15} />
+            <span>统计刷新失败，{statsRangeError}</span>
+          </div>
+        )}
+        {props.active && collection && acpRuntimeMembers(
           collection.accountIds, collection.pausedAccountIds,
         ).map(platform => <AcpRuntimeHelp key={platform} platform={platform} />)}
         {(error || notice || inspectionNoticeKey || state?.lastError || state?.statsSnapshotPending || state?.recovering || pricingRepriceActive) && (
@@ -525,7 +498,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
               <div className="codex-api-service-message error">
                 <CircleAlert size={15} />
                 <span>{formatCodexGatewayModeError(t, error)}</span>
-                <button
+                {state && <button
                   type="button"
                   className="codex-api-service-message-dismiss"
                   onClick={() => setError("")}
@@ -533,7 +506,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                   title={t("common.close", "关闭")}
                 >
                   <X size={14} />
-                </button>
+                </button>}
               </div>
             )}
             {state?.lastError && (
@@ -595,51 +568,229 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
 
         {activeTab === "logs" && (
           <>
-            <section className="codex-api-service-usage-toolbar">
-              <div className="codex-api-service-usage-context">
-                <Activity size={16} />
-                <div>
-                  <strong>
-                    {t("codex.apiService.usage.title", "Usage Stats")}
-                  </strong>
-                  <span>
-                    {selectedStatsRangeTitle}
-                    {stats?.updatedAt
-                      ? ` · ${t("codex.apiService.usage.lastRecorded", "Last recorded")} ${formatDateTime(stats.updatedAt)}`
-                      : ""}
-                  </span>
+            {statsLogTab === "logs" && !overloadAccount && props.displaying && <CodexLiveRequests initiallyExpanded={expandLive} />}
+            <div className="dock-api-log-range">
+              <section className="codex-api-service-usage-toolbar">
+                <div className="codex-api-service-usage-context">
+                  <Activity size={16} />
+                  <div>
+                    <strong>
+                      {t("codex.apiService.usage.title", "Usage Stats")}
+                    </strong>
+                    <span>
+                      {selectedStatsRangeTitle}
+                      {stats?.updatedAt
+                        ? ` · ${t("codex.apiService.usage.lastRecorded", "Last recorded")} ${formatDateTime(stats.updatedAt)}`
+                        : ""}
+                    </span>
+                  </div>
                 </div>
-              </div>
-              <CodexStatsRangePicker
-                value={statsRange}
-                range={statsTimeRange}
-                onPresetChange={handleStatsPresetChange}
-                onCustomApply={handleCustomStatsRangeApply}
-                disabled={busy}
-                error={statsRangeError}
-                compact
-              />
-            </section>
+                <CodexStatsRangePicker
+                  value={statsRange}
+                  range={statsTimeRange}
+                  onPresetChange={handleStatsPresetChange}
+                  onCustomApply={handleCustomStatsRangeApply}
+                  disabled={busy}
+                  error={statsRangeError}
+                  compact
+                />
+              </section>
+              <details className="dock-api-fold codex-api-service-panel dock-api-analysis"
+                open={showAnalysis} onToggle={event => setShowAnalysis(event.currentTarget.open)}>
+                <summary><Activity size={15} />统计与分析<small>请求性能 · 慢请求分析 · 用量趋势</small><ChevronDown size={15} /></summary>
+                {showAnalysis && <div className="dock-api-analysis-body">
+                  {statsLogTab === "logs" && !overloadAccount && (
+                    <>
+                      <CodexRequestPerformance {...props} />
+                      <CodexRequestInsights {...props} />
+                    </>
+                  )}
+                  <section className="codex-api-service-summary-grid">
+                    {summaryCards.map((item) => (
+                      <div key={item.key} className="codex-api-service-summary-card">
+                        <span>{item.label}</span>
+                        <strong title={item.key === "inputText" ? item.value : undefined}>{item.value}</strong>
+                        <small>{item.detail}</small>
+                      </div>
+                    ))}
+                  </section>
 
-            <section className="codex-api-service-summary-grid">
-              {summaryCards.map((item) => (
-                <div key={item.key} className="codex-api-service-summary-card">
-                  <span>{item.label}</span>
-                  <strong title={item.key === "inputText" ? item.value : undefined}>{item.value}</strong>
-                  <small>{item.detail}</small>
-                </div>
-              ))}
-            </section>
-
-            <CodexUsageTrend statsWindow={selectedStatsWindow} />
+                  <CodexUsageTrend statsWindow={selectedStatsWindow} />
+                </div>}
+              </details>
+            </div>
           </>
         )}
 
         {activeTab === "overview" && (
-          <div className="codex-api-service-grid two">
-            <section className="codex-api-service-panel">
+          <div className="codex-api-service-grid dock-api-overview">
+            <section className="codex-api-service-panel dock-api-health" aria-label={t("codex.apiService.healthTitle", "服务健康")}>
+              <div className="dock-api-pool-heading">
+                {capacity && state?.collection
+                  ? <PoolCapacity capacity={capacity} running={state.running} />
+                  : <h2>默认池</h2>}
+                <button type="button" onClick={() => openServiceAccounts(memberIds.length ? "all" : null)}>
+                  {memberIds.length ? "查看全部账号" : "前往账号管理"}<ChevronRight size={14} />
+                </button>
+              </div>
+              <div className="codex-api-service-health-grid">
+                <button type="button" title="查看默认池的可用账号" onClick={() => openServiceAccounts("ready")}>
+                  <Users size={18} /><span>可用账号</span>
+                  <strong>{capacity ? <>{capacity.ready}<small>/{capacity.total}</small></> : "—"}</strong>
+                  <ChevronRight size={15} />
+                </button>
+                <button type="button" title="查看默认池的满载账号" onClick={() => openServiceAccounts("cooling")}>
+                  <Clock3 size={18} /><span>满载</span><strong>{capacity?.cooling ?? "—"}</strong><ChevronRight size={15} />
+                </button>
+                <button type="button" title="查看默认池的待验证账号" onClick={() => openServiceAccounts("pending")}>
+                  <ShieldCheck size={18} /><span>待验证</span><strong>{capacity?.pending ?? "—"}</strong><ChevronRight size={15} />
+                </button>
+                <button type="button" title="查看需要人工处理的授权、来源或额度查询异常" onClick={() => openServiceAccounts("attention")}
+                  data-attention={Boolean(attention)}>
+                  <CircleAlert size={18} /><span>需处理</span><strong>{defaultPool?.counts.attention ?? "—"}</strong><ChevronRight size={15} />
+                </button>
+              </div>
+              {attention && <button type="button" className="dock-api-attention" onClick={() => openServiceAccounts("attention", attention.account.id)}>
+                <span>{maskAccountText(props.accountDisplayNames.get(attention.account.id) ?? attention.account.email)}</span>
+                <strong>{poolAttention(attention)}</strong><ChevronRight size={14} />
+              </button>}
+              {state?.overloadPool.persistenceError && <p role="alert">{state.overloadPool.persistenceError}</p>}
+              {collection && memberIds.length === 0 && (
+                <p className="codex-api-service-panel-desc">默认池为空。在账号管理中选择本机账号，点击「加入默认池」。</p>
+              )}
+              <details className="dock-api-fold dock-api-more-health">
+                <summary>服务详情<small>额度合计 · 故障诊断 · 测试与重启</small><ChevronDown size={15} /></summary>
+                <div className="codex-api-service-head-actions">
+                  <button type="button" className="btn btn-secondary" onClick={() => setHealthModalOpen(true)}>
+                    <Users size={14} />服务故障诊断
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => void handleRestartSidecar()}
+                    disabled={!collection || busy || activating || sidecarRestarting}
+                    title={t("codex.localAccess.restartAction")}
+                  >
+                    <RotateCw
+                      size={14}
+                      className={sidecarRestarting ? "loading-spinner" : ""}
+                    />
+                    {t("codex.localAccess.restartAction")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleOpenTestDialog}
+                    disabled={
+                      !collection ||
+                      busy ||
+                      activating ||
+                      state?.preparing ||
+                      testDialogRunning
+                    }
+                  >
+                    <ShieldCheck
+                      size={14}
+                      className={testDialogRunning ? "loading-spinner" : ""}
+                    />
+                    {t("codex.localAccess.testAction", "测试")}
+                  </button>
+                </div>
+                {state && <p className="codex-api-service-panel-desc">冷却项 {cooldownCount} · 图片不可用 {imageUnavailableCount}</p>}
+              <div className="codex-api-service-quota-strip">
+                {quotaPoolSummary.visiblePlans.length > 0 && <strong>剩余额度合计</strong>}
+                {quotaPoolSummary.visiblePlans.map((item) => (
+                    <span key={item.key}>
+                      {formatCodexQuotaPoolPlanLabel(item, t('chatgptPlan.officialFlow.badge'), { pending: t('chatgptPlan.officialFlow.bindingChecking'), invalid: t('chatgptPlan.officialFlow.bindingInvalid') })} ({item.count})
+                      {item.windows.length > 0
+                        ? ` · ${item.windows
+                            .map(
+                              (window) =>
+                                `${formatCodexQuotaPoolWindowLabel(
+                                  window.label,
+                                  t("codex.localAccess.quotaPool.weeklyShort", "周"),
+                                )} ${formatCodexQuotaPoolPercent(window.percentage)}`,
+                            )
+                            .join(" · ")}`
+                        : ""}
+                    </span>
+                  ))}
+                {quotaPoolSummary.platforms.map(pool => (
+                  <CodexAcpPoolQuota key={pool.platform} pool={pool} compact="service" />
+                ))}
+                <CodexServiceProviderQuotaRows accounts={quotaPoolSummary.codexMembers} t={t} maskAccountText={maskAccountText} />
+              </div>
+              </details>
+            </section>
+            <div className="dock-api-access">
+              {isMacOS && props.active && (
+                <CodexOfficialAccess key={props.launchRevision}
+                  running={state ? localAccessStatus === "running" : undefined}
+                  port={collection?.port}
+                  websocketEnabled={collection?.responsesWebsocketsEnabled ?? false}
+                  selectedKeyId={selectedClientKey?.id}
+                  keyUpdatedAt={selectedClientKey?.updatedAt}
+                  connectDisabled={activationDisabled}
+                  switching={activating}
+                  saving={savingOfficialAccess}
+                  setSaving={setSavingOfficialAccess}
+                  onRestored={props.handleOfficialAccessRestored}
+                />
+              )}
+              <details className="codex-api-service-hero codex-api-service-panel dock-api-fold">
+                <summary><CodexIcon size={16} />切换并启动 Codex
+                  {apiServiceIsCurrent && (
+                    <span className="codex-api-service-current-tag">
+                      {t("codex.apiService.defaultBound")}
+                    </span>
+                  )}
+                  <small>默认实例或指定多开</small><ChevronDown size={15} />
+                </summary>
+                <p className="codex-api-service-panel-desc">{t("codex.apiService.defaultSwitchHint")}</p>
+                <div className="codex-api-service-hero-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => void handleActivateService(false)}
+                    disabled={activationDisabled}
+                    title={t("codex.apiService.switchOnlyHint")}
+                  >
+                    {t("codex.launchPreview.switchOnly")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void handleActivateService(true)}
+                    disabled={activationDisabled}
+                    title={t("codex.apiService.useInCodexHint")}
+                  >
+                    {activating ? (
+                      <RefreshCw size={14} className="loading-spinner" />
+                    ) : (
+                      <Play size={14} />
+                    )}
+                    {t("codex.apiService.useInCodex")}
+                  </button>
+                  <button type="button" className="btn btn-secondary" disabled={!state || activationDisabled}
+                    onClick={() => { if (state) requestApiLaunchPreview(state); }}>
+                    <Route size={14} />{t("codex.localAccess.selectInstanceLaunch", "选择实例启动")}
+                  </button>
+                </div>
+              </details>
+            </div>
+            {collection && state && accountsLoaded && <CodexServiceOverview
+              collection={collection} rows={pool.rows} modelIds={state.modelIds} running={state.running && collection.gatewayMode === "native"}
+              busy={busy} displaying={props.displaying} openOverviewLogs={props.openOverviewLogs}
+              apiKeyInheritsAccountPool={apiKeyInheritsAccountPool} accountDisplayNames={props.accountDisplayNames}
+              maskAccountText={maskAccountText} formatLatencyMs={formatLatencyMs} />}
+          </div>
+        )}
+
+        {activeTab === "gateway" && (
+          <div className="codex-api-service-grid dock-api-gateway">
+            <section className="codex-api-service-panel dock-api-config">
               <div className="codex-api-service-panel-head">
-                <h2>{t("codex.localAccess.configTitle", "服务配置")}</h2>
+                <h2><Server size={16} />{t("codex.localAccess.configTitle", "服务配置")}</h2>
               </div>
               <div className="codex-api-service-config-list">
                 <label>
@@ -649,6 +800,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                     <button
                       type="button"
                       className="folder-icon-btn"
+                      aria-label={t("common.copy") + " Base URL"}
                       onClick={() => void handleCopy("baseUrl", baseUrl)}
                       disabled={!baseUrl}
                     >
@@ -660,6 +812,28 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                     </button>
                   </div>
                 </label>
+                <div className="codex-api-service-secret-row" role="group" aria-labelledby="codex-api-service-secret-label">
+                  <span id="codex-api-service-secret-label">{t("codex.localAccess.apiKey", "密钥")}</span>
+                  <div className="codex-api-service-copy-row">
+                    <CodexApiServiceKey value={collection?.apiKey} active={props.active} />
+                    <button
+                      type="button"
+                      className="folder-icon-btn"
+                      title={t("common.copy")}
+                      aria-label={t("common.copy")}
+                      onClick={() =>
+                        void handleCopy("apiKey", collection?.apiKey || "")
+                      }
+                      disabled={!collection}
+                    >
+                      {copiedField === "apiKey" ? (
+                        <Check size={14} />
+                      ) : (
+                        <Copy size={14} />
+                      )}
+                    </button>
+                  </div>
+                </div>
                 <label>
                   <span>{t("codex.localAccess.accessScopeLabel", "访问范围")}</span>
                   <SingleSelectDropdown
@@ -720,184 +894,92 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                     </small>
                   </div>
                 </label>
-                <div className="codex-api-service-secret-row" role="group" aria-labelledby="codex-api-service-secret-label">
-                  <span id="codex-api-service-secret-label">{t("codex.localAccess.apiKey", "密钥")}</span>
-                  <div className="codex-api-service-copy-row">
-                    <CodexApiServiceKey value={collection?.apiKey} active={props.active} />
-                    <button
-                      type="button"
-                      className="folder-icon-btn"
-                      title={t("common.copy")}
-                      aria-label={t("common.copy")}
-                      onClick={() =>
-                        void handleCopy("apiKey", collection?.apiKey || "")
-                      }
-                      disabled={!collection}
-                    >
-                      {copiedField === "apiKey" ? (
-                        <Check size={14} />
-                      ) : (
-                        <Copy size={14} />
-                      )}
-                    </button>
-                  </div>
-                </div>
-                <label>
-                  <span>{t("codex.localAccess.portLabel", "服务端口")}</span>
-                  <div className="codex-api-service-input-row">
-                    <input
-                      type="number"
-                      min={1}
-                      max={65535}
-                      value={portInput}
-                      onChange={(event) => setPortInput(event.target.value)}
-                      disabled={busy}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => void handleSavePort()}
-                      disabled={busy}
-                    >
-                      {t("codex.localAccess.portSave", "保存端口")}
-                    </button>
-                  </div>
-                </label>
-                <label>
-                  <span id="codex-api-service-proxy-label">
-                    {t("codex.localAccess.upstreamProxyLabel", "API 代理地址")}
-                  </span>
-                  <div className="codex-api-service-input-row codex-api-service-stacked-control">
-                    <div className="codex-api-service-input-row codex-api-service-proxy-input-row">
+              </div>
+              <details className="dock-api-fold dock-api-network">
+                <summary><SlidersHorizontal size={15} />端口、代理与重试<ChevronDown size={15} /></summary>
+                <div className="codex-api-service-config-list">
+                  <label>
+                    <span>{t("codex.localAccess.portLabel", "服务端口")}</span>
+                    <div className="codex-api-service-input-row">
                       <input
-                        type="text"
-                        value={proxyInput}
-                        onChange={(event) => setProxyInput(event.target.value)}
-                        placeholder={t(
-                          "codex.localAccess.upstreamProxyUrlPlaceholderSidecar",
-                          "留空用全局代理",
-                        )}
-                        aria-labelledby="codex-api-service-proxy-label"
-                        aria-describedby="codex-api-service-proxy-hint"
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={portInput}
+                        onChange={(event) => setPortInput(event.target.value)}
                         disabled={busy}
                       />
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => void handleSaveProxy()}
+                        onClick={() => void handleSavePort()}
                         disabled={busy}
                       >
-                        {t("codex.localAccess.upstreamProxySaveAction", "保存代理")}
+                        {t("codex.localAccess.portSave", "保存端口")}
                       </button>
                     </div>
-                    <small id="codex-api-service-proxy-hint" className="codex-api-service-field-hint">
-                      {t("settings.network.proxyUrlDesc")}
-                    </small>
-                  </div>
-                </label>
-                <label>
-                  <span>
-                    {t("codex.apiService.timeouts.entryLabel", "高级参数")}
-                  </span>
-                  <div className="codex-api-service-input-row">
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => openTimeoutSettings()}
-                      disabled={!collection}
-                    >
-                      <SlidersHorizontal size={14} />
-                      {t("codex.apiService.timeouts.openAction", "超时与重试")}
-                    </button>
-                  </div>
-                </label>
-              </div>
-            </section>
-
-            <section className="codex-api-service-panel">
-              <div className="codex-api-service-panel-head">
-                <h2>{t("codex.apiService.healthTitle", "服务健康")}</h2>
-              </div>
-              <div className="codex-api-service-health-grid">
-                <button
-                  type="button"
-                  className="codex-api-service-health-action"
-                  onClick={() => setHealthModalOpen(true)}
-                  aria-label={t(
-                    "codex.localAccess.accountPoolHealth.openDetails",
-                    "查看异常账号详情",
-                  )}
-                >
-                  <span>
-                    {t("codex.apiService.health.availableAccounts", "可用账号")}
-                  </span>
-                  <strong>
-                    {displayPoolHealth.available}/{displayPoolHealth.total}
-                  </strong>
-                </button>
-                <div>
-                  <span>{t("codex.apiService.health.cooldowns", "冷却")}</span>
-                  <strong>{cooldownCount}</strong>
-                </div>
-                <div>
-                  <span>
-                    {t(
-                      "codex.apiService.health.imageUnavailable",
-                      "图片不可用",
-                    )}
-                  </span>
-                  <strong>{imageUnavailableCount}</strong>
-                </div>
-                <div>
-                  <span>{t("codex.apiService.health.keys", "客户端 Key")}</span>
-                  <strong>{collection?.apiKeys.length ?? 0}</strong>
-                </div>
-              </div>
-              <div className="codex-api-service-quota-strip">
-                {collection && memberIds.length === 0 ? (
-                  <CodexServiceEmptyMembers onManage={() => setMemberModalOpen(true)} disabled={busy} />
-                ) : (
-                  quotaPoolSummary.visiblePlans.map((item) => (
-                    <span key={item.key}>
-                      {formatCodexQuotaPoolPlanLabel(item, t('chatgptPlan.officialFlow.badge'), { pending: t('chatgptPlan.officialFlow.bindingChecking'), invalid: t('chatgptPlan.officialFlow.bindingInvalid') })} ({item.count})
-                      {item.windows.length > 0
-                        ? ` · ${item.windows
-                            .map(
-                              (window) =>
-                                `${formatCodexQuotaPoolWindowLabel(
-                                  window.label,
-                                  t("codex.localAccess.quotaPool.weeklyShort", "周"),
-                                )} ${formatCodexQuotaPoolPercent(window.percentage)}`,
-                            )
-                            .join(" · ")}`
-                        : ""}
+                  </label>
+                  <label>
+                    <span id="codex-api-service-proxy-label">
+                      {t("codex.localAccess.upstreamProxyLabel", "API 代理地址")}
                     </span>
-                  ))
-                )}
-                {quotaPoolSummary.platforms.map(pool => (
-                  <CodexAcpPoolQuota key={pool.platform} pool={pool} compact="service" />
-                ))}
-                <CodexServiceProviderQuotaRows accounts={quotaPoolSummary.codexMembers} t={t} maskAccountText={maskAccountText} />
-              </div>
-            </section>
-
-            <section className="codex-api-service-panel codex-api-service-compat-panel">
-              <div className="codex-api-service-panel-head">
-                <div>
-                  <h2>
-                    {t(
-                      "codex.apiService.compat.title",
-                      "协议兼容",
-                    )}
-                  </h2>
-                  <p className="codex-api-service-panel-desc">
-                    {t(
-                      "codex.apiService.compat.desc",
-                      "同一个 API 服务地址支持 OpenAI Chat、Responses、Anthropic Messages、Gemini 和 Ollama 入口。",
-                    )}
-                  </p>
+                    <div className="codex-api-service-input-row codex-api-service-stacked-control">
+                      <div className="codex-api-service-input-row codex-api-service-proxy-input-row">
+                        <input
+                          type="text"
+                          value={proxyInput}
+                          onChange={(event) => setProxyInput(event.target.value)}
+                          placeholder={t(
+                            "codex.localAccess.upstreamProxyUrlPlaceholderSidecar",
+                            "留空用全局代理",
+                          )}
+                          aria-labelledby="codex-api-service-proxy-label"
+                          aria-describedby="codex-api-service-proxy-hint"
+                          disabled={busy}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => void handleSaveProxy()}
+                          disabled={busy}
+                        >
+                          {t("codex.localAccess.upstreamProxySaveAction", "保存代理")}
+                        </button>
+                      </div>
+                      <small id="codex-api-service-proxy-hint" className="codex-api-service-field-hint">
+                        {t("settings.network.proxyUrlDesc")}
+                      </small>
+                    </div>
+                  </label>
+                  <label>
+                    <span>
+                      {t("codex.apiService.timeouts.entryLabel", "高级参数")}
+                    </span>
+                    <div className="codex-api-service-input-row">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => openTimeoutSettings()}
+                        disabled={!collection}
+                      >
+                        <SlidersHorizontal size={14} />
+                        {t("codex.apiService.timeouts.openAction", "超时与重试")}
+                      </button>
+                    </div>
+                  </label>
                 </div>
-              </div>
+              </details>
+            </section>
+            <details className="codex-api-service-panel codex-api-service-compat-panel dock-api-fold">
+              <summary>
+                <Code2 size={16} />{t("codex.apiService.compat.title", "协议兼容")}与调用示例
+                <small>Chat · Responses · Anthropic · Gemini · Ollama</small>
+                <ChevronDown size={16} />
+              </summary>
+              <p className="codex-api-service-panel-desc">
+                {t("codex.apiService.compat.desc")}
+                {collection?.apiKey && <strong> 预览已隐藏密钥，复制示例会包含完整密钥。</strong>}
+              </p>
               <div className="codex-api-service-compat-grid">
                 {compatibilityExamples.map((item) => {
                   const copyField: CopyField = `compat:${item.id}`;
@@ -911,6 +993,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                         <button
                           type="button"
                           className="folder-icon-btn"
+                          aria-label={`复制 ${item.title} 示例${collection?.apiKey ? "（含密钥）" : ""}`}
                           onClick={() => void handleCopy(copyField, item.value)}
                           disabled={!displayBaseUrl}
                           title={t("common.copy", "复制")}
@@ -922,7 +1005,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                           )}
                         </button>
                       </div>
-                      <code>{item.value}</code>
+                      <code>{item.preview}</code>
                       <small>{item.note}</small>
                       {item.id === "anthropic" && <CodexClaudeCodeSettings collection={collection} />}
                     </div>
@@ -938,16 +1021,19 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                 </span>
                 <code>/v1/models · /v1beta/models · /api/tags</code>
               </div>
-            </section>
+            </details>
           </div>
         )}
 
         {activeTab === "keys" && (
           <section className="codex-api-service-panel">
             <div className="codex-api-service-panel-head">
-              <h2>{t("codex.localAccess.apiKeysTitle", "客户端 Key")}</h2>
+              <h2><KeyRound size={16} />{t("codex.localAccess.apiKeysTitle", "客户端 Key")}
+                {collection && <small>{collection.apiKeys.filter(key => key.enabled).length} / {collection.apiKeys.length} 已启用</small>}
+              </h2>
             </div>
             <CodexNamedAccountPools
+              collection={collection} modelIds={modelIds}
               pools={collection?.accountPools ?? []}
               accounts={localAccessAccounts}
               busy={busy || !collection}
@@ -1006,12 +1092,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                   tokenLimit > 0
                     ? Math.min(100, Math.max(0, (tokenUsed / tokenLimit) * 100))
                     : 0;
-                const keySuccessRate =
-                  keyUsage && keyUsage.requestCount > 0
-                    ? Math.round(
-                        (keyUsage.successCount / keyUsage.requestCount) * 100,
-                      )
-                    : 0;
+                const keySuccessRate = serviceSuccessRate(keyUsage);
                 const policyExpanded = expandedApiKeyPolicyIds.has(apiKey.id);
                 return (
                   <div key={apiKey.id} className="codex-api-service-key-card"
@@ -1194,25 +1275,25 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                             {t("codex.localAccess.stats.requests", "Requests")}
                           </span>
                           <strong>
-                            {formatCompactNumber(keyUsage?.requestCount ?? 0)}
+                            {selectedStatsWindow ? formatCompactNumber(keyUsage?.requestCount ?? 0) : "—"}
                           </strong>
                         </div>
                         <div>
                           <span>Token</span>
-                          <strong>{formatAccountTokenUsage(keyUsage)}</strong>
+                          <strong>{selectedStatsWindow ? formatAccountTokenUsage(keyUsage) : "—"}</strong>
                         </div>
                         <div>
                           <span>
                             {t("codex.localAccess.stats.successRateLabel", "Success Rate")}
                           </span>
-                          <strong>{keySuccessRate}%</strong>
+                          <strong>{keySuccessRate != null ? `${keySuccessRate}%` : "—"}</strong>
                         </div>
                         <div>
                           <span>
                             {t("codex.localAccess.stats.estimatedCost", "Estimated Cost")}
                           </span>
                           <strong>
-                            {formatUsdCost(keyUsage?.estimatedCostUsd ?? 0)}
+                            {selectedStatsWindow ? formatUsdCost(keyUsage?.estimatedCostUsd ?? 0) : "—"}
                           </strong>
                         </div>
                       </div>
@@ -1659,219 +1740,42 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
           </section>
         )}
 
-        {activeTab === "accounts" && (
-          <div className="codex-api-service-grid accounts">
-            {overload.error && <p role="status">{t("codex.overload.countUnavailable")}</p>}
+        {activeTab === "routing" && (
+          <div className="codex-api-service-grid dock-api-routing">
             <section className="codex-api-service-panel">
-              <div className="codex-api-service-panel-head">
-                <h2 className="codex-api-service-pool-heading">
-                  {t("codex.localAccess.accountStatsTitle", "按账号统计")}
-                  <small title={selectedStatsRangeTitle}>{selectedStatsRangeTitle}</small>
-                </h2>
-                <div className="codex-api-service-head-actions">
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => showHighTokenRequests()}>
-                    {t("codex.apiService.logs.highTokenRequests")}
-                  </button>
-                  <CodexApiServiceAddAccount disabled={busy || activating || testDialogRunning} />
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={handleOpenAccountModelMappings}
-                    disabled={
-                      busy || !collection || mappingMemberAccounts.length === 0
-                    }
-                  >
-                    <Route size={14} />
-                    {t(
-                      "codex.apiService.accountModelMappings.action",
-                      "模型映射",
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={handleOpenAccountModelRules}
-                    disabled={busy || !collection || memberAccounts.length === 0}
-                  >
-                    <Wrench size={14} />
-                    {t(
-                      "codex.apiService.accountModelRules.action",
-                      "禁用模型",
-                    )}
-                    {accountModelRuleCount > 0 ? ` ${accountModelRuleCount}` : ""}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => setMemberModalOpen(true)}
-                    disabled={busy || !collection}
-                  >
-                    <FolderPlus size={14} />
-                    {t("codex.localAccess.modal.manageMembers", "管理成员")}
-                  </button>
-                </div>
+              <h2><Route size={15} />调度与满载</h2>
+              {state?.overloadPool && <OverloadSettings key={String(state.overloadPool.autoEnabled) + "/" + state.overloadPool.cooldownMinutes}
+                pool={state.overloadPool} busy={busy || !collection} onSave={props.handleOverloadSettings} />}
+              <div className="dock-api-speed">
+                <Gauge size={15} aria-hidden="true" />请求速度
+                <CodexSpeedControl scope="api" disabled={busy || activating || sidecarRestarting}
+                  onError={(message) => props.setError(message ?? "")} />
+                <span className="dock-api-hint" tabIndex={0} aria-label={t("codex.speed.apiHint")}>
+                  <CircleHelp size={14} aria-hidden="true" />
+                  <span role="tooltip">{t("codex.speed.apiHint")}</span>
+                </span>
               </div>
-              <div className="codex-api-service-account-grid">
-                {memberAccounts.length === 0 ? (
-                  <div className="codex-api-service-empty">
-                    {t("codex.localAccess.emptyMembers", "当前集合暂无账号")}
-                  </div>
-                ) : (
-                  displayMemberAccounts.map((account) => {
-                    const presentation = buildCodexAccountPresentation(
-                      account,
-                      t,
-                    );
-                    const health = healthByAccountId.get(account.id);
-                    const stat = accountStats.get(account.id);
-                    const disabledModelCount =
-                      parseModelRuleText(
-                        accountModelRuleDrafts[account.id] ?? "",
-                      ).length;
-                    return (
-                      <div
-                        key={account.id}
-                        className="codex-api-service-account-card"
-                      >
-                        <CodexApiServiceAccountLabel presentation={presentation} mask={maskAccountText} />
-                        <CodexServiceAccountDetails account={account} mask={maskAccountText} />
-                        <div className="codex-api-service-account-meta">
-                          <span>
-                            {t("codex.localAccess.stats.accountRequests", {
-                              count: stat?.usage.requestCount ?? 0,
-                              defaultValue: "{{count}} 次",
-                            })}
-                          </span>
-                          <span className="codex-api-service-account-meta-token">
-                            {formatAccountTokenUsage(stat?.usage)}
-                          </span>
-                          {renderInputTextUsage(stat?.usage)}
-                          <span>{formatRequestResultDetail(stat?.usage)}</span>
-                          <span>
-                            {formatUsdCost(stat?.usage.estimatedCostUsd ?? 0)}
-                          </span>
-                          {overload.counts && (
-                            <button type="button" className="btn btn-secondary btn-sm"
-                              title={t("codex.overload.countHint")}
-                              onClick={() => showOverloadHistory(account.id, presentation.displayName)}>
-                              {t("codex.overload.count", { count: overload.counts[account.id] ?? 0 })}
-                            </button>
-                          )}
-                          <span>
-                            {t("codex.apiService.accountHealth.failures", {
-                              count: health?.consecutiveFailures ?? 0,
-                              defaultValue: "连续失败 {{count}}",
-                            })}
-                          </span>
-                          <span>
-                            {collection?.pausedAccountIds?.includes(account.id)
-                              ? t("codex.localAccess.accountPoolHealth.paused")
-                              : health?.cooldowns.length
-                              ? t("codex.localAccess.healthCooldown", {
-                                  count: health.cooldowns.length,
-                                  defaultValue: "冷却 {{count}}",
-                                })
-                              : health && !health.available
-                                ? t(
-                                    health.schedulerReason === "unauthorized"
-                                      ? "codex.apiService.accountHealth.authError"
-                                      : "codex.apiService.accountHealth.unavailable",
-                                    health.schedulerReason === "unauthorized"
-                                      ? "鉴权异常"
-                                      : "暂不可用",
-                                  )
-                                : t("codex.localAccess.healthAvailable", "可用")}
-                          </span>
-                          <span>
-                            {(isCodexChatgptPlanAccount(account) || Boolean(collection?.officialAccountBindings?.[account.id]))
-                              ? t("chatgptPlan.imagePolicyLocked")
-                              : t("codex.apiService.accountHealth.image", {
-                                  status: health?.imageGenerationStatus ?? "unknown",
-                                  defaultValue: "图片 {{status}}",
-                                })}
-                          </span>
-                          {(account.api_model_mappings?.length ?? 0) > 0 && (
-                            <span>
-                              {t(
-                                "codex.apiService.accountModelMappings.cardCount",
-                                {
-                                  count: account.api_model_mappings?.length ?? 0,
-                                  defaultValue: "映射 {{count}}",
-                                },
-                              )}
-                            </span>
-                          )}
-                          {disabledModelCount > 0 && (
-                            <span>
-                              {t(
-                                "codex.apiService.accountModelRules.cardCount",
-                                {
-                                  count: disabledModelCount,
-                                  defaultValue: "禁用 {{count}}",
-                                },
-                              )}
-                            </span>
-                          )}
-                        </div>
-                        {collection && !collection.officialAccountBindings?.[account.id]
-                          && collection.accountIds.includes(account.id)
-                          && !isCodexApiKeyAccount(account) && !isCodexAgentIdentityAccount(account)
-                          && !isCodexWebSessionAccount(account) && !isCodexChatgptPlanAccount(account) && (
-                          <CodexPoolQuotaFloor disabled={busy} value={collection.accountQuotaFloors?.[account.id]}
-                            onSave={async (value) => setState(await codexLocalAccessService.updateCodexLocalAccessAccountQuotaFloor(account.id, value))} />
-                        )}
-                        {collection?.accountIds.includes(account.id)
-                          && !isCodexApiKeyAccount(account) && !isCodexAgentIdentityAccount(account)
-                          && !isCodexWebSessionAccount(account) && !isCodexChatgptPlanAccount(account) && (
-                          <CodexPoolMemberSpeed disabled={busy} value={collection.accountSpeeds?.[account.id]}
-                            onSave={async (value) => setState(await codexLocalAccessService.updateCodexLocalAccessAccountSpeed(account.id, value))} />
-                        )}
-                        {collection && collection.accountIds.includes(account.id) && (
-                          <CodexPoolAccountConcurrency disabled={busy} value={collection.accountConcurrencyLimits?.[account.id] ?? null}
-                            onSave={async (value) => setState(await codexLocalAccessService.updateCodexLocalAccessAccountConcurrencyLimit(account.id, value))} />
-                        )}
-                        <button
-                          type="button"
-                          className="folder-icon-btn"
-                          onClick={() => void handleRemoveMember(account.id)}
-                          disabled={busy}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </section>
-
-            <section className="codex-api-service-panel">
-              <div className="codex-api-service-panel-head">
-                <h2 className="codex-api-service-title-with-icon">
-                  <Route size={16} />
-                  {t("codex.apiService.routing.optionsTitle", "调度选项")}
-                </h2>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => void handleSaveRoutingOptions()}
-                  disabled={busy || routingSaving || !collection}
-                >
-                  <Check size={14} />
-                  {t("codex.apiService.routing.saveOptions", "保存选项")}
-                </button>
-              </div>
+              {state?.overloadPool && collection && <CodexRoutePreviewPanel
+                collection={collection} modelIds={state.modelIds} running={state.running}
+                speedDispatch={state.overloadPool.speedDispatch} busy={busy || routingSaving}
+                onSpeedChange={props.handleSpeedDispatch} accountDisplayNames={props.accountDisplayNames}
+                maskAccountText={maskAccountText} formatLatencyMs={formatLatencyMs}
+              />}
               <div className="codex-api-service-config-list codex-api-service-routing-form">
                 <label>
                   <span>{t("codex.localAccess.routingLabel", "调度策略")}</span>
                   <SingleSelectDropdown
                     value={routingStrategy}
                     options={routingOptions}
-                    onChange={(value) => void handleUpdateRouting(value)}
-                    disabled={busy || !collection}
+                    onChange={value => value === "custom" ? setEditingWeights(true) : void handleUpdateRouting(value)}
+                    disabled={busy || !collection || !accountsLoaded}
                     ariaLabel={t("codex.localAccess.routingLabel", "调度策略")}
                   />
                 </label>
+                {routingStrategy === "custom" && <button type="button" className="btn btn-secondary btn-sm"
+                  disabled={busy || !collection || !accountsLoaded} onClick={() => setEditingWeights(true)}>
+                  编辑优先级与权重
+                </button>}
                 <label>
                   <span>
                     {t(
@@ -2049,19 +1953,61 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                   />
                 </label>
               </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => void handleSaveRoutingOptions()}
+                disabled={busy || routingSaving || !collection}
+              >
+                <Check size={14} />
+                {t("codex.apiService.routing.saveOptions", "保存选项")}
+              </button>
             </section>
+            {collection && <CodexRoutingMemberSettings collection={collection} memberAccounts={memberAccounts}
+              accountDisplayNames={props.accountDisplayNames} maskAccountText={maskAccountText}
+              busy={busy || !accountsLoaded} handleSaveRoutingMember={props.handleSaveRoutingMember}
+              handleAddGrokMemberToApiService={props.handleAddGrokMemberToApiService} />}
+            {editingWeights && collection && props.active && <CodexCustomRoutingDialog collection={collection}
+              accounts={localAccessAccounts} saving={busy || !accountsLoaded} maskAccountText={maskAccountText}
+              onClose={() => setEditingWeights(false)} onSave={props.handleSaveCustomRouting} />}
           </div>
         )}
-
 
         {activeTab === "models" && (
           <div className="codex-api-service-grid two">
             <section className="codex-api-service-panel">
               <div className="codex-api-service-panel-head">
                 <h2>
-                  {t("codex.apiService.models.availableTitle", "可用模型")}
+                  {t("codex.apiService.models.availableTitle", "可用模型")} <small>{modelIds.length}</small>
                 </h2>
                 <div className="codex-api-service-head-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleOpenAccountModelMappings}
+                    disabled={
+                      busy || !collection || mappingMemberAccounts.length === 0
+                    }
+                  >
+                    <Route size={14} />
+                    {t(
+                      "codex.apiService.accountModelMappings.action",
+                      "模型映射",
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleOpenAccountModelRules}
+                    disabled={busy || !collection || memberAccounts.length === 0}
+                  >
+                    <Wrench size={14} />
+                    {t(
+                      "codex.apiService.accountModelRules.action",
+                      "禁用模型",
+                    )}
+                    {accountModelRuleCount > 0 ? ` ${accountModelRuleCount}` : ""}
+                  </button>
                   <CodexApiModelRefreshButton onNotice={setNotice} onError={setError} />
                   <button
                     type="button"
@@ -2075,6 +2021,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                   <button
                     type="button"
                     className="folder-icon-btn"
+                    aria-label="复制所选模型"
                     onClick={() => void handleCopy("modelId", selectedModelId)}
                     disabled={!selectedModelId}
                   >
@@ -2091,10 +2038,12 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                   <button
                     key={modelId}
                     type="button"
+                    aria-pressed={selectedModelId === modelId}
                     className={selectedModelId === modelId ? "active" : ""}
                     onClick={() => setSelectedModelId(modelId)}
                   >
                     <span>{modelId}</span>
+                    {selectedModelId === modelId && <Check size={14} />}
                     {modelId === "gpt-image-2" && <Image size={14} />}
                   </button>
                 ))}
@@ -2127,7 +2076,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
               <section className="codex-api-service-panel">
                 <div className="codex-api-service-panel-head">
                   <h2>
-                    {t("codex.apiService.models.capabilityTitle", "能力开关")}
+                    <Image size={16} />图片能力说明
                   </h2>
                 </div>
                 <div className="codex-api-service-config-list">
@@ -2207,7 +2156,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
               <div
                 className="codex-api-service-subtabs"
                 role="tablist"
-                aria-label={t("codex.apiService.tabs.logs", "统计与日志")}
+                aria-label={t("codex.localAccess.requestLogTitle", "请求日志")}
               >
                 {statsLogTabs.map((tab) => (
                   <button
@@ -2226,7 +2175,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                 ))}
               </div>
               <div className="codex-api-service-head-actions">
-                {statsLogTab === "accounts" && (
+                {(statsLogTab === "accounts" || (statsLogTab === "logs" && overloadAccount)) && (
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => showHighTokenRequests()}>
                     {t("codex.apiService.logs.highTokenRequests")}
                   </button>
@@ -2256,92 +2205,38 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
               </div>
             </div>
 
-            {statsLogTab === "accounts" && overload.error && <p role="status">{t("codex.overload.countUnavailable")}</p>}
-            {statsLogTab === "accounts" && (
-              <div className="codex-api-service-account-grid codex-api-service-stats-account-grid">
-                {memberAccounts.length === 0 ? (
-                  <div className="codex-api-service-empty">
-                    {t("codex.localAccess.emptyMembers", "当前集合暂无账号")}
-                  </div>
-                ) : (
-                  displayMemberAccounts.map((account) => {
-                    const presentation = buildCodexAccountPresentation(
-                      account,
-                      t,
-                    );
-                    const health = healthByAccountId.get(account.id);
-                    const stat = accountStats.get(account.id);
-                    return (
-                      <div
-                        key={account.id}
-                        className="codex-api-service-account-card"
-                      >
-                        <CodexApiServiceAccountLabel presentation={presentation} mask={maskAccountText} />
-                        <CodexServiceAccountDetails account={account} mask={maskAccountText} />
-                        <div className="codex-api-service-account-meta">
-                          <span>
-                            {t("codex.localAccess.stats.accountRequests", {
-                              count: stat?.usage.requestCount ?? 0,
-                              defaultValue: "{{count}} 次",
-                            })}
-                          </span>
-                          <span className="codex-api-service-account-meta-token">
-                            {formatAccountTokenUsage(stat?.usage)}
-                          </span>
-                          {renderInputTextUsage(stat?.usage)}
-                          <span>{formatRequestResultDetail(stat?.usage)}</span>
-                          <span>
-                            {formatUsdCost(stat?.usage.estimatedCostUsd ?? 0)}
-                          </span>
-                          <button type="button" className="btn btn-secondary btn-sm"
-                            onClick={() => showHighTokenRequests({ id: account.id, name: presentation.displayName })}>
-                            {t("codex.apiService.logs.highTokenRequests")}
-                          </button>
-                          {overload.counts && (
-                            <button type="button" className="btn btn-secondary btn-sm"
-                              title={t("codex.overload.countHint")}
-                              onClick={() => showOverloadHistory(account.id, presentation.displayName)}>
-                              {t("codex.overload.count", { count: overload.counts[account.id] ?? 0 })}
-                            </button>
-                          )}
-                          <span>
-                            {t("codex.apiService.accountHealth.failures", {
-                              count: health?.consecutiveFailures ?? 0,
-                              defaultValue: "连续失败 {{count}}",
-                            })}
-                          </span>
-                          <span>
-                            {health?.cooldowns.length
-                              ? t("codex.localAccess.healthCooldown", {
-                                  count: health.cooldowns.length,
-                                  defaultValue: "冷却 {{count}}",
-                                })
-                              : health && !health.available
-                                ? t(
-                                    health.schedulerReason === "unauthorized"
-                                      ? "codex.apiService.accountHealth.authError"
-                                      : "codex.apiService.accountHealth.unavailable",
-                                    health.schedulerReason === "unauthorized"
-                                      ? "鉴权异常"
-                                      : "暂不可用",
-                                  )
-                                : t("codex.localAccess.healthAvailable", "可用")}
-                          </span>
-                          <span>
-                            {(isCodexChatgptPlanAccount(account) || Boolean(collection?.officialAccountBindings?.[account.id]))
-                              ? t("chatgptPlan.imagePolicyLocked")
-                              : t("codex.apiService.accountHealth.image", {
-                                  status: health?.imageGenerationStatus ?? "unknown",
-                                  defaultValue: "图片 {{status}}",
-                                })}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            )}
+            {statsLogTab === "accounts" && collection && state && <>
+              <PoolHistory rows={pool.rows} visible={pool.visible} />
+              <CodexPoolInsights rows={pool.rows} collection={collection} stats={accountStats} displaying={props.displaying}
+                total={state.statsSnapshotPending || statsRangeError ? undefined : selectedStatsWindow?.totals.requestCount}
+                since={state.statsSnapshotPending ? 0 : state.stats.since} lastSeen={lastSeen}
+                overloads={overload.error ? null : overload.counts} selectedStatsRangeTitle={selectedStatsRangeTitle}
+                maskAccountText={maskAccountText} accountDisplayNames={props.accountDisplayNames} formatDateTime={formatDateTime}
+                renderUsage={row => {
+                  const { account } = row;
+                  const stat = accountStats.get(account.id);
+                  const name = props.accountDisplayNames.get(account.id) ?? account.email;
+                  const health = healthByAccountId.get(account.id);
+                  return <div className="dock-log-account-usage">
+                    {stat && <>
+                      <span>{formatAccountTokenUsage(stat.usage)}</span>
+                      {renderInputTextUsage(stat.usage)}
+                      <span>{formatRequestResultDetail(stat.usage)}</span>
+                      <span>{formatUsdCost(stat.usage.estimatedCostUsd)}</span>
+                    </>}
+                    {health && health.consecutiveFailures > 0 &&
+                      <span>{t("codex.apiService.accountHealth.failures", { count: health.consecutiveFailures })}</span>}
+                    <span>{isCodexChatgptPlanAccount(account) || collection.officialAccountBindings?.[account.id]
+                      ? t("chatgptPlan.imagePolicyLocked") : t("codex.apiService.accountHealth.image", {
+                        status: imageStatusLabels[health?.imageGenerationStatus ?? "unknown"], defaultValue: "图片 {{status}}",
+                      })}</span>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => showHighTokenRequests({ id: account.id, name })}>
+                      {t("codex.apiService.logs.highTokenRequests")}
+                    </button>
+                    {renderOverloadRecords(row, name)}
+                  </div>;
+                }} />
+            </>}
 
             {statsLogTab === "models" && (
               <div className="codex-api-service-log-list">
@@ -2422,7 +2317,8 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
             {statsLogTab === "logs" && (
               overloadAccount
                 ? <CodexOverloadHistory key={`${overloadAccount.id}:${statsTimeRange.startAt}:${statsTimeRange.endAt}`}
-                    accountId={overloadAccount.id} accountName={maskAccountText(overloadAccount.name)}
+                    accountId={overloadAccount.id} accountName={maskAccountText(props.accountDisplayNames.get(overloadAccount.id) ?? overloadAccount.name)}
+                    accountDisplayNames={props.accountDisplayNames} maskAccountText={maskAccountText}
                     startAt={statsTimeRange.startAt} endAt={statsTimeRange.endAt}
                     onClose={() => setOverloadAccount(null)} />
                 : <CodexApiRequestLogs {...props} />
@@ -3728,124 +3624,10 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
         onRecoverAll={handleRecoverAccounts}
         onReauthorize={(accountId) => {
           setHealthModalOpen(false);
-          requestCodexOpenAddAccount({ targetAccountId: accountId, tab: "tempLogin" });
+          reauthorizePoolAccount(accountId);
         }}
       />
 
-      <CodexLocalAccessModal
-        isOpen={memberModalOpen}
-        pageActive={props.active}
-        mode="members"
-        state={state}
-        onStateChange={setState}
-        addressKind={addressKind}
-        addressOptions={[
-          {
-            value: "local",
-            label: t("codex.localAccess.addressLocal", "本机"),
-          },
-          ...(state?.lanBaseUrl
-            ? [
-                {
-                  value: "lan",
-                  label: t("codex.localAccess.addressLan", "局域网"),
-                },
-              ]
-            : []),
-        ]}
-        onAddressKindChange={(value) =>
-          setAddressKind(normalizeAddressKind(value))
-        }
-        accounts={accounts}
-        healthAccounts={healthAccounts}
-        unconfirmedAccountIds={unconfirmedAccountIds}
-        currentQuotaPoolSummary={quotaPoolSummary}
-        accountsLoaded={accountsLoaded}
-        accountGroups={groups}
-        memberView={memberView}
-        onAddGrokMember={handleAddGrokMemberToApiService}
-        initialSelectedIds={memberIds}
-        maskAccountText={maskAccountText}
-        onClose={() => setMemberModalOpen(false)}
-        onSaveAccounts={async ({
-          accountIds, backupAccountIds, preferredAccountIds,
-          sessionAffinity, sessionAffinityTtlMs, imageGenerationAccountPolicies,
-          officialAccountBindings, sessionIdentityMappingEnabled, switchNoticeMode,
-        }) => {
-          return handleSaveMembersFromModal(
-            accountIds, backupAccountIds, preferredAccountIds,
-            imageGenerationAccountPolicies, officialAccountBindings,
-            sessionAffinity, sessionAffinityTtlMs, sessionIdentityMappingEnabled, switchNoticeMode,
-          );
-        }}
-        onClearStats={() =>
-          codexLocalAccessService.clearCodexLocalAccessStats().then(setState)
-        }
-        onRefreshStats={reloadState}
-        onUpdatePort={(port) =>
-          codexLocalAccessService
-            .updateCodexLocalAccessPort(port)
-            .then(setState)
-        }
-        onUpdateRoutingStrategy={(strategy) =>
-          codexLocalAccessService
-            .updateCodexLocalAccessRoutingStrategy(strategy)
-            .then(setState)
-        }
-        onUpdateCustomRouting={(rules: CodexLocalAccessCustomRoutingRule[]) =>
-          codexLocalAccessService
-            .updateCodexLocalAccessCustomRouting(rules)
-            .then(setState)
-        }
-        onUpdateAccessScope={(scope: CodexLocalAccessScope) =>
-          codexLocalAccessService
-            .updateCodexLocalAccessAccessScope(scope)
-            .then(setState)
-        }
-        onUpdateDebugLogs={(debugLogs) =>
-          codexLocalAccessService
-            .updateCodexLocalAccessDebugLogs(debugLogs)
-            .then(setState)
-        }
-        onUpdateImageGenerationModel={(model) =>
-          codexLocalAccessService
-            .updateCodexLocalAccessImageGenerationModel(model)
-            .then(setState)
-        }
-        onUpdateImageGenerationMainModel={(model) =>
-          codexLocalAccessService.updateCodexLocalAccessImageGenerationMainModel(model).then(setState)
-        }
-        onUpdateImageGenerationAccounts={(accountIds, models) =>
-          codexLocalAccessService
-            .updateCodexLocalAccessImageGenerationAccounts(accountIds, models)
-            .then(setState)
-        }
-        onUpdateUpstreamProxyConfig={(url) =>
-          codexLocalAccessService
-            .updateCodexLocalAccessUpstreamProxyConfig(url)
-            .then(setState)
-        }
-        onRotateApiKey={() =>
-          codexLocalAccessService.rotateCodexLocalAccessApiKey().then(setState)
-        }
-        onRestartSidecar={handleRestartSidecar}
-        onRequestPortRecovery={openPortRecovery}
-        onToggleEnabled={() => handleToggleEnabled(true)}
-        onRecoverAccounts={handleRecoverAccounts}
-        healthActionBusy={busy}
-        onStreamTestMessage={({ sessionId, modelId, messages }) =>
-          codexLocalAccessService.streamCodexLocalAccessChatTest(
-            sessionId,
-            modelId,
-            messages,
-          )
-        }
-        saving={busy}
-        testing={testDialogRunning}
-        starting={false}
-        portCleanupBusy={portKilling}
-        sidecarRestarting={sidecarRestarting}
-      />
     </div>
   );
 }

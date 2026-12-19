@@ -59,7 +59,7 @@ pub fn extract_user_info(
     ))
 }
 
-fn account_summary_from_account(account: &CodexAccount) -> CodexAccountSummary {
+pub(super) fn account_summary_from_account(account: &CodexAccount) -> CodexAccountSummary {
     CodexAccountSummary {
         id: account.id.clone(),
         email: account.email.clone(),
@@ -326,8 +326,7 @@ fn reconcile_account_index_with_details_if_needed(
 
 fn codex_index_store() -> Result<CodexIndexStore, String> {
     let data_dir = account::get_data_dir()?;
-    let old_dir = get_old_codex_data_dir();
-    Ok(CodexIndexStore::new(data_dir).with_old_root(old_dir))
+    Ok(CodexIndexStore::new(data_dir))
 }
 
 pub(crate) fn schedule_codex_index_migration() -> Result<(), String> {
@@ -390,8 +389,6 @@ fn load_account_index_checked() -> Result<CodexAccountIndex, String> {
 }
 
 fn load_account_index_inner(checked: bool) -> Result<CodexAccountIndex, String> {
-    // Retain compatibility with account details stored in the pre-unified directory.
-    let _legacy_path = get_accounts_storage_path();
     let store = codex_index_store()?;
     match store.load()? {
         CodexIndexRead::Active(index)
@@ -1322,6 +1319,24 @@ pub(crate) fn load_indexed_accounts_by_ids(ids: &[String]) -> Vec<CodexAccount> 
         .filter_map(load_indexed_account_detail)
         .filter(|account| selected.contains(account.id.as_str()))
         .collect()
+}
+
+// Only expose local IDs to the desktop. Never put the identity digest into
+// display caches, or replace the ID used by an account operation.
+pub(crate) fn mark_display_duplicates(accounts: &mut [CodexAccount]) {
+    let mut grouped: HashMap<String, Vec<&mut CodexAccount>> = HashMap::new();
+    for account in accounts {
+        account.desk_identity_id = None;
+        if let Some(identity) = confirmed_duplicate_key(account) {
+            grouped.entry(identity).or_default().push(account);
+        }
+    }
+    for group in grouped.into_values().filter(|rows| rows.len() > 1) {
+        let id = group.iter().map(|row| &row.id).min().unwrap().clone();
+        for row in group {
+            row.desk_identity_id = Some(id.clone());
+        }
+    }
 }
 
 /// 列出所有账号

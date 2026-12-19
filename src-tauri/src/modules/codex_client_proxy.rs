@@ -405,8 +405,6 @@ pub async fn save(
     if let Some(proxy) = cleared_mode {
         super::codex_proxy_dotenv::apply_removed_binding(target.clone(), proxy, token_guard).await?;
     }
-    // Never await T3 projection while the target transaction lock is held.
-    super::t3code_provider_bindings::schedule_codex_proxy_sync();
     Ok(view(target, &returned, effective.as_deref()))
 }
 
@@ -754,9 +752,6 @@ pub async fn resync_source(source_id: &str, removed: bool) -> Result<(), String>
             super::codex_proxy_runtime::publish_client_binding(&id, None, candidate).await?;
         }
         drop(guard);
-        if changed {
-            super::t3code_provider_bindings::schedule_codex_proxy_sync();
-        }
     }
     Ok(())
 }

@@ -29,6 +29,19 @@ tokio::task_local! {
     static CURRENT: Execution;
 }
 
+tokio::task_local! {
+    static OVERLOAD_TRIAL_ALLOWED: bool;
+}
+
+/// Only portable, initial inference selections may claim one pending trial.
+pub(crate) fn overload_trial_allowed() -> bool {
+    OVERLOAD_TRIAL_ALLOWED.try_with(|allowed| *allowed).unwrap_or(false)
+}
+
+pub(crate) fn with_overload_trial<F: Future>(allowed: bool, future: F) -> impl Future<Output = F::Output> {
+    OVERLOAD_TRIAL_ALLOWED.scope(allowed, Box::pin(future))
+}
+
 impl Execution {
     pub(super) fn new(tracker: &RequestTracker, policy: &ExecutionPolicy) -> Self {
         Self::from_deadline(policy.clone(), tracker.deadline(policy.total_timeout))

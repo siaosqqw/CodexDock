@@ -713,6 +713,7 @@ fn frame_end(bytes: &[u8]) -> Option<(usize, usize)> {
 
 #[derive(Default)]
 pub(super) struct ResponseObservation {
+    pub(super) visible_product: bool,
     pub terminal: bool,
     pub succeeded: bool,
     pub usage: Option<Value>,
@@ -728,6 +729,16 @@ pub(super) struct ResponseObservation {
 }
 
 impl ResponseObservation {
+    pub(super) fn confirm_client_interrupt(&mut self, event: &Value, target: &str) {
+        if event.pointer("/response/id").and_then(Value::as_str) == Some(target)
+            && matches!(response_terminal_kind(event), Some("response.incomplete" | "response.cancelled"))
+            && matches!(self.error.as_deref(), Some("upstream_interrupted" | "upstream_cancelled"))
+        {
+            self.error = Some("client_interrupted".to_owned());
+            self.http_status = Some(499);
+        }
+    }
+
     pub(super) fn observe(&mut self, event: &Value) {
         if self.terminal {
             return;
@@ -812,7 +823,19 @@ impl ResponseObservation {
                     if model_unavailable {
                         "upstream_model_unavailable"
                     } else {
-                        error_code.unwrap_or(terminal.unwrap_or(kind))
+                        error_code.unwrap_or_else(|| match terminal {
+                            Some("response.cancelled") => "upstream_cancelled",
+                            Some("response.incomplete") => match response
+                                .pointer("/incomplete_details/reason").and_then(Value::as_str)
+                            {
+                                Some("interrupted") => "upstream_interrupted",
+                                Some("cancelled") => "upstream_cancelled",
+                                Some("max_output_tokens") => "max_output_tokens",
+                                Some("content_filter") => "content_filter",
+                                _ => "response.incomplete",
+                            },
+                            _ => terminal.unwrap_or(kind),
+                        })
                     }
                     .to_string(),
                 );
@@ -861,6 +884,12 @@ pub(super) fn retry_after_event(event: &Value) -> Option<std::time::Duration> {
             .or_else(|| value.as_str()?.trim().parse::<f64>().ok())?;
         std::time::Duration::try_from_secs_f64(seconds).ok()
     }
+    fn milliseconds(value: &Value) -> Option<std::time::Duration> {
+        let millis = value
+            .as_f64()
+            .or_else(|| value.as_str()?.trim().parse::<f64>().ok())?;
+        std::time::Duration::try_from_secs_f64(millis / 1_000.0).ok()
+    }
     let mut delay: Option<std::time::Duration> = None;
     let mut retain = |next: std::time::Duration| {
         delay = Some(delay.map_or(next, |current| current.max(next)));
@@ -880,6 +909,13 @@ pub(super) fn retry_after_event(event: &Value) -> Option<std::time::Duration> {
                     let values = value.as_array().map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
                     for value in values {
                         if let Some(next) = value.as_str().and_then(parse_retry_after).or_else(|| seconds(value)) {
+                            retain(next);
+                        }
+                    }
+                } else if name.eq_ignore_ascii_case("retry-after-ms") {
+                    let values = value.as_array().map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
+                    for value in values {
+                        if let Some(next) = milliseconds(value) {
                             retain(next);
                         }
                     }
@@ -904,13 +940,69 @@ pub(super) fn retry_after_event(event: &Value) -> Option<std::time::Duration> {
                 retain(next);
             }
         }
-        if let Some(seconds) = error.get("resets_in_seconds").and_then(Value::as_u64) {
-            retain(std::time::Duration::from_secs(seconds));
+        for key in ["retry_after_ms", "retry-after-ms", "retryAfterMs"] {
+            if let Some(next) = error.get(key).and_then(milliseconds) {
+                retain(next);
+            }
         }
-        if let Some(reset) = error.get("resets_at").and_then(Value::as_i64) {
+        if let Some(next) = error.get("resets_in_seconds").and_then(seconds) {
+            retain(next);
+        }
+        if let Some(reset) = error.get("resets_at").and_then(|value| {
+            value.as_i64().or_else(|| value.as_str()?.trim().parse::<i64>().ok())
+        }) {
             let seconds = reset.saturating_sub(chrono::Utc::now().timestamp()).max(0) as u64;
             retain(std::time::Duration::from_secs(seconds));
         }
     }
     delay
+}
+
+#[cfg(test)]
+mod desk_terminal_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn client_intent_must_match_the_upstream_terminal() {
+        for (reason, code) in [
+            ("max_output_tokens", "max_output_tokens"),
+            ("content_filter", "content_filter"),
+            ("interrupted", "upstream_interrupted"),
+            ("cancelled", "upstream_cancelled"),
+            ("unknown", "response.incomplete"),
+        ] {
+            let event = json!({"type":"response.incomplete","response":{
+                "id":"running","incomplete_details":{"reason":reason},"usage":{"output_tokens":3}}});
+            let mut observed = ResponseObservation::default();
+            observed.observe(&event);
+            assert!(observed.terminal && !observed.succeeded);
+            assert_eq!(observed.error.as_deref(), Some(code));
+            assert_eq!(observed.usage.as_ref().unwrap()["output_tokens"], 3);
+            observed.confirm_client_interrupt(&event, "different-response");
+            assert_eq!(observed.error.as_deref(), Some(code));
+            observed.confirm_client_interrupt(&event, "running");
+            if matches!(reason, "interrupted" | "cancelled") {
+                assert_eq!(observed.error.as_deref(), Some("client_interrupted"));
+                assert_eq!(observed.http_status, Some(499));
+            } else {
+                assert_eq!(observed.error.as_deref(), Some(code));
+            }
+        }
+        let mut observed = ResponseObservation::default();
+        let completed = json!({"type":"response.completed","response":{"id":"running","status":"completed","output":[]}});
+        observed.observe(&completed);
+        observed.confirm_client_interrupt(&completed, "running");
+        assert!(observed.succeeded && observed.error.is_none());
+    }
+
+    #[test]
+    fn retry_after_event_uses_the_longest_seconds_or_milliseconds_delay() {
+        let event = json!({
+            "headers": {"retry-after-ms": "1500"},
+            "error": {"retry_after_seconds": 1, "retry_after_ms": 2300},
+            "response": {"error": {"retryAfterMs": 2000}}
+        });
+        assert_eq!(retry_after_event(&event), Some(std::time::Duration::from_millis(2300)));
+    }
 }

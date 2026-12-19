@@ -1,15 +1,19 @@
-import { acpSource } from '../services/acpCodexService';
+import { accountServiceSourceId, includeServiceOnlyAccounts, visibleSelection } from './codexAccountServiceStatus';
+import type { ServiceFilter } from './codexAccountServiceStatus';
+import type { DefaultPoolFilter } from '../components/codex/codexOverloadPoolModel';
+import { canRefreshMember } from "../components/codex/codexRefreshReportModel";
+import { useCodexAccountServiceView } from "./useCodexAccountServiceView";
+import { serviceSuccessRate } from "../utils/codexRequestOutcome";
 import { formatOpenAIUsageMoney, currentOpenAIUsageState, isOpenAIOfficialUsageAccount } from "../utils/openaiOfficialUsage";
 import { codexOverviewMutableAccountIds } from "../utils/chatgptPlanOverview";
 import { resolveCodexAccountDisplayName } from "../utils/codexAccountDisplayName";
-import { useEffect, useMemo, useCallback, useRef, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useCallback, useRef, type MouseEvent as ReactMouseEvent } from "react";
 import { RefreshCw, RotateCw } from "lucide-react";
 import { CodexResetCreditExpiry } from '../components/CodexResetCreditExpiry';
 import * as codexService from "../services/codexService";
 import * as codexLocalAccessService from "../services/codexLocalAccessService";
 import { type CodexAccountGroup } from "../services/codexAccountGroupService";
 import { hasCodexAccountStructure, hasCodexAccountName, isCodexApiKeyAccount, isCodexChatgptPlanAccount, isCodexAgentIdentityAccount, isCodexNewApiAccount, isCodexTeamLikePlan } from "../types/codex";
-import { summarizeCodexQuotaErrorMessage } from "../utils/codexQuotaError";
 import { buildCodexAccountPresentation } from "../presentation/platformAccountPresentation";
 import { formatCodexWindowStatsText, hasVisibleCodexWindowStats } from "../utils/codexWindowStats";
 import { useCodexAccountWindowStats } from "../hooks/useCodexAccountWindowStats";
@@ -32,16 +36,22 @@ import type { useCodexAccountsLocalAccessController } from "./useCodexAccountsLo
 /** 封装 useCodexAccountsPageController 的 useCodexAccountsOverviewController 业务域状态与动作。 */
 export function useCodexAccountsOverviewController(context: Pick<ReturnType<typeof useCodexAccountsBaseController> & ReturnType<typeof useCodexAccountsOAuthController> & ReturnType<typeof useCodexAccountsAccessController> & ReturnType<typeof useCodexAccountsLocalAccessController>,
   | "accounts"
+  | "active"
+  | "applyAccountServiceState"
+  | "healthAccounts"
+  | "serviceEndpoints"
+  | "readAccountServiceState"
+  | "clearAllOverviewFilters"
+  | "accountServiceMembership"
   | "activeGroupId"
   | "activeTab"
-  | "addingLocalAccessAccountId"
+  | "defaultPoolActions"
   | "apiKeyUsageMap"
   | "batchDeleteBusy"
   | "batchDeleteJob"
   | "batchDeleteRefreshedCompletedRef"
   | "batchDeleteRemoveIdsRef"
   | "buildResetCreditsTitle"
-  | "canDirectlyAddLocalAccessAccount"
   | "canRefreshApiKeyUsage"
   | "cliLaunchingAccountId"
   | "codexGroups"
@@ -51,8 +61,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
   | "deleteConfirm"
   | "deletingGroup"
   | "draggedCustomSortAccountId"
-  | "fetchAccounts"
-  | "fetchCurrentAccount"
+  | "quotaBatch"
   | "filterTypes"
   | "formatApiKeyUsageMoney"
   | "formatDate"
@@ -63,17 +72,11 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
   | "groupByTag"
   | "groupDeleteConfirm"
   | "groupFilter"
-  | "handleAddLocalAccessAccount"
   | "handleExportByIds"
-  | "handleHideLocalAccessEntry"
-  | "openLocalAccessPortRecovery"
   | "handleLaunchCodexCli"
   | "handleLaunchLocalAccessCli"
-  | "handleQuickRefreshLocalAccessQuota"
-  | "handleQuickToggleLocalAccessEnabled"
   | "handleRefresh"
   | "handleRefreshSubscriptionInfo"
-  | "handleRemoveLocalAccessAccount"
   | "hydrateAccountProfilesIfNeeded"
   | "isAbnormalAccount"
   | "isAllFilteredSelected"
@@ -81,16 +84,13 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
   | "localAccessAccountIdSet"
   | "localAccessCollection"
   | "localAccessLaunchCurrent"
-  | "localAccessRefreshing"
   | "localAccessState"
   | "setLocalAccessState"
   | "maskAccountText"
+  | "privacyModeEnabled"
   | "normalizeTag"
   | "openAccountNoteModal"
   | "openApiKeyCredentialsModal"
-  | "openCodexApiServicePage"
-  | "openLocalAccessMemberPicker"
-  | "openLocalAccessPanel"
   | "openOAuthBindingModal"
   | "openQuickSwitchProviderModal"
   | "openQuotaErrorDetail"
@@ -147,16 +147,16 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
 >) {
   const {
     accounts,
+    active,
     activeGroupId,
     activeTab,
-    addingLocalAccessAccountId,
+    defaultPoolActions,
     apiKeyUsageMap,
     batchDeleteBusy,
     batchDeleteJob,
     batchDeleteRefreshedCompletedRef,
     batchDeleteRemoveIdsRef,
     buildResetCreditsTitle,
-    canDirectlyAddLocalAccessAccount,
     canRefreshApiKeyUsage,
     cliLaunchingAccountId,
     codexGroups,
@@ -166,8 +166,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
     deleteConfirm,
     deletingGroup,
     draggedCustomSortAccountId,
-    fetchAccounts,
-    fetchCurrentAccount,
+    quotaBatch,
     filterTypes,
     formatApiKeyUsageMoney,
     formatDate,
@@ -178,17 +177,11 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
     groupByTag,
     groupDeleteConfirm,
     groupFilter,
-    handleAddLocalAccessAccount,
     handleExportByIds,
-    handleHideLocalAccessEntry,
-    openLocalAccessPortRecovery,
     handleLaunchCodexCli,
     handleLaunchLocalAccessCli,
-    handleQuickRefreshLocalAccessQuota,
-    handleQuickToggleLocalAccessEnabled,
     handleRefresh,
     handleRefreshSubscriptionInfo,
-    handleRemoveLocalAccessAccount,
     hydrateAccountProfilesIfNeeded,
     isAbnormalAccount,
     isAllFilteredSelected,
@@ -196,16 +189,13 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
     localAccessAccountIdSet,
     localAccessCollection,
     localAccessLaunchCurrent,
-    localAccessRefreshing,
     localAccessState,
     setLocalAccessState,
     maskAccountText,
+    privacyModeEnabled,
     normalizeTag,
     openAccountNoteModal,
     openApiKeyCredentialsModal,
-    openCodexApiServicePage,
-    openLocalAccessMemberPicker,
-    openLocalAccessPanel,
     openOAuthBindingModal,
     openQuickSwitchProviderModal,
     openQuotaErrorDetail,
@@ -266,7 +256,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
 
   
     const sessionWindowStats = useCodexAccountWindowStats(
-      activeTab === "overview", accounts, localAccessCollection?.accountIds ?? [],
+      active && activeTab === "overview", accounts, localAccessCollection?.accountIds ?? [],
     );
   
     const applyWindowStatsToQuotaItems = useCallback(
@@ -274,8 +264,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
         account: CodexAccount,
         items: ReturnType<typeof buildCodexAccountPresentation>["quotaItems"],
       ) => {
-        const memberIds = localAccessCollection?.accountIds ?? [];
-        if (!memberIds.includes(account.id) || !sessionWindowStats.ready) {
+        if (!localAccessAccountIdSet.has(account.id) || !sessionWindowStats.ready) {
           return items;
         }
         const accountStats = sessionWindowStats.byAccountId[account.id] ?? {};
@@ -303,7 +292,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
           };
         });
       },
-      [localAccessCollection?.accountIds, sessionWindowStats, t],
+      [localAccessAccountIdSet, sessionWindowStats, t],
     );
   
     const buildAccountLaunchPreviewSummary = useCallback(
@@ -349,7 +338,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
           badgeLabel: presentation.planLabel,
           contextText: isApiKey
             ? providerName
-            : [meta.accountContextText, meta.signedInWithText]
+            : [maskAccountText(meta.accountContextText), meta.signedInWithText]
                 .filter(Boolean)
                 .join(" · "),
           statusLabel: account.requires_reauth
@@ -385,12 +374,12 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
             : [
                 {
                   label: t("kiro.account.userId", "用户 ID"),
-                  value: meta.userId,
+                  value: maskAccountText(meta.userId),
                   monospace: true,
                 },
                 {
                   label: t("codex.apiSwitchNotice.type.account", "账号"),
-                  value: meta.chatgptAccountId,
+                  value: maskAccountText(meta.chatgptAccountId),
                   monospace: true,
                 },
                 {
@@ -436,6 +425,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
       [
         apiKeyUsageMap,
         applyWindowStatsToQuotaItems,
+        maskAccountText,
         overviewCurrentAccountId,
         resolveAccountMeta,
         resolveApiProviderDisplayName,
@@ -470,11 +460,9 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
             }
           : account.quota_error,
       );
-      const accountName =
-        presentation.displayName ||
-        account.email ||
-        account.account_name ||
-        account.id;
+      const accountName = maskAccountText(
+        presentation.displayName || account.email || account.account_name || account.id,
+      );
   
       if (accountIssue.rawMessage) {
         actions.push({
@@ -512,32 +500,19 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
         });
       }
   
-      const platform = acpSource(account);
-      const memberId = platform ? platform.platform + "-oauth:" + platform.sourceId : account.id;
-      if (localAccessAccountIdSet.has(memberId)) {
+      const joined = context.accountServiceMembership.defaultBySource.has(accountServiceSourceId(account));
+      if (joined || defaultPoolActions.canAdd(account)) {
+        const label = joined ? "移出默认池" : "加入默认池";
         actions.push({
           id: "api-service-membership",
-          label: t("codex.localAccess.removeAction", "移除 API 服务"),
-          description: `${t("codex.localAccess.title", "API 服务")} · ${accountName}`,
-          actionLabel: t("codex.localAccess.removeAction", "移除 API 服务"),
-          disabled: addingLocalAccessAccountId !== null,
-          onAction: async () => {
-            await handleRemoveLocalAccessAccount(memberId);
-          },
-        });
-      } else if (platform || canDirectlyAddLocalAccessAccount(account)) {
-        actions.push({
-          id: "api-service-membership",
-          label: t("codex.localAccess.entryAction", "添加至 API 服务"),
-          description: `${t("codex.localAccess.title", "API 服务")} · ${accountName}`,
-          actionLabel: t("codex.localAccess.entryAction", "添加至 API 服务"),
-          disabled: addingLocalAccessAccountId !== null,
-          onAction: async () => {
-            await handleAddLocalAccessAccount(memberId);
-          },
+          label,
+          description: `API 服务 · ${accountName}`,
+          actionLabel: label,
+          disabled: defaultPoolActions.busy,
+          onAction: () => joined ? defaultPoolActions.remove([account], accountService.rows) : defaultPoolActions.add([account]),
         });
       }
-  
+
       if (isApiKey) {
         const apiKeyVisible = visibleApiKeyAccountIds.has(account.id);
         actions.push({
@@ -621,8 +596,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
           id: "account-note",
           label: t("codex.accountNote.short", "账号备注"),
           description:
-            getCodexAccountNoteTitle(account, "") ||
-            t("codex.accountNote.emptyTitle", "填写账号备注"),
+            getCodexAccountNoteTitle(account, t("codex.accountNote.title", "账号备注"), privacyModeEnabled),
           actionLabel: t("instances.actions.edit", "编辑"),
           onAction: () => {
             openAccountNoteModal(account);
@@ -744,7 +718,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
       accountIds: localAccessCollection?.imageGenerationAccountIds,
       imageGenerationModel: localAccessCollection?.imageGenerationModel,
       accountModels: localAccessCollection?.imageGenerationAccountModels,
-      disabled: localAccessRefreshing || !localAccessCollection,
+      disabled: !localAccessCollection,
       onSave: async (accountIds, models) => {
         const nextState =
           await codexLocalAccessService.updateCodexLocalAccessImageGenerationAccounts(
@@ -755,12 +729,12 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
       },
       imageModelControl: (
         <CodexImageModelSelect
+          disabled={!localAccessCollection}
           model={localAccessCollection?.imageGenerationModel}
           models={localAccessCollection?.imageGenerationModels}
           deletedModels={localAccessCollection?.imageGenerationDeletedModels}
           catalogUpdatedAt={localAccessCollection?.updatedAt}
           mainModel={localAccessCollection?.imageGenerationMainModel}
-          disabled={localAccessRefreshing}
           onSaveMainModel={async (model) => {
             setLocalAccessState(await codexLocalAccessService.updateCodexLocalAccessImageGenerationMainModel(model));
           }}
@@ -797,14 +771,11 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
             plan_low_first: "planLowFirst",
             expiry_soon_first: "expirySoonFirst",
             five_hour_reset_soon_first: "fiveHourResetSoonFirst",
+            weekly_reset_soon_first: "weeklyResetSoonFirst",
             custom: "custom",
           }[routingStrategy] ?? "auto";
-        const requestCount = totals?.requestCount ?? 0;
-        const successRate =
-          requestCount > 0
-            ? `${Math.round(((totals?.successCount ?? 0) / requestCount) * 100)}%`
-            : "-";
-  
+        const successRate = serviceSuccessRate(totals);
+
         return {
           badgeLabel: t("codex.apiSwitchNotice.type.apiKey", "API 密钥"),
           contextText: `${t("codex.apiSwitchNotice.type.apiKey", "API 密钥")} · ${t(
@@ -831,7 +802,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
             {
               label: t("codex.localAccess.routingLabel", "调度策略"),
               value: t(
-                `codex.localAccess.routingStrategy.${routingTranslationKey}`,
+                routingStrategy === "weekly_reset_soon_first" ? "common.weeklyResetSoonFirst" : `codex.localAccess.routingStrategy.${routingTranslationKey}`,
                 routingStrategy,
               ),
             },
@@ -863,7 +834,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
                   "codex.localAccess.stats.successRateLabel",
                   "成功率",
                 ),
-                extraValue: successRate,
+                extraValue: successRate == null ? "—" : `${successRate}%`,
               }
             : null,
           footerText: t("codex.localAccess.footerHint", {
@@ -918,18 +889,6 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
             ),
           },
           {
-            id: "members",
-            label: t("common.shared.addAccount", "添加账号"),
-            description: t("codex.localAccess.accountCount", {
-              count: localAccessState?.memberCount ?? 0,
-              defaultValue: "{{count}} 个账号",
-            }),
-            actionLabel: t("common.shared.addAccount", "添加账号"),
-            onAction: () => {
-              openLocalAccessMemberPicker();
-            },
-          },
-          {
             id: "cli",
             label: t("common.cliQuickLaunch", "CLI 快速启动"),
             description: `${t("codex.localAccess.title", "API 服务")} · ${baseUrl}`,
@@ -939,95 +898,10 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
               await handleLaunchLocalAccessCli(launchOptions);
             },
           },
-          {
-            id: "dashboard",
-            label: t("codex.localAccess.dashboardAction", "服务面板"),
-            description: baseUrl,
-            actionLabel: t("common.open", "打开"),
-            onAction: () => {
-              openLocalAccessPanel();
-            },
-          },
-          {
-            id: "full-page",
-            label: t("codex.apiService.openPage", "进入 API 服务"),
-            description: t("codex.apiService.openFullPage", "查看全部功能"),
-            actionLabel: t("common.open", "打开"),
-            onAction: () => {
-              openCodexApiServicePage();
-            },
-          },
-          {
-            id: "refresh-quota",
-            label: t("common.shared.refreshQuota", "刷新配额"),
-            description: t("codex.localAccess.accountCount", {
-              count: localAccessState?.memberCount ?? 0,
-              defaultValue: "{{count}} 个账号",
-            }),
-            actionLabel: t("common.refresh", "刷新"),
-            disabled: localAccessRefreshing,
-            onAction: async () => {
-              await handleQuickRefreshLocalAccessQuota();
-            },
-          },
-          {
-            id: "toggle-service",
-            label: localAccessCollection.enabled
-              ? t("codex.localAccess.disableService", "停用服务")
-              : t("codex.localAccess.enableService", "启用服务"),
-            description: t(CODEX_LOCAL_ACCESS_STATUS_KEYS[
-              resolveCodexLocalAccessRuntimeStatus(localAccessCollection, localAccessState)
-            ]),
-            actionLabel: localAccessCollection.enabled
-              ? t("codex.localAccess.disableService", "停用服务")
-              : t("codex.localAccess.enableService", "启用服务"),
-            onAction: async () => {
-              await handleQuickToggleLocalAccessEnabled();
-            },
-          },
-          {
-            id: "hide-entry",
-            label: t("codex.localAccess.hideEntryAction", "关闭 API 服务入口"),
-            description: t("codex.localAccess.title", "API 服务"),
-            actionLabel: t("common.close", "关闭"),
-            onAction: async () => {
-              await handleHideLocalAccessEntry();
-            },
-          },
         ];
-  
-        if (localAccessState?.lastError) {
-          actions.push({
-            id: "clear-port",
-            label: t("codex.localAccess.portRecoveryTitle"),
-            description: summarizeCodexQuotaErrorMessage(
-              localAccessState.lastError,
-            ),
-            actionLabel: t("codex.localAccess.portRecoveryTitle"),
-            onAction: async () => {
-              openLocalAccessPortRecovery();
-            },
-          });
-        }
-  
-        const actionOrder = new Map<string, number>([
-          ["clear-port", 80],
-          ["speed", 90],
-          ["members", 100],
-          ["cli", 110],
-          ["dashboard", 120],
-          ["full-page", 130],
-          ["refresh-quota", 140],
-          ["toggle-service", 150],
-          ["hide-entry", 160],
-        ]);
-        return actions.sort(
-          (left, right) =>
-            (actionOrder.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
-            (actionOrder.get(right.id) ?? Number.MAX_SAFE_INTEGER),
-        );
+        return actions;
       };
-  
+
     const compareAccountsBySort = useMemo(
       () =>
         createCodexOverviewAccountComparator({
@@ -1054,10 +928,13 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
       [accounts, compareAccountsBySort],
     );
   
-    const filteredAccounts = useMemo(
+    const serviceDisplay = useMemo(() => includeServiceOnlyAccounts(
+      overviewAccounts, context.serviceEndpoints, context.accountServiceMembership,
+    ), [overviewAccounts, context.serviceEndpoints, context.accountServiceMembership]);
+    const scopedAccounts = useMemo(
       () =>
         filterAndSortCodexOverviewAccounts({
-          accounts: overviewAccounts,
+          accounts: serviceDisplay.display,
           groups: codexGroups,
           searchQuery,
           filterTypes,
@@ -1076,28 +953,35 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
         filterTypes,
         groupFilter,
         isAbnormalAccount,
-        overviewAccounts,
+        serviceDisplay,
         resolvePresentation,
         searchQuery,
         tagFilter,
       ],
     );
   
-    useEffect(() => {
-      const planIds = new Set(overviewAccounts.filter(isCodexChatgptPlanAccount).map((account) => account.id));
-      setSelected((previous) => {
-        if (![...previous].some((id) => planIds.has(id))) return previous;
-        return new Set([...previous].filter((id) => !planIds.has(id)));
-      });
-    }, [overviewAccounts, setSelected]);
+    const accountService = useCodexAccountServiceView({
+      active: active && activeTab === "overview",
+      accounts: serviceDisplay.display, serviceOnly: serviceDisplay.serviceOnly, scopedAccounts, selected, setSelected, setIsAllFilteredSelected,
+      state: localAccessState, applyState: context.applyAccountServiceState,
+      membership: serviceDisplay.membership,
+      healthAccounts: context.healthAccounts, serviceEndpoints: context.serviceEndpoints,
+      reloadState: context.readAccountServiceState,
+    });
+    const { filteredAccounts, filter: serviceFilter } = accountService;
 
     const filteredIds = useMemo(
       () => codexOverviewMutableAccountIds(filteredAccounts),
       [filteredAccounts],
     );
+    useEffect(() => {
+      if (!active || activeTab !== "overview" || !selected.size) return;
+      setSelected(previous => visibleSelection(previous, filteredIds));
+    }, [active, activeTab, filteredIds, selected.size, setSelected]);
     const overviewTotalCount = overviewAccounts.length;
     const overviewVisibleCount = filteredAccounts.length;
     const hasActiveOverviewFilters =
+      serviceFilter !== "all" ||
       Boolean(searchQuery.trim()) ||
       filterTypes.length > 0 ||
       tagFilter.length > 0 ||
@@ -1107,6 +991,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
       hasActiveOverviewFilters && overviewVisibleCount !== overviewTotalCount;
     const overviewFilterChips = useMemo(() => {
       const chips: string[] = [];
+      if (serviceFilter !== "all") chips.push("API 状态");
       if (activeGroupId) {
         chips.push(t("codex.filters.chipFolder", "分组目录"));
       }
@@ -1124,6 +1009,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
       }
       return chips;
     }, [
+      serviceFilter,
       activeGroupId,
       filterTypes.length,
       groupFilter.length,
@@ -1178,6 +1064,48 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
     const pagination = usePagination({
       items: filteredAccounts,
       storageKey: buildPaginationPageSizeStorageKey("Codex"),
+    });
+    // A jump from the API is temporary. The next ordinary visit to the
+    // account list restores the user's filters and page, never a stale selection.
+    const previousView = useRef<{
+      service: ServiceFilter; pool: DefaultPoolFilter | null; page: number;
+    } | null>(null);
+    const pageToRestore = useRef<number | null>(null);
+    const focusedRequest = useRef<number | null>(null);
+    const target = accountService.target;
+    useLayoutEffect(() => {
+      if (pageToRestore.current != null) {
+        pagination.setCurrentPage(pageToRestore.current);
+        pageToRestore.current = null;
+      }
+      if (!active || activeTab !== "overview" || !target) {
+        const saved = previousView.current;
+        if (saved) {
+          previousView.current = null;
+          accountService.clearSelection();
+          accountService.setPoolFilter(saved.pool);
+          accountService.setFilter(saved.service);
+          pageToRestore.current = saved.page;
+        }
+        return;
+      }
+      if (!previousView.current) {
+        previousView.current = {
+          service: serviceFilter, pool: accountService.poolFilter, page: pagination.currentPage,
+        };
+        context.clearAllOverviewFilters();
+        setIsAllFilteredSelected(false);
+        accountService.setPoolFilter(target.filter);
+        pagination.setCurrentPage(1);
+      }
+      if (!target.accountId || focusedRequest.current === target.requestId || !accountService.rawRows) return;
+      const endpoint = target.accountId;
+      const owner = serviceDisplay.display.find(account => account.id === endpoint ||
+        accountService.rawRows!.get(account.id)!.endpoints.includes(endpoint));
+      if (!owner) return;
+      focusedRequest.current = target.requestId;
+      if (!accountService.rawRows.get(owner.id)!.defaultMember) accountService.setPoolFilter(null);
+      accountService.showDetail(owner.id, endpoint);
     });
     const paginatedAccounts = pagination.pageItems;
     const paginatedIds = useMemo(
@@ -1342,7 +1270,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
     const handleCodexBatchDelete = useCallback(() => {
       const ids = isAllFilteredSelectionActive
         ? filteredIds
-        : Array.from(selected).filter((id) => accounts.some((account) => account.id === id && !isCodexChatgptPlanAccount(account)));
+        : filteredIds.filter((id) => selected.has(id));
       if (ids.length === 0) return;
       setDeleteConfirm({
         ids,
@@ -1355,7 +1283,6 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
           : t("messages.batchDeleteConfirm", { count: ids.length }),
       });
     }, [
-      accounts,
       filteredIds,
       isAllFilteredSelectionActive,
       selected,
@@ -1577,12 +1504,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
     const handleRefreshGroup = useCallback(
       async (group: CodexAccountGroup) => {
         const groupAccounts = resolveGroupAccounts(group);
-        const targetIds = groupAccounts
-          .filter(
-            (account) =>
-              !isCodexApiKeyAccount(account) || isCodexNewApiAccount(account),
-          )
-          .map((account) => account.id);
+        const targetIds = groupAccounts.filter(canRefreshMember).map(account => account.id);
   
         if (targetIds.length === 0) {
           setMessage({
@@ -1594,55 +1516,12 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
   
         setRefreshingGroupId(group.id);
         try {
-          // 显式「刷新分组」：不遵守分组关闭策略，允许用户强制刷新
-          const successCount = await codexService.refreshCodexQuotasBatch(
-            targetIds,
-            {
-              respectGroupQuotaRefresh: false,
-            },
-          );
-  
-          await fetchAccounts();
-          await fetchCurrentAccount();
-  
-          if (successCount === targetIds.length) {
-            setMessage({
-              text: t("codex.refreshAllSuccess", { count: successCount }),
-            });
-            return;
-          }
-  
-          if (successCount > 0) {
-            setMessage({
-              text: t("codex.refreshAllPartialFailed", {
-                success: successCount,
-                total: targetIds.length,
-              }),
-              tone: "error",
-            });
-            return;
-          }
-  
-          setMessage({
-            text: t("codex.refreshFailed", {
-              error: t("common.shared.quota.queryFailed", "配额查询失败"),
-            }),
-            tone: "error",
-          });
-        } catch (error) {
-          setMessage({
-            text: t("codex.refreshFailed", {
-              error:
-                String(error ?? "").replace(/^Error:\s*/, "") ||
-                t("common.shared.quota.queryFailed", "配额查询失败"),
-            }),
-            tone: "error",
-          });
+          await quotaBatch.run({ groupId: group.id }, targetIds);
         } finally {
           setRefreshingGroupId(null);
         }
       },
-      [fetchAccounts, fetchCurrentAccount, resolveGroupAccounts, setMessage, t],
+      [quotaBatch, resolveGroupAccounts, setMessage, t],
     );
   
     useEffect(() => {
@@ -1681,7 +1560,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
       [showAdditionalQuota, showCodeReviewQuota],
     );
   
-    const renderResetCreditControls = (account: CodexAccount, mode: 'controls' | 'expiry' = 'controls') => {
+    const renderResetCreditControls = (account: CodexAccount, mode: 'controls' | 'expiry' | 'availableExpiry' = 'controls') => {
       if (isCodexApiKeyAccount(account) || isCodexAgentIdentityAccount(account))
         return null;
   
@@ -1692,7 +1571,8 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
         availableCount ?? creditDetails.filter(isAvailableResetCredit).length;
       const isResetting = resettingResetCreditAccountId === account.id;
       const isDisabled = isResetting;
-      if (mode === 'expiry') {
+      if (mode === 'availableExpiry' && displayCount === 0) return null;
+      if (mode !== 'controls') {
         const emptyHintKey = availableCount === 0 ? 'codex.resetAutomation.noCredits' : 'codex.quota.resetCreditTimeUnknown';
         const emptyHintText = t(emptyHintKey);
         return (
@@ -1731,6 +1611,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
       );
     };
   return {
+    accountService,
     applyWindowStatsToQuotaItems,
     buildAccountLaunchPreviewActions,
     buildAccountLaunchPreviewSummary,

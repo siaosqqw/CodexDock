@@ -3,17 +3,16 @@
 use crate::modules::antigravity_account_index_store::IndexRead as CodexIndexRead;
 use crate::modules::codex_account_index_store::CodexIndexStore;
 
-/// 获取我们的多账号存储路径（使用公共数据目录入口 ~/.cockpit_tools/，兼容旧目录）
+/// 获取我们的多账号存储路径（Codex Desk 数据目录）
 fn get_accounts_storage_path() -> PathBuf {
     let data_dir = account::get_data_dir().unwrap_or_else(|_| {
         crate::modules::data_paths::fallback_data_dir()
     });
     fs::create_dir_all(&data_dir).ok();
-    migrate_codex_data_if_needed(&data_dir);
     data_dir.join("codex_accounts.json")
 }
 
-/// 获取账号详情存储目录（使用公共数据目录入口 ~/.cockpit_tools/，兼容旧目录；账号文件位于 codex_accounts/）
+/// 获取账号详情存储目录（Codex Desk 数据目录；账号文件位于 codex_accounts/）
 fn get_accounts_dir() -> PathBuf {
     let data_dir = account::get_data_dir().unwrap_or_else(|_| {
         crate::modules::data_paths::fallback_data_dir()
@@ -387,8 +386,7 @@ pub fn extract_user_info(
 
 fn codex_index_store() -> Result<CodexIndexStore, String> {
     let data_dir = account::get_data_dir()?;
-    let old_dir = get_old_codex_data_dir();
-    Ok(CodexIndexStore::new(data_dir).with_old_root(old_dir))
+    Ok(CodexIndexStore::new(data_dir))
 }
 
 /// 读取账号索引
@@ -407,8 +405,6 @@ fn load_account_index_checked() -> Result<CodexAccountIndex, String> {
 }
 
 fn load_account_index_inner(_checked: bool) -> Result<CodexAccountIndex, String> {
-    // Retain compatibility with account details stored in the pre-unified directory.
-    let _legacy_path = get_accounts_storage_path();
     let store = codex_index_store()?;
     match store.load()? {
         CodexIndexRead::Active(index) => Ok(index),

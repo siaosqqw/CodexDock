@@ -109,6 +109,7 @@ pub(super) async fn run(
             send_error(state, socket, &error).await;
             return;
         }
+        current.observe_turn(&caller, &headers, &body, "websocket");
         current.start_response_clock();
         previous = Some(body.clone());
         body["stream"] = Value::Bool(true);

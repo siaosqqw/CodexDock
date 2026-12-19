@@ -1,3 +1,4 @@
+import { DeskRequestArchive } from "../components/codex/DeskRequestArchive";
 import { containsWithScrollbar } from '../utils/scrollbarContainment';
 import { resolveCodexAccountReferenceDisplayName } from "../utils/codexAccountDisplayName";
 import { useEffect, useState } from "react";
@@ -11,6 +12,7 @@ import { PaginationControls } from "../components/PaginationControls";
 import { CodexRequestProxyLabel } from "../components/codex/CodexRequestProxyLabel";
 import { CodexRequestDetailModal } from "../components/codex/CodexRequestDetailModal";
 import { authorizationFallbackReasonKey, authorizationFallbackSummaryKey, hasRequestFirstResponse, recordedReasoningLabel, recordedServiceTierAdaptation, requestAuthorizationRouteKey, requestedServiceTierLabelKey } from "../utils/codexRequestDiagnostics";
+import { recoveryLabels, requestFailure, requestFailureTitle } from "../utils/codexRequestOutcome";
 import { resolveCodexApiServiceLogModelPair } from "../utils/codexApiServiceLogModel";
 import type { CodexLocalAccessUsageEvent } from "../types/codexLocalAccess";
 import type { RequestLogKindFilter, RequestLogStatusFilter } from "./CodexApiServicePage";
@@ -191,7 +193,7 @@ export function CodexApiRequestLogs(props: Props) {
   const activeAdvancedFilterCount = [
     (requestLogSessionQuery ?? "").trim(),
     (requestLogApiKeyQuery ?? "").trim(),
-    (requestLogInstanceQuery ?? "").trim(),
+    requestLogInstanceQuery !== "all",
     requestLogSourceKind && requestLogSourceKind !== "all" ? requestLogSourceKind : "",
     (requestLogPeerIp ?? "").trim(),
     (requestLogErrorQuery ?? "").trim(),
@@ -411,6 +413,7 @@ export function CodexApiRequestLogs(props: Props) {
                     <Zap size={13} aria-hidden="true" />
                     {t("codex.apiService.logs.highTokenRequests")}
                   </button>
+                  <DeskRequestArchive />
                   {requestLogEvents.length > 0 && <div className="codex-output-speed-summary" title={t("common.outputSpeed.pageHint")}>
                     <span>{t("common.outputSpeed.pageAverage")} {pageSpeedValue == null ? "—" : t("common.outputSpeed.value", { value: pageSpeedValue })}</span>
                     <span>{t("common.outputSpeed.pageSamples", { count: pageSpeed.samples })}</span>
@@ -452,6 +455,9 @@ export function CodexApiRequestLogs(props: Props) {
                       <span>{requestLogError}</span>
                     </div>
                   )}
+                  {requestLogStatusFilter === "unresolved" && (
+                    <p className="codex-request-diagnostics-hint">仅展示未确认恢复的失败请求，排除客户端取消和已确认补发成功的记录。历史证据过期后无法判断是否恢复。</p>
+                  )}
                   {initialLoading && requestLogEvents.length === 0 && (
                     <div className="codex-api-service-empty">
                       {t("codex.apiService.logs.loading", "正在加载请求日志")}
@@ -473,6 +479,7 @@ export function CodexApiRequestLogs(props: Props) {
                           ? [acp.context_used, acp.context_window].filter((n): n is number => n != null).map(formatCompactNumber).join(" / ")
                           : null;
                         const knownTokens = event.tokenBreakdown?.quality !== "unknown";
+                        const failure = requestFailure(event);
                         const fullErrorDetail = cleanRequestLogErrorDetail(event.errorMessage);
                         const fallbackSummaryKey = authorizationFallbackSummaryKey(event.authorizationFallback);
                         const fallbackAccount = event.authorizationFallback ? maskAccountText(resolveCodexAccountReferenceDisplayName(event.authorizationFallback.fromAccountId, null, accountDisplayNames, t("common.apiKeyAccount"))) : "";
@@ -515,11 +522,20 @@ export function CodexApiRequestLogs(props: Props) {
                             </div>
                           </td>}
                           {columnVisible("result") && <td>
-                            <div className="codex-request-log-stack">
-                              <span className={`codex-api-service-pill ${event.success ? "success" : "error"}`}>{event.success ? t("codex.localAccess.requestLogSuccess", "成功") : t("codex.localAccess.requestLogFailed", "失败")}</span>
+                            <div className="codex-request-log-stack" title={failure ? requestFailureTitle(event, failure) : undefined}>
+                              {event.recovery && !event.success ? (
+                                <details className="codex-log-recovered">
+                                  <summary>{recoveryLabels[event.recovery]}</summary>
+                                  <span>{failure?.label ?? t("codex.localAccess.requestLogFailed", "失败")}</span>
+                                  {event.httpStatus != null && <span> · HTTP {event.httpStatus}</span>}
+                                </details>
+                              ) : <span className={`codex-api-service-pill ${event.success ? "success" : failure?.canceled ? "muted" : "error"}`}>
+                                {event.recovery ? recoveryLabels[event.recovery] :
+                                  failure?.label ?? (event.success ? t("codex.localAccess.requestLogSuccess", "成功") : t("codex.localAccess.requestLogFailed", "失败"))}
+                              </span>}
                               {fallbackSummaryKey && <span className="codex-api-service-pill muted codex-request-log-fallback" title={`${fallbackAccount} · ${t(authorizationFallbackReasonKey(event.authorizationFallback!.reason))}`}><Route size={12} aria-hidden="true" />{t(fallbackSummaryKey)}</span>}
-                              {event.httpStatus ? <span>{t("codex.apiService.logs.httpStatus", { status: event.httpStatus, defaultValue: "HTTP {{status}}" })}</span> : null}
-                              {(event.errorCategory || errorDetail) && <span className="codex-request-log-truncate codex-request-log-error" title={fullErrorDetail || event.errorCategory}>{event.errorCategory || errorDetail}</span>}
+                              {(!event.recovery || event.success) && event.httpStatus ? <span>{t("codex.apiService.logs.httpStatus", { status: event.httpStatus, defaultValue: "HTTP {{status}}" })}</span> : null}
+                              {!event.recovery && !failure && (event.errorCategory || errorDetail) && <span className="codex-request-log-truncate codex-request-log-error" title={fullErrorDetail || event.errorCategory}>{event.errorCategory || errorDetail}</span>}
                             </div>
                           </td>}
                           {columnVisible("source") && <td><div className="codex-request-log-stack">
@@ -563,6 +579,12 @@ export function CodexApiRequestLogs(props: Props) {
                             : formatUsdCost(event.estimatedCostUsd)}</td>}
                           {columnVisible("performance") && <td><div className="codex-request-log-stack codex-request-log-performance">
                             <span title={t("codex.requestDiagnostics.firstResponseHint")}><span className="codex-request-log-label" title={t("codex.requestDiagnostics.firstResponse")}>{t("codex.requestDiagnostics.firstResponse")}</span><span>{hasRequestFirstResponse(event.firstResponseMs) ? formatLatencyMs(event.firstResponseMs) : "—"}</span></span>
+                            {event.responseTiming && (
+                              <span title={t("codex.requestDiagnostics.firstTextHint")}>
+                                <span className="codex-request-log-label">{t("codex.requestDiagnostics.firstText")}</span>
+                                <span>{event.responseTiming.firstTextMs == null ? "—" : event.responseTiming.firstTextMs === 0 ? "0ms" : formatLatencyMs(event.responseTiming.firstTextMs)}</span>
+                              </span>
+                            )}
                             <span><span className="codex-request-log-label" title={t("codex.requestDiagnostics.totalLatency")}>{t("codex.requestDiagnostics.totalLatency")}</span><span>{formatLatencyMs(event.latencyMs)}</span></span>
                             <span><span className="codex-request-log-label" title={t("common.outputSpeed.label")}>{t("common.outputSpeed.label")}</span><CodexOutputSpeed event={event} t={t} hideLabel /></span>
                           </div></td>}

@@ -19,7 +19,7 @@ const DEFAULT_INSTANCE_ID: &str = "__default__";
 const DEFAULT_INSTANCE_NAME: &str = "默认实例";
 const SESSION_INDEX_FILE: &str = "session_index.jsonl";
 const SESSION_DIRS: [&str; 2] = ["sessions", "archived_sessions"];
-const SESSION_TRASH_ROOT_DIR: &str = "cockpit-tools-codex-session-trash";
+const SESSION_TRASH_ROOT_DIR: &str = "codex-desk-session-trash";
 const SESSION_EXPORT_KIND: &str = "codex-session-export";
 const SESSION_EXPORT_VERSION: u32 = 1;
 pub const SESSION_TRANSFER_PROGRESS_EVENT: &str = "codex:session-transfer-progress";
@@ -43,6 +43,11 @@ pub struct CodexSessionLocation {
     pub instance_id: String,
     pub instance_name: String,
     pub running: bool,
+    // A copied session keeps its ID, but its title and project can change independently.
+    pub title: String,
+    pub cwd: String,
+    pub project_name: Option<String>,
+    pub updated_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -499,21 +504,32 @@ pub fn list_sessions_across_instances(
     };
     let instances = collect_instances()?;
     let process_entries = modules::process::collect_codex_process_entries();
+    list_session_records(&instances, &process_entries, &filter)
+}
+
+fn list_session_records(
+    instances: &[CodexSyncInstance],
+    process_entries: &[(u32, Option<String>)],
+    filter: &CodexSessionSearchFilter,
+) -> Result<Vec<CodexSessionRecord>, String> {
     let mut session_map = HashMap::<String, CodexSessionRecord>::new();
     let mut unique_paths = HashMap::<String, Option<PathBuf>>::new();
     let has_search_filter = filter.title_query.is_some() || filter.content_query.is_some();
     let mut matched_session_ids = HashSet::<String>::new();
 
-    for instance in &instances {
-        let running = is_instance_running(instance, &process_entries);
-        for snapshot in load_thread_snapshots(instance)? {
+    // Retain only the current inventory. Never hold the cache mutex across disk I/O.
+    let mut listing = std::mem::take(&mut *LISTING_CACHE.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut refreshed = HashMap::new();
+    for instance in instances {
+        let running = is_instance_running(instance, process_entries);
+        for snapshot in scan_thread_snapshots(instance, None, Some((&mut listing, &mut refreshed)))? {
             unique_paths
                 .entry(snapshot.id.clone())
                 .and_modify(|path| *path = None)
                 .or_insert_with(|| Some(snapshot.rollout_path.clone()));
             if !has_search_filter
                 || matched_session_ids.contains(&snapshot.id)
-                || matches_session_search_filter(&snapshot, &filter)?
+                || matches_session_search_filter(&snapshot, filter)?
             {
                 matched_session_ids.insert(snapshot.id.clone());
             }
@@ -549,11 +565,16 @@ pub fn list_sessions_across_instances(
                 instance_id: instance.id.clone(),
                 instance_name: instance.name.clone(),
                 running,
+                title: snapshot.title,
+                cwd: snapshot.cwd,
+                project_name: snapshot.project_name,
+                updated_at: snapshot.updated_at,
             });
             entry.location_count = entry.locations.len();
         }
     }
 
+    *LISTING_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = refreshed;
     let unique_paths = unique_paths
         .into_iter()
         .filter_map(|(id, path)| {
@@ -1637,6 +1658,38 @@ fn collect_instances() -> Result<Vec<CodexSyncInstance>, String> {
     Ok(instances)
 }
 
+/// Never accept a filesystem path from the webview. Only the selected threads
+/// in the named registered instance are eligible, even when copies exist elsewhere.
+#[tauri::command]
+pub async fn desk_check_session_compatibility(
+    instance_id: String,
+    session_ids: Vec<String>,
+    apply: bool,
+) -> Result<modules::codex_session_history_sanitize::CodexSessionHistorySanitizeSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ids = normalize_session_id_list(session_ids);
+        if ids.is_empty() {
+            return Err("请先选择会话".into());
+        }
+        let instance = collect_instances()?.into_iter()
+            .find(|item| item.id == instance_id).ok_or("实例不存在，请重新选择")?;
+        let dir = &instance.data_dir;
+        if instance.id != DEFAULT_INSTANCE_ID {
+            modules::data_paths::validate_instance_directory(dir, &modules::codex_instance::get_default_codex_home()?)?;
+        }
+        let _lease = if apply {
+            let lease = modules::codex_account::try_acquire_profile_mutation_lease(dir, "history-compatibility")?;
+            if is_instance_running(&instance, &modules::process::collect_codex_process_entries()) {
+                return Err(format!("请先退出「{}」，再修复所选会话", instance.name));
+            }
+            Some(lease)
+        } else {
+            None
+        };
+        modules::codex_session_history_sanitize::process_history(dir, Some(&ids), apply)
+    }).await.map_err(|error| error.to_string())?
+}
+
 fn normalize_session_id_list(session_ids: Vec<String>) -> HashSet<String> {
     session_ids
         .into_iter()
@@ -1655,7 +1708,7 @@ fn collect_export_session_entries(
     let instances = collect_instances()?;
     let mut selected = HashMap::<String, (CodexSyncInstance, ThreadSnapshot)>::new();
     for instance in &instances {
-        for snapshot in scan_thread_snapshots(instance, Some(requested_ids))? {
+        for snapshot in scan_thread_snapshots(instance, Some(requested_ids), None)? {
             if !requested_ids.contains(&snapshot.id) {
                 continue;
             }
@@ -2138,7 +2191,7 @@ fn build_imported_session_index_entry(
     imported
 }
 
-fn sha256_file(path: &Path) -> Result<(u64, String), String> {
+pub(crate) fn sha256_file(path: &Path) -> Result<(u64, String), String> {
     let file = File::open(path)
         .map_err(|error| format!("打开文件失败 ({}): {}", path.display(), error))?;
     sha256_reader(file).map_err(|error| format!("读取文件失败 ({}): {}", path.display(), error))
@@ -2189,12 +2242,108 @@ fn is_instance_running(
 }
 
 fn load_thread_snapshots(instance: &CodexSyncInstance) -> Result<Vec<ThreadSnapshot>, String> {
-    scan_thread_snapshots(instance, None)
+    scan_thread_snapshots(instance, None, None)
+}
+
+// Only file-derived fields are cached. Titles, index changes and current heads
+// are resolved every time. Export, restore, copy and delete bypass this index.
+#[derive(Clone)]
+struct ListingEntry {
+    id: String,
+    cwd: String,
+    activity: Option<i64>,
+    modified: SystemTime,
+    length: u64,
+}
+type ListingCache = HashMap<PathBuf, ListingEntry>;
+static LISTING_CACHE: LazyLock<Mutex<ListingCache>> = LazyLock::new(Default::default);
+
+fn listing_entry(path: &Path, previous: Option<ListingEntry>) -> Result<Option<ListingEntry>, String> {
+    let metadata = fs::metadata(path).map_err(|e| history_read_error(&e.to_string()))?;
+    let modified = metadata.modified().map_err(|e| history_read_error(&e.to_string()))?;
+    if let Some(entry) = previous {
+        if entry.modified == modified && entry.length == metadata.len() {
+            return Ok(Some(entry));
+        }
+    }
+    let Some(meta) = read_rollout_session_meta(path)? else { return Ok(None) };
+    let Some(id) = session_meta_id(&meta) else { return Ok(None) };
+    Ok(Some(ListingEntry {
+        id,
+        cwd: session_meta_cwd(&meta).unwrap_or_else(|| "未知工作目录".to_string()),
+        activity: rollout_file_activity_seconds(path),
+        modified,
+        length: metadata.len(),
+    }))
+}
+
+#[cfg(test)]
+#[test]
+fn desk_session_search_preserves_metadata_per_instance_for_shared_ids() {
+    let root = tempfile::tempdir().unwrap();
+    let instance = |id: &str, title: &str, cwd: &str, updated_at: i64| {
+        let data_dir = root.path().join(id);
+        let sessions = data_dir.join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let meta = json!({"type": "session_meta", "payload": {"id": "same-id", "cwd": cwd}});
+        fs::write(sessions.join("rollout-1.jsonl"), format!("{meta}\n")).unwrap();
+        let index = json!({"id": "same-id", "thread_name": title, "updated_at": updated_at});
+        fs::write(data_dir.join(SESSION_INDEX_FILE), format!("{index}\n")).unwrap();
+        let db = rusqlite::Connection::open(data_dir.join("state_5.sqlite")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE threads (id TEXT, rollout_path TEXT);
+             CREATE TABLE projects (id TEXT, name TEXT);
+             CREATE TABLE project_roots (project_id TEXT, path TEXT);",
+        )
+        .unwrap();
+        db.execute("INSERT INTO projects VALUES ('1', ?)", [id]).unwrap();
+        db.execute("INSERT INTO project_roots VALUES ('1', ?)", [cwd]).unwrap();
+        CodexSyncInstance {
+            id: id.to_string(),
+            name: id.to_string(),
+            data_dir,
+            last_pid: None,
+        }
+    };
+    let instances = [
+        instance("official", "原始标题", "/work/alpha", 1_700_000_000),
+        instance("copy", "副本标题", "/work/beta", 1_700_000_100),
+    ];
+    let rows = list_session_records(&instances, &[], &CodexSessionSearchFilter::default()).unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = serde_json::to_value(&rows[0]).unwrap();
+    assert_eq!(row["sessionId"], "same-id");
+    assert_eq!(row["locationCount"], 2);
+    assert_eq!(row["locations"][0]["title"], "原始标题");
+    assert_eq!(row["locations"][0]["updatedAt"], 1_700_000_000);
+    assert_eq!(row["locations"][1]["instanceId"], "copy");
+    assert_eq!(row["locations"][1]["title"], "副本标题");
+    assert_eq!(row["locations"][1]["cwd"], "/work/beta");
+    assert_eq!(row["locations"][1]["projectName"], "copy");
+    assert_eq!(row["locations"][1]["updatedAt"], 1_700_000_100);
+}
+
+#[cfg(test)]
+#[test]
+fn listing_cache_reuses_unchanged_files_and_invalidates_appends() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rollout-1.jsonl");
+    let original = r#"{"type":"session_meta","payload":{"id":"first","cwd":"/demo"}}"#;
+    fs::write(&path, format!("{original}\n")).unwrap();
+    let mut entry = listing_entry(&path, None).unwrap().unwrap();
+    assert_eq!(entry.id, "first");
+    entry.cwd = "cache hit".into();
+    let cached = listing_entry(&path, Some(entry)).unwrap().unwrap();
+    assert_eq!(cached.cwd, "cache hit");
+    fs::write(&path, format!("{original}\n{{}}\n")).unwrap();
+    let updated = listing_entry(&path, Some(cached)).unwrap().unwrap();
+    assert_eq!(updated.cwd, "/demo");
 }
 
 fn scan_thread_snapshots(
     instance: &CodexSyncInstance,
     export_selection: Option<&HashSet<String>>,
+    mut listing: Option<(&mut ListingCache, &mut ListingCache)>,
 ) -> Result<Vec<ThreadSnapshot>, String> {
     let session_index_map = read_session_index_map(&instance.data_dir)?;
     let display_context = modules::codex_session_display::SessionDisplayContext::load(&instance.data_dir);
@@ -2212,7 +2361,8 @@ fn scan_thread_snapshots(
             if compressed && readable_plain_paths.contains(&rollout_path.with_extension("")) {
                 continue;
             }
-            let session_meta = match read_rollout_session_meta(&rollout_path) {
+            let previous = listing.as_mut().and_then(|(cache, _)| cache.remove(&rollout_path));
+            let entry = match listing_entry(&rollout_path, previous) {
                 Ok(Some(metadata)) => metadata,
                 Ok(None) => continue,
                 Err(error) => {
@@ -2232,13 +2382,13 @@ fn scan_thread_snapshots(
                     continue;
                 }
             };
-            let Some(id) = session_meta_id(&session_meta) else {
-                continue;
-            };
+            if let Some((_, next)) = &mut listing {
+                next.insert(rollout_path.clone(), entry.clone());
+            }
+            let ListingEntry { id, cwd, activity, .. } = entry;
             if !compressed {
                 readable_plain_paths.insert(rollout_path.clone());
             }
-            let cwd = session_meta_cwd(&session_meta).unwrap_or_else(|| "未知工作目录".to_string());
             let index_title = session_index_map
                 .get(&id)
                 .and_then(session_index_title);
@@ -2249,6 +2399,7 @@ fn scan_thread_snapshots(
             let updated_at = resolve_thread_snapshot_updated_at_seconds(
                 session_index_map.get(&id),
                 &rollout_path,
+                activity,
             );
             let session_index_entry = session_index_map
                 .get(&id)
@@ -2281,7 +2432,10 @@ fn scan_thread_snapshots(
     Ok(snapshots)
 }
 
-fn list_rollout_files(root_dir: &Path) -> Result<Vec<PathBuf>, String> {
+pub(super) fn list_rollout_files(root_dir: &Path) -> Result<Vec<PathBuf>, String> {
+    if root_dir.is_symlink() {
+        return Err(format!("无法通过符号链接访问会话目录 {}", root_dir.display()));
+    }
     let mut result = Vec::new();
     let entries = fs::read_dir(root_dir)
         .map_err(|error| format!("读取目录失败 ({}): {}", root_dir.display(), error))?;
@@ -2323,7 +2477,7 @@ fn read_rollout_session_meta(path: &Path) -> Result<Option<JsonValue>, String> {
     rollout_reader::metadata(path).map_err(|error| history_read_error(&error.to_string()))
 }
 
-fn session_meta_id(meta: &JsonValue) -> Option<String> {
+pub(super) fn session_meta_id(meta: &JsonValue) -> Option<String> {
     meta.get("payload")
         .and_then(|payload| payload.get("id").or_else(|| payload.get("session_id")))
         .and_then(JsonValue::as_str)
@@ -2411,26 +2565,11 @@ fn get_session_trash_base_dir() -> Result<PathBuf, String> {
     Ok(modules::account::get_data_dir()?.join(SESSION_TRASH_ROOT_DIR))
 }
 
-fn get_legacy_session_trash_base_dir() -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
-    Some(home.join(".Trash").join(SESSION_TRASH_ROOT_DIR))
-}
-
 fn get_session_trash_roots_for_read() -> Result<Vec<TrashRoot>, String> {
-    let primary = get_session_trash_base_dir()?;
-    let mut roots = vec![TrashRoot {
-        path: primary.clone(),
+    Ok(vec![TrashRoot {
+        path: get_session_trash_base_dir()?,
         optional: false,
-    }];
-    if let Some(legacy) = get_legacy_session_trash_base_dir() {
-        if legacy != primary {
-            roots.push(TrashRoot {
-                path: legacy,
-                optional: true,
-            });
-        }
-    }
-    Ok(roots)
+    }])
 }
 
 /// 把会话文件复制进废纸篓（保留修改时间）。删除动作在官方 app-server 中执行成功时
@@ -2570,9 +2709,9 @@ fn parse_session_index_updated_at_seconds(entry: &JsonValue) -> Option<i64> {
 fn resolve_thread_snapshot_updated_at_seconds(
     session_index_entry: Option<&JsonValue>,
     rollout_path: &Path,
+    activity: Option<i64>,
 ) -> Option<i64> {
     let indexed = session_index_entry.and_then(parse_session_index_updated_at_seconds);
-    let activity = rollout_file_activity_seconds(rollout_path);
     let resolved = match (indexed, activity) {
         (Some(indexed), Some(activity))
             if indexed.abs_diff(activity) > SESSION_INDEX_ACTIVITY_DRIFT_SECONDS as u64 =>

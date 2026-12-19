@@ -132,7 +132,9 @@ impl ImageRouteRequest {
             && !super::super::execution::has_thread_choice();
         let mut first = None;
         loop {
-            match host.image_route(caller, self.clone()).await {
+            match super::super::execution::with_overload_trial(
+                automatic, host.image_route(caller, self.clone()),
+            ).await {
                 Err(error) if automatic && error.upstream_not_sent && error.oauth_preparation_failed() => {
                     let Some(id) = error.local_rejected_account_id.as_ref() else {
                         return Err(error);
@@ -176,7 +178,8 @@ async fn handle_prepared(
             &state,
             route_request.select_initial_source(
                 state.host.as_ref(), &caller,
-                !super::bridge::external_history_is_opaque(&request.original, &headers),
+                !super::bridge::external_history_is_opaque(&request.original, &headers)
+                    && super::super::mapping::local_quota_references_are_clean(&headers, &request.original, false),
             ),
         )
         .await?;
@@ -416,24 +419,11 @@ impl Execution {
     }
 
     fn can_switch_source(&self) -> bool {
-        fn opaque(value: &Value) -> bool {
-            match value {
-                Value::Object(fields) => fields.iter().any(|(key, value)| {
-                    (key == "encrypted_content" && !value.is_null()) || opaque(value)
-                }),
-                Value::Array(values) => values.iter().any(opaque),
-                _ => false,
-            }
-        }
         !self.owner_committed
             && self.route_request.preferred_account_id.is_none()
-            && !self.headers.contains_key("x-codex-turn-state")
-            && self
-                .request
-                .original
-                .get("previous_response_id")
-                .is_none_or(Value::is_null)
-            && !opaque(&self.request.original)
+            && self.route_request.target_account_id.is_none()
+            && !super::bridge::external_history_is_opaque(&self.request.original, &self.headers)
+            && super::super::mapping::local_quota_references_are_clean(&self.headers, &self.request.original, false)
     }
     pub(super) fn asset_budget(&self) -> super::assets::AssetBudget {
         super::assets::AssetBudget::output(
@@ -792,11 +782,13 @@ impl Execution {
             let mut credential_scope = false;
             let mut body_retry_after = None;
             let mut failure_message = None;
+            let mut upstream_error_code = None;
             let mut model_unavailable = false;
             let mut request_scoped = false;
             let mut execution_observed = false;
             let mut exhausted = None;
             let mut admission_rejected = false;
+            let mut pool_reason = None;
             if !response.status().is_success() {
                 let inspected = super::super::retry::inspect_status_error(
                     &self.state,
@@ -809,13 +801,19 @@ impl Execution {
                     None,
                 )
                 .await?;
-                exhausted = inspected.10.as_ref().and_then(super::super::quota_exhaustion::code);
+                exhausted = inspected.10.as_ref().and_then(|value| {
+                    super::super::quota_exhaustion::with_status(inspected.0.status().as_u16(), value)
+                });
+                if !inspected.4 && !inspected.5 && inspected.2.as_deref() != Some("cloudflare challenge") {
+                    pool_reason = super::super::overload::pool_reason(inspected.0.status().as_u16(), "", inspected.10.as_ref());
+                }
                 response = inspected.0;
                 credential_scope = inspected.1;
                 body_retry_after = inspected.3;
                 self.tracker
                     .capture_response_error(inspected.2.as_deref(), credential_scope);
                 failure_message = inspected.2;
+                upstream_error_code = inspected.8;
                 model_unavailable = inspected.4;
                 request_scoped = inspected.5;
                 execution_observed = inspected.9
@@ -873,9 +871,33 @@ impl Execution {
                 .is_some_and(crate::modules::codex_device_restrictions::explicit_message) {
                 return Ok((response, binding));
             }
+            let pause = self.tracker.reject_overload(pool_reason, retry_after);
             if request_scoped || execution_observed {
                 self.tracker.set_retry_after(retry_after);
                 return Ok((response, binding));
+            }
+            let trial_failed = pause.is_none() && exhausted.is_none()
+                && matches!(response.status().as_u16(), 408 | 500..=599)
+                && self.tracker.fail_overload_trial(response.status().as_u16(), retry_after);
+            if pause.is_some() || trial_failed {
+                if !super::super::retry::credential_limit_allows(&policy, credential_attempts) {
+                    let mut request = self.availability_request(&admission_rejected_accounts);
+                    request.auxiliary = Some("images.overload_check".into());
+                    super::super::retry::check_overload_pool(&self.state, &self.caller, &request, deadline).await?;
+                    return Ok((response, binding));
+                }
+                if !self.can_switch_source() {
+                    return Ok((response, binding));
+                }
+                if !self.alternate_source(None, deadline).await? {
+                    return Ok((response, binding));
+                }
+                credential_attempts += 1;
+                send_attempts = 0;
+                status_attempts = 0;
+                open_attempts = 1;
+                refreshed = false;
+                continue;
             }
             if admission_rejected {
                 self.tracker.observe_overload();
@@ -890,6 +912,15 @@ impl Execution {
                 self.tracker
                     .mark_failure_cooldown_recorded(&self.selected.route.account_id);
                 admission_rejected_accounts.push(self.selected.route.account_id.clone());
+            }
+            let auth_rejected = response.status() == StatusCode::UNAUTHORIZED
+                && exhausted.is_none()
+                && !admission_rejected
+                && !model_unavailable
+                && !failure_message.as_deref().is_some_and(super::super::diagnostics::is_cloudflare_challenge)
+                && self.selected.route.authorization_rejected(refreshed, upstream_error_code.as_deref());
+            if auth_rejected {
+                self.state.host.route_auth_rejected(&self.selected.route);
             }
             if self.selected.route.chatgpt
                 && exhausted.is_none()
@@ -965,7 +996,7 @@ impl Execution {
             }
             let known_rejection = exhausted.is_some() || admission_rejected;
             let mut failure_recorded = known_rejection;
-            let retryable_source = known_rejection || model_unavailable
+            let retryable_source = known_rejection || model_unavailable || auth_rejected
                 || self.selected.route.chatgpt && matches!(response.status().as_u16(), 401 | 402)
                 || matches!(
                     response.status().as_u16(),
@@ -1106,7 +1137,13 @@ impl Execution {
                 .await;
             let selected = match result {
                 Ok(selected) => selected,
-                Err(_) => return Ok(false),
+                Err(error) => {
+                    self.tracker.route_rejected(&error);
+                    if error.code == "overload_pool_full" {
+                        return Err(error);
+                    }
+                    return Ok(false);
+                }
             };
             if request
                 .excluded_account_ids
@@ -1144,17 +1181,8 @@ impl Execution {
             .await
     }
 
-    async fn cooldown_round_inner(
-        &mut self,
-        status: u16,
-        policy: &super::super::contract::ExecutionPolicy,
-        deadline: Deadline,
-        admission_rejected_accounts: &[String],
-    ) -> Result<bool, ServiceError> {
-        if !self.can_switch_source() {
-            return Ok(false);
-        }
-        let request = super::super::contract::RouteRequest {
+    fn availability_request(&self, admission_rejected_accounts: &[String]) -> super::super::contract::RouteRequest {
+        super::super::contract::RouteRequest {
             model: self
                 .request
                 .model
@@ -1170,6 +1198,7 @@ impl Execution {
             image_generation_requested: true,
             image_input: false,
             excluded_account_ids: self.tracker.quota_exhausted_accounts.iter()
+                .chain(&self.tracker.overloaded_accounts)
                 .chain(admission_rejected_accounts).cloned().collect(),
             requires_permit: true,
             required_capabilities: Vec::new(),
@@ -1182,7 +1211,20 @@ impl Execution {
                 }
                 .into(),
             ),
-        };
+        }
+    }
+
+    async fn cooldown_round_inner(
+        &mut self,
+        status: u16,
+        policy: &super::super::contract::ExecutionPolicy,
+        deadline: Deadline,
+        admission_rejected_accounts: &[String],
+    ) -> Result<bool, ServiceError> {
+        if !self.can_switch_source() {
+            return Ok(false);
+        }
+        let request = self.availability_request(admission_rejected_accounts);
         let mut stop = self.state.stop.clone();
         let wait = tokio::select! {
             _=stop.wait()=>return Err(stopping_error()),
@@ -1202,7 +1244,8 @@ impl Execution {
         super::super::retry::delay(&self.state, wait, policy.retry_max_delay, deadline).await?;
         let mut request = self.route_request.clone();
         request.excluded_account_ids.retain(|id| {
-            self.tracker.quota_exhausted_accounts.contains(id) || admission_rejected_accounts.contains(id)
+            self.tracker.quota_exhausted_accounts.contains(id) || self.tracker.overloaded_accounts.contains(id)
+                || admission_rejected_accounts.contains(id)
         });
         let mut stop = self.state.stop.clone();
         let selected = tokio::select! {

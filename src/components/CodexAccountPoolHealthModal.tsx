@@ -9,7 +9,12 @@ import type {
   CodexLocalAccessAccountCooldown,
 } from "../types/codexLocalAccess";
 import { buildCodexAccountPresentation } from "../presentation/platformAccountPresentation";
-import { isBlockingCodexAccountQuotaError } from "../utils/codexQuotaError";
+import {
+  issueKindForHealth,
+  isRecoverableReason,
+  poolMemberIssueKind,
+  type HealthIssueKind,
+} from "./codex/codexRecoveryEligibility";
 import { resolveCodexHealthIssueDisplayName } from "../utils/codexAccountDisplayName";
 import {
   codexAccountPoolDiagnosticReason,
@@ -52,13 +57,6 @@ interface CodexAccountPoolHealthModalProps {
   onReauthorize?: (accountId: string) => void;
 }
 
-type HealthIssueKind =
-  | "missing"
-  | "cooldown"
-  | "auth"
-  | "quota"
-  | "unavailable";
-
 interface HealthIssue {
   accountId: string;
   displayName: string;
@@ -83,35 +81,6 @@ function resolveIssueDisplayName(
     account,
     apiKeyLabel,
   );
-}
-
-function issueKindForHealth(
-  account: CodexAccount | undefined,
-  health: CodexLocalAccessAccountHealth | null,
-  official: boolean,
-): HealthIssueKind | null {
-  if (!account) return "missing";
-  if (health?.cooldowns?.length) return "cooldown";
-  if (account.service_source_issue && account.service_source_issue !== "unconfirmed") {
-    return account.service_source_issue;
-  }
-  if (
-    health?.schedulerReason === "unauthorized" ||
-    health?.lastFailureCategory === "auth_unavailable" ||
-    health?.lastFailureCategory === "auth_refresh_failed"
-  ) {
-    return "auth";
-  }
-  if (
-    health?.schedulerReason === "quota" ||
-    (!official && isBlockingCodexAccountQuotaError(account))
-  ) {
-    return "quota";
-  }
-  if (health?.schedulerAvailable === false || health?.available === false) {
-    return "unavailable";
-  }
-  return null;
 }
 
 function hasQuotaCooldown(
@@ -147,42 +116,6 @@ function formatCooldown(
   return cooldown.reason === "transient_upstream"
     ? `${until} · ${t("codex.localAccess.accountPoolHealth.dialog.upstreamDetail")}`
     : until;
-}
-
-type PoolMemberStatus =
-  CodexLocalAccessAccountPoolHealth["accountStatuses"][number];
-
-function isRecoverableReason(reason: string | null | undefined): boolean {
-  return ![
-    "state_refreshing",
-    "disabled",
-    "missing",
-    "quota_reserved",
-    "model_excluded",
-    "model_disabled",
-    "model_not_supported",
-    "model_not_available",
-    "not_found",
-    "image_policy_blocked",
-    "pool_unavailable",
-    "auth_not_found",
-  ].includes(reason?.trim().toLowerCase() ?? "");
-}
-
-function poolMemberIssueKind(member: PoolMemberStatus): HealthIssueKind {
-  if (member.available) return "unavailable";
-  const code = member.reasonCode.trim().toLowerCase();
-  if (code.includes("cooldown")) return "cooldown";
-  if (
-    code.includes("auth") ||
-    code.includes("token") ||
-    code.includes("unauthorized")
-  ) {
-    return "auth";
-  }
-  if (code.includes("quota")) return "quota";
-  if (code === "missing") return "missing";
-  return "unavailable";
 }
 
 export function CodexAccountPoolHealthModal({

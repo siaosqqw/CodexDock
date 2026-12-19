@@ -279,8 +279,15 @@ fn start_codex_default_internal(
     launch_proxy: &CodexLaunchProxy,
     prepared_home: Option<&Path>,
 ) -> Result<u32, String> {
+    let home = crate::modules::codex_account::get_codex_home();
+    if prepared_home.is_some_and(|prepared| prepared != home) {
+        return Err("准备的 Codex 默认实例目录与当前目录不一致".to_owned());
+    }
+    validate_codex_profile_args(extra_args)?;
     #[cfg(not(target_os = "windows"))]
-    let _ = (fast_after_close, prepared_home);
+    let _ = fast_after_close;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let custom_home = dirs::home_dir().is_none_or(|base| home != base.join(".codex"));
 
     #[cfg(target_os = "macos")]
     {
@@ -291,13 +298,15 @@ fn start_codex_default_internal(
         let app_root = app_root.ok_or_else(|| app_path_missing_error("codex"))?;
 
         let args = build_codex_default_launch_args(extra_args);
+        let home = home.to_string_lossy();
+        let home_env = custom_home.then_some(("CODEX_HOME", home.as_ref()));
 
         // 使用 open -n -a 启动默认实例，避免复用已运行的其他 Codex 实例。
         let open_pid = spawn_open_app_with_options_and_env_and_egress(
             &app_root,
             &args,
             true,
-            &[],
+            home_env.as_slice(),
             Some(launch_proxy),
         )
         .map_err(|e| format!("启动 Codex 失败: {}", e))?;
@@ -336,6 +345,9 @@ fn start_codex_default_internal(
         let mut command = Command::new(&launch_path);
         apply_effective_proxy_env_to_command(&mut command, launch_proxy);
         sanitize_linux_gui_launch_env(&mut command);
+        if custom_home {
+            command.env("CODEX_HOME", &home);
+        }
         for arg in build_codex_default_launch_args(extra_args) {
             command.arg(arg);
         }
@@ -763,31 +775,45 @@ pub fn restart_codex_default(extra_args: &[String], timeout_secs: u64) -> Result
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn codex_unix_close_targets(target_homes: &HashSet<String>) -> Vec<u32> {
-    let default_home = normalize_path_for_compare(
-        &crate::modules::codex_account::get_codex_home()
-            .to_string_lossy()
-            .to_string(),
-    );
-    let entries = collect_codex_process_entries();
+fn codex_unix_matching_pids(
+    target_homes: &HashSet<String>,
+    entries: &[(u32, Option<String>)],
+) -> Vec<u32> {
     let mut pids: Vec<u32> = entries
         .iter()
         .filter_map(|(pid, home)| {
-            let resolved_home = home
-                .as_ref()
-                .map(|value| normalize_path_for_compare(value))
-                .filter(|value| !value.is_empty())
-                .unwrap_or_else(|| default_home.clone());
-            if !resolved_home.is_empty() && target_homes.contains(&resolved_home) {
-                Some(*pid)
-            } else {
-                None
-            }
+            let resolved_home = normalize_path_for_compare(home.as_deref()?);
+            (!resolved_home.is_empty() && target_homes.contains(&resolved_home)).then_some(*pid)
         })
         .collect();
-    pids.sort();
+    pids.sort_unstable();
     pids.dedup();
     pids
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn codex_unix_close_targets(target_homes: &HashSet<String>) -> Vec<u32> {
+    codex_unix_matching_pids(target_homes, &collect_codex_process_entries())
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[test]
+fn desk_close_targets_exclude_unmanaged_and_unselected_clients() {
+    let default = "/fixture/home/.codex";
+    let extra = "/fixture/desk/instances/codex/second";
+    let entries = vec![
+        (101, None),
+        (102, Some("/fixture/desk/codex-home".to_owned())),
+        (103, Some(default.to_owned())),
+        (104, Some(extra.to_owned())),
+        (105, Some("/fixture/home/.cockpit_tools/instances/codex/a".to_owned())),
+    ];
+    let mut selected = HashSet::from([default.to_owned()]);
+    assert_eq!(codex_unix_matching_pids(&selected, &entries), vec![103]);
+    selected.insert(extra.to_owned());
+    assert_eq!(codex_unix_matching_pids(&selected, &entries), vec![103, 104]);
+    selected.remove(default);
+    assert_eq!(codex_unix_matching_pids(&selected, &entries), vec![104]);
 }
 
 pub(crate) fn default_codex_desktop_pids() -> Result<Vec<u32>, String> {
@@ -1029,22 +1055,6 @@ pub fn close_codex_instances(codex_homes: &[String], timeout_secs: u64) -> Resul
                 }));
             }
         }
-        if includes_default
-            && std::env::var("COCKPIT_CODEX_CLOSE_RESOURCE_CLEANUP")
-                .ok()
-                .as_deref()
-                == Some("1")
-        {
-            let resource_pids = collect_codex_windows_resource_process_pids();
-            if !resource_pids.is_empty() {
-                crate::modules::logger::log_info(&format!(
-                    "[Codex Close] closing bundled resource codex processes for default instance: {}",
-                    summarize_pid_list_for_log(&resource_pids)
-                ));
-                let _ = close_pids(&resource_pids, timeout_secs.min(5).max(1));
-            }
-        }
-
         let still_running = !collect_running_pids(&pids).is_empty();
         if still_running {
             let remaining = collect_running_pids(&pids);

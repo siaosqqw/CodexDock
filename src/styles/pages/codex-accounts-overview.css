@@ -256,16 +256,25 @@
 }
 
 .codex-account-card.codex-local-access-card {
+  grid-column: 1 / -1;
+  min-width: 0;
+  cursor: default;
   gap: 10px;
   background: var(--codex-local-card-bg);
   border: 1px solid var(--codex-local-card-border);
 }
 
-.codex-local-access-card.is-collapsed {
+.codex-accounts-page .codex-account-card.codex-local-access-card.is-collapsed {
   min-height: auto;
+  padding: 10px 14px;
+}
+
+.codex-account-card.codex-local-access-card:has(.codex-import-api-service-anchor-guide) {
+  z-index: 2;
 }
 
 .codex-account-card.codex-local-access-card:hover {
+  transform: none;
   background: var(--codex-local-card-bg);
   border-color: var(--codex-local-card-hover-border);
   box-shadow: var(--codex-local-card-hover-shadow);
@@ -281,32 +290,42 @@
 
 .codex-local-access-header {
   align-items: center;
-  gap: 12px;
-}
-
-.codex-local-access-summary-trigger {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.codex-local-access-summary-trigger .folder-inline-info {
-  min-width: 0;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 
 .codex-local-access-title-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 9px;
   min-width: 0;
+}
+
+.codex-local-access-header .card-action-btn.codex-local-access-launch {
+  flex-basis: auto;
+  width: auto;
+  gap: 6px;
+  padding-inline: 12px;
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.codex-local-access-header .card-action-btn.codex-local-access-launch:hover:not(:disabled) {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.codex-local-access-header .codex-local-access-toggle-btn {
+  min-height: 32px;
+  gap: 4px;
+  padding-inline: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .codex-local-access-title-mode-select {
@@ -461,18 +480,13 @@
 
 .codex-import-api-service-anchor-guide {
   right: 0;
-  bottom: calc(100% + 12px);
   left: auto;
-  top: auto;
   width: min(270px, calc(100vw - 48px));
 }
 
 .codex-import-api-service-anchor-guide::before {
-  right: 10px;
-  bottom: -7px;
+  right: 48px;
   left: auto;
-  top: auto;
-  transform: rotate(225deg);
 }
 
 @media (max-width: 640px) {
@@ -482,13 +496,13 @@
   }
 
   .codex-import-api-service-anchor-guide {
-    right: -4px;
+    right: -78px;
     left: auto;
-    width: min(260px, calc(100vw - 32px));
+    width: min(260px, calc(100vw - 144px));
   }
 
   .codex-import-api-service-anchor-guide::before {
-    right: 14px;
+    right: 126px;
   }
 }
 
@@ -509,7 +523,6 @@
   justify-content: flex-end;
   gap: 6px;
   margin-left: auto;
-  flex-shrink: 0;
 }
 
 .codex-local-access-gateway-switch {
@@ -571,20 +584,6 @@
   min-height: auto;
   padding: 16px 18px;
   gap: 12px;
-}
-
-.codex-local-access-card--list
-  .codex-local-access-summary-trigger
-  .folder-inline-count,
-.codex-local-access-card--compact
-  .codex-local-access-summary-trigger
-  .folder-inline-count {
-  font-size: 12px;
-}
-
-.codex-local-access-card--list.is-collapsed,
-.codex-local-access-card--compact.is-collapsed {
-  padding-bottom: 16px;
 }
 
 .codex-local-access-status {
@@ -1120,11 +1119,6 @@
 
 .codex-local-access-footer {
   margin-top: 0;
-}
-
-.codex-account-card .codex-local-access-footer.has-import-guide,
-.codex-account-card .codex-local-access-footer.has-import-guide .card-actions {
-  overflow: visible;
 }
 
 .codex-local-access-card .quota-error-inline {

@@ -105,6 +105,25 @@ impl NativeHostBridge {
         }
         Ok(Some(account))
     }
+    // A queued/re-authorized card can have an older quota than its sibling.
+    // Recheck its identity before sharing anything with the newly read copy.
+    fn project_latest_quota(&self, account: &mut CodexAccount) {
+        account.desk_quota_members = None;
+        account.desk_reserve_owner = None;
+        let Some(pool) = &self.desk_pool else { return; };
+        let mut state = pool.state();
+        if !state.duplicates.groups.contains_key(&account.id)
+            && !state.duplicates.reserve_owners.contains_key(&account.id) {
+            return;
+        }
+        let (stamp, identity) = &state.duplicates.identities[&account.id];
+        if *stamp != duplicate_member_stamp(account)
+            && *identity != codex_account::confirmed_duplicate_key(account) {
+            return;
+        }
+        state.duplicates.project(std::slice::from_mut(account));
+    }
+
     async fn load_routing_accounts(
         &self,
         ids: Vec<String>,
@@ -115,9 +134,14 @@ impl NativeHostBridge {
 
     async fn apply_routing_state(
         &self,
-        accounts: Vec<CodexAccount>,
+        mut accounts: Vec<CodexAccount>,
         official: bool,
     ) -> Result<Vec<CodexAccount>, native_contract::ServiceError> {
+        if let Some(pool) = &self.desk_pool {
+            pool.invalidate_changed_identities(self, &accounts);
+            pool.ensure_duplicate_index(Some(self)).await?;
+            pool.state().duplicates.project(&mut accounts);
+        }
         let bindings = self.collection().await?.official_account_bindings;
         let mut accounts = if !official || self.profile_dir.is_some() || bindings.is_empty() {
             accounts
@@ -129,6 +153,7 @@ impl NativeHostBridge {
                 }).collect::<Vec<_>>()
             }).await.map_err(|_| native_error(503, "account_read_failed", "Unable to read official authorization metadata"))?
         };
+        self.project_rejected_credentials(&mut accounts);
         // Scope the pause to local OAuth API traffic. An independent official plan
         // grant or API key must not inherit a local OAuth credential's restriction.
         if self.account_overrides.is_empty() {
@@ -144,6 +169,16 @@ impl NativeHostBridge {
     }
 
     async fn load_accounts(
+        &self,
+        ids: Vec<String>,
+    ) -> Result<Vec<CodexAccount>, native_contract::ServiceError> {
+        let started = Instant::now();
+        let accounts = self.read_account_snapshot(ids).await?;
+        self.reconcile_rejected_credentials(&accounts, started);
+        Ok(accounts)
+    }
+
+    async fn read_account_snapshot(
         &self,
         ids: Vec<String>,
     ) -> Result<Vec<CodexAccount>, native_contract::ServiceError> {

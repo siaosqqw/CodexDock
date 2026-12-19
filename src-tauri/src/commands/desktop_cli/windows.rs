@@ -13,7 +13,7 @@ use winreg::types::{FromRegValue, ToRegValue};
 use winreg::{RegKey, RegValue};
 
 pub(super) fn install_dir() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|directory| directory.join("Cockpit Tools").join("bin"))
+    dirs::data_local_dir().map(|directory| directory.join("Codex Desk").join("bin"))
 }
 
 pub(super) fn is_executable(path: &Path) -> bool {
@@ -58,7 +58,7 @@ impl ShellPath {
                 extensions
                     .split(';')
                     .filter(|extension| !extension.is_empty())
-                    .map(move |extension| directory.join(format!("cockpit-cli{extension}")))
+                    .map(move |extension| directory.join(format!("codex-desk-cli{extension}")))
             })
             .find(|candidate| is_executable(candidate))
     }

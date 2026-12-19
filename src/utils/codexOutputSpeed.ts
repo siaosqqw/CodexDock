@@ -1,13 +1,14 @@
 import type { CodexLocalAccessUsageEvent } from '../types/codexLocalAccess';
+import { isClientInterruption } from './codexRequestOutcome.ts';
 
 export type OutputSpeedSample = Pick<CodexLocalAccessUsageEvent,
-  'success' | 'errorCategory' | 'outputTokens' | 'outputGenerationMs'>;
+  'success' | 'errorCategory' | 'httpStatus' | 'outputTokens' | 'outputGenerationMs'>;
 
 export type OutputSpeedUnavailableReason = 'canceled' | 'failed' | 'missingUsage' | 'shortOutput' | 'missingTiming' | 'shortWindow';
 
 /** Explain only what the recorded sample proves; missing timing has no inferred cause. */
 export function outputSpeedUnavailableReason(event: OutputSpeedSample): OutputSpeedUnavailableReason | null {
-  if (event.errorCategory === 'client_canceled') return 'canceled';
+  if (isClientInterruption(event)) return 'canceled';
   if (!event.success || event.errorCategory) return 'failed';
   if (!Number.isSafeInteger(event.outputTokens) || event.outputTokens <= 0) return 'missingUsage';
   if (event.outputTokens < 100) return 'shortOutput';

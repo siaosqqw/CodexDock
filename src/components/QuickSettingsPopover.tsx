@@ -5,14 +5,7 @@ import { QoderLaunchPathFields } from './QoderCnLaunchDialog';
 import { PlatformLaunchPathField } from './PlatformLaunchPathField';
 import { T3codeNativeSettingsPanel } from './t3code/T3codeNativeSettings';
 import { OrcaNativeSettingsPanel } from './orca/OrcaNativeSettings';
-import { CodexAppEnhancementSettings } from './codex/CodexAppEnhancementSettings';
-import { CodexSessionSettings } from './codex/CodexSessionSettings';
-import { resolveCodexAccountDisplayName } from "../utils/codexAccountDisplayName";
-import { CodexRefreshPlanScopeControl } from './CodexRefreshPlanScopeControl';
-import { CodexRequestPayloadSetting } from './codex/CodexRequestPayloadSetting';
-import { CodexQuotaRecoverySettings } from './codex/CodexQuotaRecoverySettings';
-import { CodexQuotaHistorySettings } from './codex/CodexQuotaHistorySettings';
-import { CodexProxyDirectHosts } from './codex/CodexProxyDirectHosts';
+import { openDeskSettings } from '../desk/settingsNavigation';
 import { getPlatformProxyId, PlatformProxySettings } from './PlatformProxySettings';
 import { SingleSelectDropdown } from './SingleSelectDropdown';
 import { AntigravityCommonSettingsVisibility, AntigravityDesktopSettingsFields, readAntigravityDesktopSettings, type AntigravityDesktopSettings } from './antigravity/AntigravityDesktopSettings';
@@ -27,11 +20,10 @@ import {
   Settings,
   RefreshCw,
   FolderOpen,
-  Gauge,
+  ArrowUpRight,
   Terminal,
   Zap,
   X,
-  Wallet,
 } from 'lucide-react';
 import { useEscClose } from '../hooks/useEscClose';
 import { AntigravityClientTabs } from './AntigravityClientIcon';
@@ -39,10 +31,6 @@ import { antigravityAppPathTarget, DEFAULT_ANTIGRAVITY_RUNTIME_TARGET, type Anti
 import * as accountService from '../services/accountService';
 import * as codexService from '../services/codexService';
 import { getAccountGroups, type AccountGroup } from '../services/accountGroupService';
-import {
-  getCodexAccountGroups,
-  type CodexAccountGroup,
-} from '../services/codexAccountGroupService';
 import {
   AutoSwitchAccountScopeSelector,
   type AutoSwitchAccountScopeMode,
@@ -53,7 +41,6 @@ import {
   buildAccountTierFilterOptions,
 } from '../utils/accountFilters';
 import { getAntigravityTierBadge, getSubscriptionTier } from '../utils/account';
-import { CodexAccountPlanBadge } from './codex/CodexAccountPlanBadge';
 import {
   getCodexPlanBadgeStyle,
   isCodexAdditionalQuotaVisibleByDefault,
@@ -80,8 +67,6 @@ import {
 import { setClaudeQuotaDisplayRemainingEnabled } from '../utils/claudeQuotaDisplayPreference';
 import type { Account } from '../types/account';
 import type {
-  CodexAccount,
-  CodexAutomaticSessionRepair,
   CodexExperimentalModelDefinition,
   CodexQuickConfig,
 } from '../types/codex';
@@ -95,8 +80,6 @@ import {
   resolveAccountsOverviewScopeFromQuickSettingsType,
   setAccountsOverviewFilterPersistenceEnabled,
 } from '../utils/accountsOverviewFilterPersistence';
-import { CodexSshSyncSettingsControl } from './codex/CodexSshSyncSettingsControl';
-import { CodexContextManagementControl } from './codex/CodexContextManagementControl';
 import { getCodexExperimentalModelErrorMessage } from '../utils/codexExperimentalModel';
 import { CodexExperimentalModelEditor } from './codex/CodexExperimentalModelEditor';
 import './QuickSettingsPopover.css';
@@ -108,10 +91,8 @@ interface GeneralConfig extends AntigravityDesktopSettings {
   ui_scale: number;
   auto_refresh_minutes: number;
   codex_auto_refresh_minutes: number;
-  codex_auto_refresh_plan_types?: string[];
   claude_auto_refresh_minutes: number;
   codex_sync_wsl: boolean;
-  codex_app_ui_injection_enabled?: boolean;
   codex_oauth_app_version?: string;
   codex_wsl_config_dir: string;
   ghcp_auto_refresh_minutes: number;
@@ -146,7 +127,6 @@ interface GeneralConfig extends AntigravityDesktopSettings {
   opencode_app_path: string;
   antigravity_app_path: string;
   antigravity_legacy_app_path: string;
-  codex_app_path: string;
   claude_app_path: string;
   claude_app_scan_roots: string;
   codex_specified_app_path: string;
@@ -187,14 +167,8 @@ interface GeneralConfig extends AntigravityDesktopSettings {
   ghcp_launch_on_switch: boolean;
   openclaw_auth_overwrite_on_switch: boolean;
   hermes_auth_overwrite_on_switch?: boolean;
-  codex_launch_on_switch: boolean;
-  codex_cli_auto_refresh_on_switch?: boolean;
-  codex_automatic_session_repair?: CodexAutomaticSessionRepair;
-  codex_auto_restore_takeover_on_launch: boolean;
   antigravity_launch_on_switch: boolean;
   codex_restart_specified_app_on_switch: boolean;
-  codex_local_access_entry_visible: boolean;
-  codex_hide_relay_quota?: boolean;
   antigravity_dual_switch_no_restart_enabled: boolean;
   auto_switch_claude_enabled?: boolean;
   auto_switch_claude_threshold?: number | null;
@@ -211,17 +185,10 @@ interface GeneralConfig extends AntigravityDesktopSettings {
   auto_switch_selected_group_ids: string[];
   auto_switch_account_scope_mode?: string;
   auto_switch_selected_account_ids?: string[];
-  codex_auto_switch_enabled: boolean;
-  codex_auto_switch_primary_threshold: number;
-  codex_auto_switch_secondary_threshold: number;
-  codex_auto_switch_account_scope_mode?: string;
-  codex_auto_switch_selected_account_ids?: string[];
   quota_alert_enabled: boolean;
   quota_alert_threshold: number;
   codex_quota_alert_enabled: boolean;
   codex_quota_alert_threshold: number;
-  codex_quota_alert_primary_threshold: number;
-  codex_quota_alert_secondary_threshold: number;
   ghcp_quota_alert_enabled: boolean;
   ghcp_quota_alert_threshold: number;
   windsurf_quota_alert_enabled: boolean;
@@ -290,7 +257,6 @@ type StandardQuickSettingsType =
 type AppPathTarget =
   | 'antigravity'
   | 'antigravity_legacy'
-  | 'codex'
   | 'claude'
   | 'vscode'
   | 'windsurf'
@@ -351,11 +317,7 @@ type QuotaAlertThresholdKey =
   | 'workbuddy_quota_alert_threshold'
   | 'minimax_code_quota_alert_threshold'
   | 'zed_quota_alert_threshold';
-type CodexWindowThresholdKey =
-  | 'codex_auto_switch_primary_threshold'
-  | 'codex_auto_switch_secondary_threshold'
-  | 'codex_quota_alert_primary_threshold'
-  | 'codex_quota_alert_secondary_threshold'
+type WindowThresholdKey =
   | 'auto_switch_five_hour_threshold'
   | 'auto_switch_weekly_threshold';
 
@@ -373,8 +335,6 @@ const getAppPathKeyForTarget = (target: AppPathTarget): keyof GeneralConfig => {
       return 'antigravity_app_path';
     case 'antigravity_legacy':
       return 'antigravity_legacy_app_path';
-    case 'codex':
-      return 'codex_app_path';
     case 'claude':
       return 'claude_app_path';
     case 'vscode':
@@ -571,17 +531,11 @@ function StandardQuickSettingsPopover({
   const [customThreshold, setCustomThreshold] = useState('');
   const [customCreditsThreshold, setCustomCreditsThreshold] = useState('');
   const [quotaAlertCustomThreshold, setQuotaAlertCustomThreshold] = useState('');
-  const [codexAutoSwitchPrimaryCustomThreshold, setCodexAutoSwitchPrimaryCustomThreshold] = useState('');
-  const [codexAutoSwitchSecondaryCustomThreshold, setCodexAutoSwitchSecondaryCustomThreshold] = useState('');
-  const [codexQuotaAlertPrimaryCustomThreshold, setCodexQuotaAlertPrimaryCustomThreshold] = useState('');
-  const [codexQuotaAlertSecondaryCustomThreshold, setCodexQuotaAlertSecondaryCustomThreshold] = useState('');
   const [agFiveHourCustomThreshold, setAgFiveHourCustomThreshold] = useState('');
   const [agWeeklyCustomThreshold, setAgWeeklyCustomThreshold] = useState('');
   const [autoSwitchDisplayGroups, setAutoSwitchDisplayGroups] = useState<DisplayGroup[]>([]);
   const [antigravityAccounts, setAntigravityAccounts] = useState<Account[]>([]);
   const [antigravityAccountGroups, setAntigravityAccountGroups] = useState<AccountGroup[]>([]);
-  const [codexAccounts, setCodexAccounts] = useState<CodexAccount[]>([]);
-  const [codexAccountGroups, setCodexAccountGroups] = useState<CodexAccountGroup[]>([]);
   const [codexShowCodeReviewQuota, setCodexShowCodeReviewQuota] = useState(
     isCodexCodeReviewQuotaVisibleByDefault,
   );
@@ -643,26 +597,6 @@ function StandardQuickSettingsPopover({
         accountIds: group.accountIds || [],
       })),
     [antigravityAccountGroups],
-  );
-  const codexScopeAccounts = useMemo<AutoSwitchScopeAccount[]>(
-    () =>
-      codexAccounts.map((account) => ({
-        id: account.id,
-        label: resolveCodexAccountDisplayName(account, t("common.apiKeyAccount")),
-        badge: <CodexAccountPlanBadge account={account} />,
-        searchableText: [resolveCodexAccountDisplayName(account, t("common.apiKeyAccount")), account.email, account.api_base_url].join(" "),
-        tags: account.tags || [],
-      })),
-    [codexAccounts, t],
-  );
-  const codexScopeGroups = useMemo(
-    () =>
-      codexAccountGroups.map((group) => ({
-        id: group.id,
-        name: group.name,
-        accountIds: group.accountIds || [],
-      })),
-    [codexAccountGroups],
   );
   const loadCodexModelManagement = useCallback(async () => {
     if (type !== 'codex') return;
@@ -868,22 +802,12 @@ function StandardQuickSettingsPopover({
               getAccountGroups(),
             ]).catch(() => [[] as Account[], [] as AccountGroup[]] as const)
           : Promise.resolve([[] as Account[], [] as AccountGroup[]] as const);
-      const codexScopeDataPromise =
-        type === 'codex'
-          ? Promise.all([
-              codexService.listCodexAccounts(),
-              getCodexAccountGroups(),
-            ]).catch(() => [[] as CodexAccount[], [] as CodexAccountGroup[]] as const)
-          : Promise.resolve([[] as CodexAccount[], [] as CodexAccountGroup[]] as const);
-
-      const [cfg, groups, antigravityScopeData, codexScopeData] = await Promise.all([
+      const [cfg, groups, antigravityScopeData] = await Promise.all([
         invoke<GeneralConfig>('get_general_config'),
-        type === 'workbuddy_ai' ? [] : getDisplayGroups().catch(() => [] as DisplayGroup[]),
+        type === 'workbuddy_ai' || type === 'codex' ? [] : getDisplayGroups().catch(() => [] as DisplayGroup[]),
         antigravityScopeDataPromise,
-        codexScopeDataPromise,
       ]);
       const [nextAntigravityAccounts, nextAntigravityGroups] = antigravityScopeData;
-      const [nextCodexAccounts, nextCodexGroups] = codexScopeData;
       if (
         loadVersion !== configLoadVersionRef.current ||
         saveVersionAtStart !== configSaveVersionRef.current
@@ -898,8 +822,6 @@ function StandardQuickSettingsPopover({
       setAutoSwitchDisplayGroups(groups);
       setAntigravityAccounts(nextAntigravityAccounts || []);
       setAntigravityAccountGroups(nextAntigravityGroups || []);
-      setCodexAccounts(nextCodexAccounts || []);
-      setCodexAccountGroups(nextCodexGroups || []);
       // 非预设值通过下拉中的动态选项展示，不默认进入输入态
       setRefreshEditing(false);
       setCurrentAccountRefreshEditing(false);
@@ -910,10 +832,6 @@ function StandardQuickSettingsPopover({
       setCustomThreshold('');
       setQuotaAlertCustomThreshold('');
       setCurrentAccountRefreshMap(loadCurrentAccountRefreshMinutesMap());
-      setCodexAutoSwitchPrimaryCustomThreshold(String(cfg.codex_auto_switch_primary_threshold));
-      setCodexAutoSwitchSecondaryCustomThreshold(String(cfg.codex_auto_switch_secondary_threshold));
-      setCodexQuotaAlertPrimaryCustomThreshold(String(cfg.codex_quota_alert_primary_threshold));
-      setCodexQuotaAlertSecondaryCustomThreshold(String(cfg.codex_quota_alert_secondary_threshold));
       setAgFiveHourCustomThreshold(String(cfg.auto_switch_five_hour_threshold ?? 5));
       setAgWeeklyCustomThreshold(String(cfg.auto_switch_weekly_threshold ?? 5));
       setAppLaunchCandidates([]);
@@ -1325,8 +1243,6 @@ function StandardQuickSettingsPopover({
         return antigravityPathTarget === 'antigravity'
           ? config.antigravity_legacy_app_path
           : config.antigravity_app_path;
-      case 'codex':
-        return config.codex_app_path;
       case 'claude':
         return config.claude_app_path;
       case 'github_copilot':
@@ -1376,8 +1292,6 @@ function StandardQuickSettingsPopover({
     switch (type) {
       case 'antigravity':
         return t('antigravityLaunch.pathLabel');
-      case 'codex':
-        return t('quickSettings.codex.appPath', '启动路径');
       case 'claude':
         return t('quickSettings.claude.appPath', 'Claude 启动路径');
       case 'github_copilot':
@@ -1425,8 +1339,6 @@ function StandardQuickSettingsPopover({
     switch (type) {
       case 'antigravity':
         return antigravityAppPathTarget(antigravityPathTarget);
-      case 'codex':
-        return 'codex';
       case 'claude':
         return 'claude';
       case 'github_copilot':
@@ -1438,6 +1350,7 @@ function StandardQuickSettingsPopover({
       case 'cursor':
         return 'cursor';
       case 'grok':
+      case 'codex':
       case 'workbuddy_ai':
         return undefined;
       case 'codebuddy':
@@ -1525,41 +1438,17 @@ function StandardQuickSettingsPopover({
   const quotaAlertThresholdValue = config ? Number(config[quotaAlertThresholdKey]) : 20;
   const isQuotaAlertThresholdPreset = thresholdPresets.includes(String(quotaAlertThresholdValue));
   const showQuotaAlertThresholdInput = quotaAlertThresholdEditing;
-  const codexAutoSwitchPrimaryThresholdValue = config
-    ? Number(config.codex_auto_switch_primary_threshold)
-    : 20;
-  const codexAutoSwitchSecondaryThresholdValue = config
-    ? Number(config.codex_auto_switch_secondary_threshold)
-    : 20;
   const agWindowThresholdsEnabled = config?.auto_switch_window_thresholds_enabled ?? false;
   const agFiveHourThresholdValue = Number(config?.auto_switch_five_hour_threshold ?? 5);
   const agWeeklyThresholdValue = Number(config?.auto_switch_weekly_threshold ?? 5);
-  const codexQuotaAlertPrimaryThresholdValue = config
-    ? Number(config.codex_quota_alert_primary_threshold)
-    : 20;
-  const codexQuotaAlertSecondaryThresholdValue = config
-    ? Number(config.codex_quota_alert_secondary_threshold)
-    : 20;
   const autoSwitchAccountScopeMode = normalizeAutoSwitchAccountScopeMode(
     config?.auto_switch_account_scope_mode,
   );
   const autoSwitchSelectedAccountIds = config?.auto_switch_selected_account_ids ?? [];
-  const codexAutoSwitchAccountScopeMode = normalizeAutoSwitchAccountScopeMode(
-    config?.codex_auto_switch_account_scope_mode,
-  );
-  const codexAutoSwitchSelectedAccountIds = config?.codex_auto_switch_selected_account_ids ?? [];
 
   // Drop stale selected-ID lists when scope is "all accounts" (runtime already ignores them).
   useEffect(() => {
     if (!config) return;
-    if (
-      type === 'codex' &&
-      codexAutoSwitchAccountScopeMode === AUTO_SWITCH_SCOPE_ALL_ACCOUNTS &&
-      codexAutoSwitchSelectedAccountIds.length > 0
-    ) {
-      void saveConfig({ codex_auto_switch_selected_account_ids: [] });
-      return;
-    }
     if (
       type === 'antigravity' &&
       autoSwitchAccountScopeMode === AUTO_SWITCH_SCOPE_ALL_ACCOUNTS &&
@@ -1570,8 +1459,6 @@ function StandardQuickSettingsPopover({
   }, [
     autoSwitchAccountScopeMode,
     autoSwitchSelectedAccountIds.length,
-    codexAutoSwitchAccountScopeMode,
-    codexAutoSwitchSelectedAccountIds.length,
     config,
     saveConfig,
     type,
@@ -1747,17 +1634,17 @@ function StandardQuickSettingsPopover({
     setQuotaAlertThresholdEditing(false);
   };
 
-  const handleCodexWindowThresholdInputChange = (
+  const handleWindowThresholdInputChange = (
     rawValue: string,
     setCustomValue: (value: string) => void,
   ) => {
     setCustomValue(rawValue.replace(/[^\d]/g, '').slice(0, 3));
   };
 
-  const handleCodexWindowCustomThresholdApply = (
+  const handleWindowCustomThresholdApply = (
     customValue: string,
     setCustomValue: (value: string) => void,
-    key: CodexWindowThresholdKey,
+    key: WindowThresholdKey,
     fallbackValue: number,
   ) => {
     const parsed = parseInt(customValue, 10);
@@ -1771,7 +1658,6 @@ function StandardQuickSettingsPopover({
 
   /** 共用的配额预警 enable + threshold 控件 */
   const renderQuotaAlertControls = () => {
-    const isCodexAlert = type === 'codex';
     const isGrokAlert = type === 'grok';
     return (
       <>
@@ -1795,151 +1681,51 @@ function StandardQuickSettingsPopover({
 
         {quotaAlertEnabledValue && (
           <div className="qs-field-group" style={{ animation: 'qsFadeUp 0.2s ease both' }}>
-            {isCodexAlert ? (
-              <>
-                <div className="qs-row">
-                  <div className="qs-row-label">
-                    <span>
-                      {t('codex.thresholds.shortCycle')} {t('quickSettings.quotaAlert.threshold', '预警阈值')}
-                    </span>
-                  </div>
-                  <div className="qs-row-control">
-                    <div className="qs-inline-input">
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        className="qs-select qs-select--input-mode qs-select--with-unit"
-                        value={codexQuotaAlertPrimaryCustomThreshold}
-                        placeholder={t('quickSettings.inputPercent', '输入百分比')}
-                        onChange={(e) =>
-                          handleCodexWindowThresholdInputChange(
-                            e.target.value,
-                            setCodexQuotaAlertPrimaryCustomThreshold,
-                          )
-                        }
-                        onBlur={() =>
-                          handleCodexWindowCustomThresholdApply(
-                            codexQuotaAlertPrimaryCustomThreshold,
-                            setCodexQuotaAlertPrimaryCustomThreshold,
-                            'codex_quota_alert_primary_threshold',
-                            codexQuotaAlertPrimaryThresholdValue,
-                          )
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleCodexWindowCustomThresholdApply(
-                              codexQuotaAlertPrimaryCustomThreshold,
-                              setCodexQuotaAlertPrimaryCustomThreshold,
-                              'codex_quota_alert_primary_threshold',
-                              codexQuotaAlertPrimaryThresholdValue,
-                            );
-                          }
-                        }}
-                      />
-                      <span className="qs-input-unit">%</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="qs-hint" style={{ marginTop: 0, marginBottom: 4 }}>
-                  {t('quickSettings.codexWindow.orDivider')}
-                </div>
-
-                <div className="qs-row">
-                  <div className="qs-row-label">
-                    <span>
-                      {t('codex.thresholds.weekly')} {t('quickSettings.quotaAlert.threshold', '预警阈值')}
-                    </span>
-                  </div>
-                  <div className="qs-row-control">
-                    <div className="qs-inline-input">
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        className="qs-select qs-select--input-mode qs-select--with-unit"
-                        value={codexQuotaAlertSecondaryCustomThreshold}
-                        placeholder={t('quickSettings.inputPercent', '输入百分比')}
-                        onChange={(e) =>
-                          handleCodexWindowThresholdInputChange(
-                            e.target.value,
-                            setCodexQuotaAlertSecondaryCustomThreshold,
-                          )
-                        }
-                        onBlur={() =>
-                          handleCodexWindowCustomThresholdApply(
-                            codexQuotaAlertSecondaryCustomThreshold,
-                            setCodexQuotaAlertSecondaryCustomThreshold,
-                            'codex_quota_alert_secondary_threshold',
-                            codexQuotaAlertSecondaryThresholdValue,
-                          )
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleCodexWindowCustomThresholdApply(
-                              codexQuotaAlertSecondaryCustomThreshold,
-                              setCodexQuotaAlertSecondaryCustomThreshold,
-                              'codex_quota_alert_secondary_threshold',
-                              codexQuotaAlertSecondaryThresholdValue,
-                            );
-                          }
-                        }}
-                      />
-                      <span className="qs-input-unit">%</span>
-                    </div>
-                  </div>
-                </div>
-              </>
-            ) : (
-              <div className="qs-row">
-                <div className="qs-row-label">
-                  <span>{t('quickSettings.quotaAlert.threshold', '预警阈值')}</span>
-                </div>
-                <div className="qs-row-control">
-                  {showQuotaAlertThresholdInput ? (
-                    <div className="qs-inline-input">
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        className="qs-select qs-select--input-mode qs-select--with-unit"
-                        value={quotaAlertCustomThreshold}
-                        placeholder={t('quickSettings.inputPercent', '输入百分比')}
-                        onChange={(e) => setQuotaAlertCustomThreshold(e.target.value.replace(/[^\d]/g, ''))}
-                        onBlur={handleQuotaAlertCustomThresholdApply}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleQuotaAlertCustomThresholdApply();
-                          }
-                        }}
-                      />
-                      <span className="qs-input-unit">%</span>
-                    </div>
-                  ) : (
-                    <SingleSelectDropdown
-                      className="qs-dropdown"
-                      value={String(quotaAlertThresholdValue)}
-                      ariaLabel={t('quickSettings.quotaAlert.threshold', '预警阈值')}
-                      options={[
-                        ...(!isQuotaAlertThresholdPreset
-                          ? [{ value: String(quotaAlertThresholdValue), label: `${quotaAlertThresholdValue}%` }]
-                          : []),
-                        { value: '0', label: '0%' },
-                        { value: '20', label: '20%' },
-                        { value: '40', label: '40%' },
-                        { value: '60', label: '60%' },
-                        { value: 'custom', label: t('quickSettings.customInput', '自定义') },
-                      ]}
-                      onChange={handleQuotaAlertThresholdSelectChange}
-                    />
-                  )}
-                </div>
+            <div className="qs-row">
+              <div className="qs-row-label">
+                <span>{t('quickSettings.quotaAlert.threshold', '预警阈值')}</span>
               </div>
-            )}
+              <div className="qs-row-control">
+                {showQuotaAlertThresholdInput ? (
+                  <div className="qs-inline-input">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      className="qs-select qs-select--input-mode qs-select--with-unit"
+                      value={quotaAlertCustomThreshold}
+                      placeholder={t('quickSettings.inputPercent', '输入百分比')}
+                      onChange={(e) => setQuotaAlertCustomThreshold(e.target.value.replace(/[^\d]/g, ''))}
+                      onBlur={handleQuotaAlertCustomThresholdApply}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleQuotaAlertCustomThresholdApply();
+                        }
+                      }}
+                    />
+                    <span className="qs-input-unit">%</span>
+                  </div>
+                ) : (
+                  <SingleSelectDropdown
+                    className="qs-dropdown"
+                    value={String(quotaAlertThresholdValue)}
+                    ariaLabel={t('quickSettings.quotaAlert.threshold', '预警阈值')}
+                    options={[
+                      ...(!isQuotaAlertThresholdPreset
+                        ? [{ value: String(quotaAlertThresholdValue), label: `${quotaAlertThresholdValue}%` }]
+                        : []),
+                      { value: '0', label: '0%' },
+                      { value: '20', label: '20%' },
+                      { value: '40', label: '40%' },
+                      { value: '60', label: '60%' },
+                      { value: 'custom', label: t('quickSettings.customInput', '自定义') },
+                    ]}
+                    onChange={handleQuotaAlertThresholdSelectChange}
+                  />
+                )}
+              </div>
+            </div>
             <div className="qs-hint" style={{ marginTop: 6 }}>
               {isGrokAlert
                 ? t(
@@ -1950,19 +1736,6 @@ function StandardQuickSettingsPopover({
                     'quickSettings.quotaAlert.hint',
                     '当当前账号任意模型配额低于阈值时，发送原生通知并在页面提示快捷切号。',
                   )}
-              {isCodexAlert && (
-                <>
-                  <div>
-                    {t('codex.thresholds.windowHint')}
-                  </div>
-                  <div>
-                    {t('codex.thresholds.rule', {
-                      shortCycle: codexQuotaAlertPrimaryThresholdValue,
-                      weekly: codexQuotaAlertSecondaryThresholdValue,
-                    })}
-                  </div>
-                </>
-              )}
             </div>
           </div>
         )}
@@ -1985,7 +1758,7 @@ function StandardQuickSettingsPopover({
     persistCodexPlanBadgeStyle(style);
   };
 
-  const proxyPlatform = getPlatformProxyId(type);
+  const proxyPlatform = type === 'codex' ? undefined : getPlatformProxyId(type);
   const overlayContent = isOpen ? (
     <div className="qs-overlay">
       <div className={`qs-modal qs-modal--${type}`} ref={modalRef}>
@@ -2109,71 +1882,83 @@ function StandardQuickSettingsPopover({
                 </div>
               </div>
             )}
-            {type === 'codex' && config && (
+            {type === 'codex' && (
               <div className="qs-section">
-                <CodexRefreshPlanScopeControl value={config.codex_auto_refresh_plan_types}
-                  onChange={(value) => void saveConfig({ codex_auto_refresh_plan_types: value })} />
-                <CodexRequestPayloadSetting />
-                <CodexProxyDirectHosts />
-                <CodexAppEnhancementSettings variant="quick" onError={setError} />
+                <div className="qs-row">
+                  <div className="qs-row-label"><Settings size={15} />系统设置</div>
+                  <div className="qs-row-control" style={{ flexWrap: 'wrap', flexShrink: 1 }}>
+                    {(['账号与额度', '客户端与会话', '网络与命令行'] as const).map(tab => (
+                      <button type="button" className="qs-btn" key={tab}
+                        onClick={() => { setIsOpen(false); openDeskSettings(tab); }}>
+                        {tab}<ArrowUpRight size={13} aria-hidden />
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
             {type === 'codex' && (
               <div className="qs-section">
+                <div className="qs-section-header">账号卡片</div>
                 <div className="qs-row">
                   <div className="qs-row-label">
-                    <FolderOpen size={15} />
-                    <span>
-                      {t(
-                        'settings.general.codexLocalAccessEntryVisible',
-                        '显示 API 服务入口',
-                      )}
-                    </span>
+                    <Zap size={15} />
+                    <span>{t('codex.list.showCodeReviewQuota', '显示 Code Review 配额')}</span>
                   </div>
                   <div className="qs-row-control">
                     <label className="qs-switch">
                       <input
                         type="checkbox"
-                        checked={config.codex_local_access_entry_visible}
-                        onChange={(e) =>
-                          saveConfig({ codex_local_access_entry_visible: e.target.checked })
-                        }
+                        checked={codexShowCodeReviewQuota}
+                        onChange={(e) => handleCodexCodeReviewQuotaToggle(e.target.checked)}
                       />
                       <span className="qs-switch-slider"></span>
                     </label>
                   </div>
                 </div>
-                <div className="qs-hint">
-                  {t(
-                    'settings.general.codexLocalAccessEntryVisibleDesc',
-                    '仅控制 Codex 总览中的 API 服务入口显示，不会停止本地 API 服务；关闭后可在这里重新打开。',
-                  )}
-                </div>
-                <div className="qs-row" style={{ marginTop: 8 }}>
+
+                <div className="qs-row">
                   <div className="qs-row-label">
-                    <Gauge size={15} />
-                    <span>
-                      {t('settings.general.codexAppUiInjection')}
-                    </span>
+                    <Zap size={15} />
+                    <span>{t('codex.list.showAdditionalQuota', '显示模型专属配额')}</span>
                   </div>
                   <div className="qs-row-control">
                     <label className="qs-switch">
                       <input
                         type="checkbox"
-                        checked={Boolean(config.codex_app_ui_injection_enabled)}
-                        onChange={(event) =>
-                          saveConfig({
-                            codex_app_ui_injection_enabled: event.target.checked,
-                          })
-                        }
+                        checked={codexShowAdditionalQuota}
+                        onChange={(e) => handleCodexAdditionalQuotaToggle(e.target.checked)}
                       />
                       <span className="qs-switch-slider"></span>
                     </label>
                   </div>
                 </div>
-                <div className="qs-hint">
-                  {t('settings.general.codexAppUiInjectionDesc')}
+
+                <div className="qs-row">
+                  <div className="qs-row-label">
+                    <Zap size={15} />
+                    <span>{t('codex.list.planBadgeStyle', '套餐徽章样式')}</span>
+                  </div>
+                  <div className="qs-row-control">
+                    <SingleSelectDropdown
+                      className="qs-dropdown"
+                      value={codexPlanBadgeStyle}
+                      ariaLabel={t('codex.list.planBadgeStyle', '套餐徽章样式')}
+                      options={[
+                        { value: 'default', label: t('codex.list.planBadgeStyleDefault', '默认') },
+                        { value: 'outline', label: t('codex.list.planBadgeStyleOutline', '描边') },
+                        { value: 'soft', label: t('codex.list.planBadgeStyleSoft', '柔和') },
+                        { value: 'mono', label: t('codex.list.planBadgeStyleMono', '单色') },
+                      ]}
+                      onChange={(value) => handleCodexPlanBadgeStyleChange(value as CodexPlanBadgeStyle)}
+                    />
+                  </div>
                 </div>
+              </div>
+            )}
+            {type === 'codex' && (
+              <div className="qs-section">
+                <div className="qs-section-header">授权与模型</div>
                 <div className="qs-row" style={{ marginTop: 8 }}>
                   <div className="qs-row-label">
                     <span>{t('settings.general.codexOAuthAppVersion', 'OAuth 客户端版本')}</span>
@@ -2333,39 +2118,6 @@ function StandardQuickSettingsPopover({
                     )}
                   </>
                 )}
-                <CodexSshSyncSettingsControl variant="quick" />
-                <CodexContextManagementControl variant="quick" active={isOpen && type === 'codex'} />
-                <div className="qs-row" style={{ marginTop: 8 }}>
-                  <div className="qs-row-label">
-                    <Wallet size={15} />
-                    <span>
-                      {t(
-                        'settings.general.codexHideRelayQuota',
-                        '余额开关',
-                      )}
-                    </span>
-                  </div>
-                  <div className="qs-row-control">
-                    <label className="qs-switch">
-                      <input
-                        type="checkbox"
-                        checked={!config.codex_hide_relay_quota}
-                        onChange={(e) =>
-                          saveConfig({
-                            codex_hide_relay_quota: !e.target.checked,
-                          })
-                        }
-                      />
-                      <span className="qs-switch-slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <div className="qs-hint">
-                  {t(
-                    'settings.general.codexHideRelayQuotaDesc',
-                    '关闭后，隐藏 Codex 中转站余额，并停止自动和手动余额查询。',
-                  )}
-                </div>
               </div>
             )}
 
@@ -2388,6 +2140,7 @@ function StandardQuickSettingsPopover({
               </div>
             )}
             {type !== 't3code' && type !== 'orca' && type !== 'workbuddy_ai' && <>
+            {type !== 'codex' && <>
             {/* ─── Refresh Interval ─── */}
             <div className="qs-section">
               <div className="qs-section-header">
@@ -2500,6 +2253,7 @@ function StandardQuickSettingsPopover({
                 </div>
               </div>
             </div>
+            </>}
 
             <div className="qs-section">
               <div className="qs-section-header">
@@ -2588,59 +2342,6 @@ function StandardQuickSettingsPopover({
                     <FolderOpen size={15} />
                     <span>{getAppPathLabel()}</span>
                   </div>
-                )}
-                {type === 'codex' && config && (
-                  <>
-                    <div className="qs-row">
-                      <div className="qs-row-label">
-                        <span>
-                          {t(
-                            'settings.general.codexLaunchOnSwitch',
-                            '切换 Codex 时自动启动 Codex App',
-                          )}
-                        </span>
-                      </div>
-                      <div className="qs-row-control">
-                        <label className="qs-switch">
-                          <input
-                            type="checkbox"
-                            checked={config.codex_launch_on_switch}
-                            onChange={(event) =>
-                              saveConfig({
-                                codex_launch_on_switch: event.target.checked,
-                              })
-                            }
-                          />
-                          <span className="qs-switch-slider"></span>
-                        </label>
-                      </div>
-                    </div>
-                    <div className="qs-hint">
-                      {t(
-                        'settings.general.codexLaunchOnSwitchDesc',
-                        '切换账号后自动启动或重启 Codex App',
-                      )}
-                    </div>
-                    <CodexSessionSettings
-                      variant="quick-settings"
-                      isMacOS={isMacOS}
-                      cliAutoRefresh={config.codex_cli_auto_refresh_on_switch}
-                      sessionRepair={config.codex_automatic_session_repair}
-                      onCliAutoRefreshChange={(enabled) => saveConfig({ codex_cli_auto_refresh_on_switch: enabled })}
-                      onSessionRepairChange={(mode) => saveConfig({ codex_automatic_session_repair: mode })}
-                    />
-                    <div className="qs-row">
-                      <div className="qs-row-label"><span>{t('settings.general.codexAutoRestoreTakeoverOnLaunch')}</span></div>
-                      <div className="qs-row-control">
-                        <label className="qs-switch">
-                          <input type="checkbox" checked={config.codex_auto_restore_takeover_on_launch}
-                            onChange={(event) => saveConfig({ codex_auto_restore_takeover_on_launch: event.target.checked })} />
-                          <span className="qs-switch-slider"></span>
-                        </label>
-                      </div>
-                    </div>
-                    <div className="qs-hint">{t('settings.general.codexAutoRestoreTakeoverOnLaunchDesc')}</div>
-                  </>
                 )}
                 {type === 'antigravity' && (
                   <AntigravityClientTabs
@@ -2796,64 +2497,66 @@ function StandardQuickSettingsPopover({
                   </>
                 )}
 
-                {type === 'codex' && (
-                  <div className="qs-codex-quick-settings">
-                    <div className="qs-row" style={{ marginTop: 8 }}>
-                      <div className="qs-row-label">
-                        <Zap size={15} />
-                        <span>
-                          {t(
-                            'settings.general.codexRestartSpecifiedAppOnSwitch',
-                            '切换 Codex 时重启指定应用',
-                          )}
-                        </span>
-                      </div>
-                      <div className="qs-row-control">
-                        <label className="qs-switch">
-                          <input
-                            type="checkbox"
-                            checked={config.codex_restart_specified_app_on_switch}
-                            onChange={(e) =>
-                              saveConfig({ codex_restart_specified_app_on_switch: e.target.checked })
-                            }
-                          />
-                          <span className="qs-switch-slider"></span>
-                        </label>
-                      </div>
-                    </div>
+              </div>
+            )}
 
-                    {config.codex_restart_specified_app_on_switch && (
-                      <div className="qs-path-control">
-                        <input
-                          type="text"
-                          className="qs-path-input"
-                          value={config.codex_specified_app_path}
-                          placeholder={t(
-                            'settings.general.codexSpecifiedAppPathPlaceholder',
-                            '例如 /Applications/Host.app',
-                          )}
-                          onChange={(e) =>
-                            saveConfig({ codex_specified_app_path: e.target.value })
-                          }
-                        />
-                        <div className="qs-path-actions">
-                          <button
-                            className="qs-btn"
-                            onClick={() => void handlePickCodexSpecifiedAppPath()}
-                            title={t('settings.general.codexPathSelect', '选择')}
-                          >
-                            {t('settings.general.codexPathSelect', '选择')}
-                          </button>
-                          <button
-                            className="qs-btn"
-                            onClick={() => saveConfig({ codex_specified_app_path: '' })}
-                            title={t('settings.general.codexPathReset', '恢复默认')}
-                          >
-                            <RefreshCw size={12} />
-                          </button>
-                        </div>
-                      </div>
-                    )}
+            {type === 'codex' && (
+              <div className="qs-section qs-codex-quick-settings">
+                <div className="qs-section-header">应用联动</div>
+                <div className="qs-row" style={{ marginTop: 8 }}>
+                  <div className="qs-row-label">
+                    <Zap size={15} />
+                    <span>
+                      {t(
+                        'settings.general.codexRestartSpecifiedAppOnSwitch',
+                        '切换 Codex 时重启指定应用',
+                      )}
+                    </span>
+                  </div>
+                  <div className="qs-row-control">
+                    <label className="qs-switch">
+                      <input
+                        type="checkbox"
+                        checked={config.codex_restart_specified_app_on_switch}
+                        onChange={(e) =>
+                          saveConfig({ codex_restart_specified_app_on_switch: e.target.checked })
+                        }
+                      />
+                      <span className="qs-switch-slider"></span>
+                    </label>
+                  </div>
+                </div>
+
+                {config.codex_restart_specified_app_on_switch && (
+                  <div className="qs-path-control">
+                    <input
+                      type="text"
+                      className="qs-path-input"
+                      value={config.codex_specified_app_path}
+                      placeholder={t(
+                        'settings.general.codexSpecifiedAppPathPlaceholder',
+                        '例如 /Applications/Host.app',
+                      )}
+                      onChange={(e) =>
+                        saveConfig({ codex_specified_app_path: e.target.value })
+                      }
+                    />
+                    <div className="qs-path-actions">
+                      <button
+                        className="qs-btn"
+                        onClick={() => void handlePickCodexSpecifiedAppPath()}
+                        title={t('settings.general.codexPathSelect', '选择')}
+                      >
+                        {t('settings.general.codexPathSelect', '选择')}
+                      </button>
+                      <button
+                        className="qs-btn"
+                        onClick={() => saveConfig({ codex_specified_app_path: '' })}
+                        title={t('settings.general.codexPathReset', '恢复默认')}
+                      >
+                        <RefreshCw size={12} />
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -3101,227 +2804,8 @@ function StandardQuickSettingsPopover({
                     </label>
                   </div>
                 </div>
-
-                <div className="qs-row">
-                  <div className="qs-row-label">
-                    <Zap size={15} />
-                    <span>{t('codex.list.showCodeReviewQuota', '显示 Code Review 配额')}</span>
-                  </div>
-                  <div className="qs-row-control">
-                    <label className="qs-switch">
-                      <input
-                        type="checkbox"
-                        checked={codexShowCodeReviewQuota}
-                        onChange={(e) => handleCodexCodeReviewQuotaToggle(e.target.checked)}
-                      />
-                      <span className="qs-switch-slider"></span>
-                    </label>
-                  </div>
-                </div>
-
-                <div className="qs-row">
-                  <div className="qs-row-label">
-                    <Zap size={15} />
-                    <span>{t('codex.list.showAdditionalQuota', '显示模型专属配额')}</span>
-                  </div>
-                  <div className="qs-row-control">
-                    <label className="qs-switch">
-                      <input
-                        type="checkbox"
-                        checked={codexShowAdditionalQuota}
-                        onChange={(e) => handleCodexAdditionalQuotaToggle(e.target.checked)}
-                      />
-                      <span className="qs-switch-slider"></span>
-                    </label>
-                  </div>
-                </div>
-
-                <div className="qs-row">
-                  <div className="qs-row-label">
-                    <Zap size={15} />
-                    <span>{t('codex.list.planBadgeStyle', '套餐徽章样式')}</span>
-                  </div>
-                  <div className="qs-row-control">
-                    <SingleSelectDropdown
-                      className="qs-dropdown"
-                      value={codexPlanBadgeStyle}
-                      ariaLabel={t('codex.list.planBadgeStyle', '套餐徽章样式')}
-                      options={[
-                        { value: 'default', label: t('codex.list.planBadgeStyleDefault', '默认') },
-                        { value: 'outline', label: t('codex.list.planBadgeStyleOutline', '描边') },
-                        { value: 'soft', label: t('codex.list.planBadgeStyleSoft', '柔和') },
-                        { value: 'mono', label: t('codex.list.planBadgeStyleMono', '单色') },
-                      ]}
-                      onChange={(value) => handleCodexPlanBadgeStyleChange(value as CodexPlanBadgeStyle)}
-                    />
-                  </div>
-                </div>
-
-                <div
-                  className="qs-field-group"
-                  style={{ marginTop: 6, paddingTop: 8, borderTop: '1px solid var(--border-light)' }}
-                >
-                  <div className="qs-row">
-                    <div className="qs-row-label">
-                      <Zap size={15} />
-                      <span>{t('quickSettings.autoSwitch.enable', '启用自动切号')}</span>
-                    </div>
-                    <div className="qs-row-control">
-                      <label className="qs-switch">
-                        <input
-                          type="checkbox"
-                          checked={config.codex_auto_switch_enabled}
-                          onChange={(e) => saveConfig({ codex_auto_switch_enabled: e.target.checked })}
-                        />
-                        <span className="qs-switch-slider"></span>
-                      </label>
-                    </div>
-                  </div>
-
-                  {config.codex_auto_switch_enabled && (
-                    <div className="qs-field-group" style={{ animation: 'qsFadeUp 0.2s ease both' }}>
-                      <div className="qs-row">
-                        <div className="qs-row-label">
-                          <span>
-                            {t('codex.thresholds.shortCycle')} {t('quickSettings.autoSwitch.threshold', '切号阈值')}
-                          </span>
-                        </div>
-                        <div className="qs-row-control">
-                          <div className="qs-inline-input">
-                            <input
-                              type="number"
-                              min={0}
-                              max={100}
-                              className="qs-select qs-select--input-mode qs-select--with-unit"
-                              value={codexAutoSwitchPrimaryCustomThreshold}
-                              placeholder={t('quickSettings.inputPercent', '输入百分比')}
-                              onChange={(e) =>
-                                handleCodexWindowThresholdInputChange(
-                                  e.target.value,
-                                  setCodexAutoSwitchPrimaryCustomThreshold,
-                                )
-                              }
-                              onBlur={() =>
-                                handleCodexWindowCustomThresholdApply(
-                                  codexAutoSwitchPrimaryCustomThreshold,
-                                  setCodexAutoSwitchPrimaryCustomThreshold,
-                                  'codex_auto_switch_primary_threshold',
-                                  codexAutoSwitchPrimaryThresholdValue,
-                                )
-                              }
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleCodexWindowCustomThresholdApply(
-                                    codexAutoSwitchPrimaryCustomThreshold,
-                                    setCodexAutoSwitchPrimaryCustomThreshold,
-                                    'codex_auto_switch_primary_threshold',
-                                    codexAutoSwitchPrimaryThresholdValue,
-                                  );
-                                }
-                              }}
-                            />
-                            <span className="qs-input-unit">%</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="qs-hint" style={{ marginTop: 0, marginBottom: 4 }}>
-                        {t('quickSettings.codexWindow.orDivider')}
-                      </div>
-
-                      <div className="qs-row">
-                        <div className="qs-row-label">
-                          <span>
-                            {t('codex.thresholds.weekly')} {t('quickSettings.autoSwitch.threshold', '切号阈值')}
-                          </span>
-                        </div>
-                        <div className="qs-row-control">
-                          <div className="qs-inline-input">
-                            <input
-                              type="number"
-                              min={0}
-                              max={100}
-                              className="qs-select qs-select--input-mode qs-select--with-unit"
-                              value={codexAutoSwitchSecondaryCustomThreshold}
-                              placeholder={t('quickSettings.inputPercent', '输入百分比')}
-                              onChange={(e) =>
-                                handleCodexWindowThresholdInputChange(
-                                  e.target.value,
-                                  setCodexAutoSwitchSecondaryCustomThreshold,
-                                )
-                              }
-                              onBlur={() =>
-                                handleCodexWindowCustomThresholdApply(
-                                  codexAutoSwitchSecondaryCustomThreshold,
-                                  setCodexAutoSwitchSecondaryCustomThreshold,
-                                  'codex_auto_switch_secondary_threshold',
-                                  codexAutoSwitchSecondaryThresholdValue,
-                                )
-                              }
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleCodexWindowCustomThresholdApply(
-                                    codexAutoSwitchSecondaryCustomThreshold,
-                                    setCodexAutoSwitchSecondaryCustomThreshold,
-                                    'codex_auto_switch_secondary_threshold',
-                                    codexAutoSwitchSecondaryThresholdValue,
-                                  );
-                                }
-                              }}
-                            />
-                            <span className="qs-input-unit">%</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="qs-row qs-row--top">
-                        <div className="qs-row-label">
-                          <span>{t('settings.general.codexAutoSwitchAccountScope', 'Codex 自动切号账号范围')}</span>
-                        </div>
-                        <div className="qs-row-control qs-row-control--fill">
-                          <AutoSwitchAccountScopeSelector
-                            mode={codexAutoSwitchAccountScopeMode}
-                            onModeChange={(mode) => {
-                              // all_accounts ignores selected IDs at runtime; clear
-                              // the list so config does not keep a stale subset.
-                              if (mode === AUTO_SWITCH_SCOPE_ALL_ACCOUNTS) {
-                                saveConfig({
-                                  codex_auto_switch_account_scope_mode: mode,
-                                  codex_auto_switch_selected_account_ids: [],
-                                });
-                                return;
-                              }
-                              saveConfig({ codex_auto_switch_account_scope_mode: mode });
-                            }}
-                            selectedAccountIds={codexAutoSwitchSelectedAccountIds}
-                            onSelectedAccountIdsChange={(ids) =>
-                              saveConfig({ codex_auto_switch_selected_account_ids: ids })
-                            }
-                            accounts={codexScopeAccounts}
-                            groups={codexScopeGroups}
-                            useDialog
-                          />
-                        </div>
-                      </div>
-
-                      <div className="qs-hint">
-                        <div>
-                          {t('codex.thresholds.windowHint')}
-                        </div>
-	                        <div>
-                          {t('codex.thresholds.rule', {
-                            shortCycle: codexAutoSwitchPrimaryThresholdValue,
-                            weekly: codexAutoSwitchSecondaryThresholdValue,
-                          })}
-	                        </div>
-		                </div>
-	                    </div>
-		                )}
-	              </div>
-	            </div>
-	          )}
+              </div>
+            )}
 
             {/* ─── GitHub Copilot: opencode sync ─── */}
             {type === 'github_copilot' && (
@@ -3568,15 +3052,15 @@ function StandardQuickSettingsPopover({
                                   value={value}
                                   placeholder={t('quickSettings.inputPercent', '输入百分比')}
                                   onChange={(e) =>
-                                    handleCodexWindowThresholdInputChange(e.target.value, setValue)
+                                    handleWindowThresholdInputChange(e.target.value, setValue)
                                   }
                                   onBlur={() =>
-                                    handleCodexWindowCustomThresholdApply(value, setValue, key, fallback)
+                                    handleWindowCustomThresholdApply(value, setValue, key, fallback)
                                   }
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') {
                                       e.preventDefault();
-                                      handleCodexWindowCustomThresholdApply(value, setValue, key, fallback);
+                                      handleWindowCustomThresholdApply(value, setValue, key, fallback);
                                     }
                                   }}
                                 />
@@ -3799,24 +3283,13 @@ function StandardQuickSettingsPopover({
                 </div>
               </div>
             )}
-            {type !== 'antigravity' && type !== 'zcode' && type !== 't3code' && type !== 'orca' && type !== 'workbuddy_ai' && (
+            {type !== 'codex' && type !== 'antigravity' && type !== 'zcode' && type !== 't3code' && type !== 'orca' && type !== 'workbuddy_ai' && (
               <div className="qs-section qs-section--highlight">
                 <div className="qs-section-header">
                   <Zap size={15} />
                   <span>{t('quickSettings.quotaAlert.enable', '超额预警')}</span>
                 </div>
                 {renderQuotaAlertControls()}
-              </div>
-            )}
-
-            {type === 'codex' && (
-              <div className="qs-section">
-                <div className="qs-section-header">
-                  <Settings size={15} />
-                  <span>{t('codex.quotaHistory.title')}</span>
-                </div>
-                <CodexQuotaRecoverySettings variant="quick-settings" />
-                <CodexQuotaHistorySettings variant="quick-settings" />
               </div>
             )}
 
@@ -3865,7 +3338,7 @@ function StandardQuickSettingsPopover({
                 </div>
               </div>
             )}
-            {isMacOS && (
+            {isMacOS && type !== 'codex' && (
               <MenuBarLeftClickSetting
                 variant="quick-settings"
                 opensMainWindow={config.menu_bar_left_click_opens_main_window ?? false}

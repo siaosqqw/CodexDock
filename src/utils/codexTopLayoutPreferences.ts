@@ -1,5 +1,5 @@
 import { readDurableUiSetting, saveDurableUiSetting } from './durableUiSettings';
-import type { CodexTab } from '../components/CodexOverviewTabsHeader';
+import type { PlatformOverviewTab as CodexTab } from '../components/platform/PlatformOverviewTabsHeader';
 
 export type CodexTopTabPlacement = 'top' | 'more';
 

@@ -1823,7 +1823,9 @@ fn collect_codex_windows_resource_process_pids() -> Vec<u32> {
 
 #[cfg(target_os = "windows")]
 fn resolve_codex_windows_target_and_fallback(codex_home: Option<&str>) -> Option<(String, bool)> {
-    match codex_home {
+    let default_home = crate::modules::codex_account::get_codex_home();
+    let default = normalize_path_for_compare(&default_home.to_string_lossy());
+    match codex_home.filter(|home| normalize_path_for_compare(home) != default) {
         Some(home) => build_user_data_dir_match_target(
             get_managed_codex_windows_app_user_data_dir(home).as_deref(),
             get_default_codex_windows_app_user_data_dir(),
@@ -2195,42 +2197,10 @@ pub fn resolve_codex_pid_from_entries(
     codex_home: Option<&str>,
     entries: &[(u32, Option<String>)],
 ) -> Option<u32> {
-    let target = codex_home
-        .map(|value| normalize_path_for_compare(value))
-        .filter(|value| !value.is_empty());
-    // launchd can pass the standard home to the official macOS app. A
-    // nonstandard home still belongs to a separately managed instance.
-    #[cfg(target_os = "macos")]
-    let standard_home = if target.is_none() {
-        dirs::home_dir()
-            .map(|home| normalize_path_for_compare(&home.join(".codex").to_string_lossy()))
-    } else {
-        None
-    };
-    #[cfg(target_os = "linux")]
-    let standard_home: Option<String> = None;
-
-    let mut matches = Vec::new();
-    for (pid, home) in entries {
-        match (&target, home.as_ref()) {
-            (Some(target_home), Some(home)) => {
-                let normalized = normalize_path_for_compare(home);
-                if !normalized.is_empty() && &normalized == target_home {
-                    matches.push(*pid);
-                }
-            }
-            (None, None) => {
-                matches.push(*pid);
-            }
-            (None, Some(home)) => {
-                let normalized = normalize_path_for_compare(home);
-                if normalized.is_empty() || standard_home.as_deref() == Some(normalized.as_str()) {
-                    matches.push(*pid);
-                }
-            }
-            _ => {}
-        }
-    }
+    // Collectors resolve an unprofiled official desktop to the default home.
+    let default_home = crate::modules::codex_account::get_codex_home();
+    let target = normalize_path_for_compare(codex_home.unwrap_or(default_home.to_str()?));
+    let mut matches = codex_unix_matching_pids(&HashSet::from([target.clone()]), entries);
 
     // `ps`/`pgrep` may briefly retain zombie entries after a GUI child exits. Never
     // resolve those stale PIDs back into an instance's running state.
@@ -2244,10 +2214,7 @@ pub fn resolve_codex_pid_from_entries(
             crate::modules::logger::log_warn(&format!(
                 "[Codex Resolve] 忽略不匹配的 last_pid={}，target={}，matched_pids={}",
                 pid,
-                target
-                    .as_deref()
-                    .map(|value| summarize_text_for_process_log(value, 96))
-                    .unwrap_or_else(|| "-".to_string()),
+                summarize_text_for_process_log(&target, 96),
                 summarize_pid_list_for_log(&matches)
             ));
         }

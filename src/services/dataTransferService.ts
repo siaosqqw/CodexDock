@@ -19,6 +19,7 @@ import {
   buildAccountTransferBundle,
   importAllAccountsFromTransferJson,
   importAccountTransferPlatform,
+  parseAccountTransferBundle,
 } from './accountTransferService';
 import { ALL_PLATFORM_IDS, isAccountPlatform, isPlatformAvailable, PlatformId } from '../types/platform';
 import * as claudeService from './claudeService';
@@ -41,6 +42,10 @@ import {
   CodexModelProvider,
   invalidateCodexModelProviderCache,
   listCodexModelProviders,
+  providerBackupSettings,
+  checkCodexProviderBackupTargets,
+  normalizeCodexModelProviderBaseUrl,
+  restoreCodexModelProvidersFromBackup,
 } from './codexModelProviderService';
 import {
   getCodexWakeupCliStatus,
@@ -237,6 +242,7 @@ export interface DataTransferAccountRef {
 }
 
 export interface DataTransferSelection {
+  accountPlatform?: PlatformId;
   includeAccounts: boolean;
   includeConfig: boolean;
 }
@@ -279,13 +285,14 @@ export interface DataTransferBundle {
     config: boolean;
   };
   accounts?: AccountTransferBundle;
-  config?: DataTransferConfigBundle;
+  config?: DataTransferConfigBundle | CodexDockConfigBundle;
 }
 
 export interface DataTransferConfigImportResult {
   applied: boolean;
   unresolved_account_ref_count: number;
   disabled_task_count: number;
+  skipped_deleted_provider_count?: number;
   needs_restart: boolean;
 }
 
@@ -300,6 +307,7 @@ export interface DataTransferImportResult {
 
 export interface DataTransferImportOptions extends DataTransferSelection {
   onAccountProgress?: (progress: AccountTransferImportProgress) => void;
+  beforeConfigRestore?: () => Promise<void>;
 }
 
 interface AccountRegistry {
@@ -394,6 +402,9 @@ function exportLegacyLayoutSetting(key: LegacyLayoutSetting): unknown {
 }
 
 function ensureSelection(selection: DataTransferSelection): void {
+  if (selection.accountPlatform && selection.accountPlatform !== 'codex' && selection.includeConfig) {
+    throw new Error('单平台账号备份不包含全局配置');
+  }
   if (!selection.includeAccounts && !selection.includeConfig) {
     throw new Error('transfer_selection_required');
   }
@@ -630,6 +641,15 @@ function resolveAccountRef(
 ): string | null {
   if (!ref) return null;
   const candidates = registry.byPlatform[ref.platform] ?? [];
+  if (ref.platform === 'codex') {
+    // A shared email or endpoint alone must never rebind a missing team account.
+    const matches = candidates.filter(account => {
+      const candidate = buildAccountRef('codex', account);
+      return candidate && CODEX_SORT_IDENTITY_FIELDS.every(key =>
+        !normalizeString(ref[key]) || stringEquals(ref[key], candidate[key]));
+    });
+    return matches.length === 1 ? matches[0].id : null;
+  }
   let bestScore = 0;
   let bestId: string | null = null;
   let tied = false;
@@ -981,9 +1001,9 @@ function exportCodexWakeupState(
     enabled: state.enabled,
     model_presets: state.model_presets,
     runtime,
-    tasks: state.tasks.map((task) => ({
+    tasks: state.tasks.map(({ account_ids, ...task }) => ({
       ...task,
-      account_refs: mapAccountIdsToRefs('codex', task.account_ids, registry),
+      account_refs: mapAccountIdsToRefs('codex', account_ids, registry),
     })),
   };
 }
@@ -1449,7 +1469,129 @@ async function importLegacyAccountJson(
   };
 }
 
+// Only these portable Codex settings belong in a Dock backup. A legacy full
+// export must not replace global preferences, instance paths or executable paths.
+interface CodexDockConfigBundle {
+  scope: 'codexdock-v1';
+  codex_account_groups: ExportedCodexAccountGroup[];
+  codex_model_providers: CodexModelProvider[];
+  codex_wakeup: ExportedCodexWakeupState;
+  codex_top_layout: CodexTopLayoutPreference;
+  codex_account_sort: ExportedCodexAccountSort;
+  codex_refresh_minutes: number;
+}
+
+async function loadCodexRegistry() {
+  const accounts = await invoke<TransferAccountRecord[]>('list_codex_accounts');
+  return buildAccountRegistry([['codex', accounts]]);
+}
+
+async function exportCodexDockConfig(withAccounts: boolean): Promise<CodexDockConfigBundle> {
+  const [registry, groups, providers, wakeup] = await Promise.all([
+    loadCodexRegistry(), getCodexAccountGroups(true), listCodexModelProviders(), getCodexWakeupState(),
+    hydrateDurableUiSettings(), hydrateUserMemory(),
+  ]);
+  return {
+    scope: 'codexdock-v1',
+    codex_account_groups: exportCodexAccountGroups(groups, registry),
+    codex_model_providers: withAccounts ? providers : providers.map(providerBackupSettings),
+    codex_wakeup: exportCodexWakeupState(wakeup, registry, {}),
+    codex_top_layout: loadCodexTopLayoutPreference(),
+    codex_account_sort: {
+      active: readCodexCustomSortActive(),
+      account_refs: mapAccountIdsToRefs('codex', mergeIdLists(
+        readCodexCustomSortOrder(), registry.byPlatform.codex.map(account => account.id),
+      ), registry).filter(ref => CODEX_SORT_IDENTITY_FIELDS.some(key => normalizeString(ref[key]))),
+    },
+    codex_refresh_minutes: loadCurrentAccountRefreshMinutesMap().codex,
+  };
+}
+
+function validateCodexDockConfig(config: CodexDockConfigBundle | DataTransferConfigBundle): CodexDockConfigBundle {
+  if (typeof config !== 'object' || config === null || !('scope' in config) || config.scope !== 'codexdock-v1') {
+    throw new Error('只支持恢复 CodexDock 配置，原版备份请仅导入账号');
+  }
+  const validRefs = (refs: unknown) => Array.isArray(refs) && refs.every(ref =>
+    isRecord(ref) && ref.platform === 'codex' && CODEX_SORT_IDENTITY_FIELDS.some(key => normalizeString(ref[key])));
+  const wakeup = config.codex_wakeup;
+  if (!Array.isArray(config.codex_account_groups) || !config.codex_account_groups.every(group =>
+    group && normalizeString(group.id) && normalizeString(group.name) && validRefs(group.accountRefs))
+    || new Set(config.codex_account_groups.map(group => group.id)).size !== config.codex_account_groups.length
+    || !Array.isArray(config.codex_model_providers) || !config.codex_model_providers.every(provider =>
+      provider && !provider.deletedAt && normalizeString(provider.id) && normalizeString(provider.name)
+        && typeof provider.baseUrl === 'string' && normalizeCodexModelProviderBaseUrl(provider.baseUrl)
+        && Array.isArray(provider.apiKeys) && provider.apiKeys.every(key => key && normalizeString(key.id) && normalizeString(key.apiKey))
+        && new Set(provider.apiKeys.map(key => key.id)).size === provider.apiKeys.length)
+    || new Set(config.codex_model_providers.map(provider => provider.id)).size !== config.codex_model_providers.length
+    || !wakeup || !Array.isArray(wakeup.tasks) || !Array.isArray(wakeup.model_presets)
+    || !wakeup.tasks.every(task => task && normalizeString(task.id) && validRefs(task.account_refs)
+      && task.schedule && normalizeString(task.schedule.kind))
+    || new Set(wakeup.tasks.map(task => task.id)).size !== wakeup.tasks.length
+    || !wakeup.model_presets.every(preset => preset && normalizeString(preset.id) && normalizeString(preset.model))
+    || new Set(wakeup.model_presets.map(preset => preset.id)).size !== wakeup.model_presets.length
+    || !Number.isInteger(config.codex_refresh_minutes) || config.codex_refresh_minutes < 1 || config.codex_refresh_minutes > 999) {
+    throw new Error('CodexDock 配置备份无效，未执行导入');
+  }
+  validateImportedCodexTopLayout(config.codex_top_layout);
+  validateImportedCodexAccountSort(config.codex_account_sort);
+  return config;
+}
+
+async function importCodexDockConfig(config: CodexDockConfigBundle, withAccounts: boolean): Promise<DataTransferConfigImportResult> {
+  const [registry] = await Promise.all([
+    loadCodexRegistry(), hydrateDurableUiSettings(), hydrateUserMemory(),
+  ]);
+  const groups = importCodexAccountGroups(config.codex_account_groups, registry);
+  const wakeup = importCodexWakeupState(config.codex_wakeup, registry);
+  const order = resolveCodexSortOrder(config.codex_account_sort, registry);
+  const skippedDeletions = await restoreCodexModelProvidersFromBackup(config.codex_model_providers, withAccounts);
+  // Apply rules paused, even when the source machine had its scheduler enabled.
+  await saveCodexWakeupState(false, wakeup.state.tasks, wakeup.state.model_presets);
+  await invoke('save_codex_account_groups', { data: JSON.stringify(groups.groups) });
+  invalidateCodexGroupCache();
+  await writeCodexTopLayoutPreference(config.codex_top_layout);
+  await restoreCodexCustomSortOrder(order.ids, config.codex_account_sort.active);
+  await persistCurrentAccountRefreshMinutesMap({ ...loadCurrentAccountRefreshMinutesMap(), codex: config.codex_refresh_minutes });
+  window.dispatchEvent(new Event('config-updated'));
+  return {
+    applied: true,
+    unresolved_account_ref_count: groups.unresolved + wakeup.unresolved + order.unresolved,
+    disabled_task_count: wakeup.disabledTasks,
+    skipped_deleted_provider_count: skippedDeletions,
+    needs_restart: true,
+  };
+}
+
+export function previewCodexBackup(content: string, legacyAccountsOnly = false) {
+  const parsed = parseJsonOrThrow(content, 'invalid_json');
+  const data = isDataTransferBundle(parsed) ? parsed : undefined;
+  if (data && data.version !== DATA_TRANSFER_VERSION) throw new Error('invalid_bundle_version');
+  const accounts = data ? data.accounts : parsed;
+  let accountCount = 0;
+  if (isAccountTransferBundleLike(accounts)) {
+    const payload = parseAccountTransferBundle(JSON.stringify(accounts)).codex;
+    accountCount = Array.isArray(payload.exported_data) ? payload.exported_data.length : payload.account_count;
+  } else if (!data && detectLegacyPlatform(parsed) === 'codex') {
+    accountCount = Array.isArray(parsed) ? parsed.length : 1;
+  }
+  const config = !legacyAccountsOnly && data?.config && isRecord(data.config) && 'scope' in data.config
+    ? validateCodexDockConfig(data.config) : undefined;
+  if (!config && !accountCount) throw new Error('备份中没有可恢复的 Codex 账号或 CodexDock 配置');
+  const credentialProviders = config?.codex_model_providers.filter(provider =>
+    provider.apiKeys.length || provider.customUsage || provider.boundInstanceId || provider.boundOauthAccountId);
+  return {
+    accountCount, credentialProviders: credentialProviders?.length ?? 0,
+    groups: config?.codex_account_groups.length, providers: config?.codex_model_providers.length,
+    tasks: config?.codex_wakeup.tasks.length, skippedConfig: Boolean(data?.config && !config),
+  };
+}
+
 export function getDataTransferFileNameBase(selection: DataTransferSelection): string {
+  if (selection.accountPlatform === 'codex') {
+    return selection.includeConfig
+      ? selection.includeAccounts ? 'codexdock_data' : 'codexdock_config'
+      : 'codexdock_accounts';
+  }
   if (selection.includeAccounts && selection.includeConfig) {
     return 'cockpit_data_backup';
   }
@@ -1475,12 +1617,13 @@ export async function exportDataTransferBundle(
   };
 
   if (selection.includeAccounts) {
-    bundle.accounts = await buildAccountTransferBundle(purpose);
+    bundle.accounts = await buildAccountTransferBundle(purpose, selection.accountPlatform, selection.includeConfig);
   }
 
   if (selection.includeConfig) {
-    const registry = await loadAccountRegistry();
-    bundle.config = await exportConfigBundle(registry);
+    bundle.config = selection.accountPlatform === 'codex'
+      ? await exportCodexDockConfig(selection.includeAccounts)
+      : await exportConfigBundle(await loadAccountRegistry());
   }
 
   return bundle;
@@ -1502,6 +1645,12 @@ export async function importDataTransferJson(
       throw new Error('invalid_bundle_version');
     }
 
+    const dockConfig = options.accountPlatform === 'codex' && options.includeConfig && parsed.config
+      ? validateCodexDockConfig(parsed.config) : undefined;
+    if (dockConfig) {
+      await checkCodexProviderBackupTargets(dockConfig.codex_model_providers);
+      await options.beforeConfigRestore?.();
+    }
     const warnings: DataTransferWarningCode[] = [];
     let accountResult: AccountTransferImportResult | null = null;
     let configResult: DataTransferConfigImportResult | null = null;
@@ -1509,6 +1658,7 @@ export async function importDataTransferJson(
     if (options.includeAccounts) {
       if (parsed.accounts) {
         accountResult = await importAllAccountsFromTransferJson(JSON.stringify(parsed.accounts), {
+          accountPlatform: options.accountPlatform,
           onProgress: options.onAccountProgress,
         });
       } else {
@@ -1517,7 +1667,13 @@ export async function importDataTransferJson(
     }
 
     if (options.includeConfig) {
-      if (parsed.config) {
+      if (dockConfig) {
+        if (accountResult?.platform_failed_count) {
+          const failure = accountResult.details.find(item => item.error);
+          throw new Error(`已导入 ${accountResult.imported_count} 个账号，账号导入不完整，已暂停配置恢复。${failure?.error}`);
+        }
+        configResult = await importCodexDockConfig(dockConfig, options.includeAccounts);
+      } else if (parsed.config && !('scope' in parsed.config)) {
         configResult = await importConfigBundle(parsed.config);
       } else {
         warnings.push('config_section_missing');
@@ -1543,6 +1699,7 @@ export async function importDataTransferJson(
     }
 
     const accountResult = await importAllAccountsFromTransferJson(jsonContent, {
+      accountPlatform: options.accountPlatform,
       onProgress: options.onAccountProgress,
     });
 
@@ -1556,7 +1713,7 @@ export async function importDataTransferJson(
   }
 
   const legacyPlatform = detectLegacyPlatform(parsed);
-  if (!legacyPlatform) {
+  if (!legacyPlatform || (options.accountPlatform && legacyPlatform !== options.accountPlatform)) {
     throw new Error('unsupported_legacy_account_json');
   }
   if (!options.includeAccounts) {

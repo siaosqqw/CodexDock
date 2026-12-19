@@ -10,11 +10,15 @@ static USAGE_WRITER_FAILED: AtomicBool = AtomicBool::new(false);
 static USAGE_IN_FLIGHT: std::sync::LazyLock<Arc<Semaphore>> =
     std::sync::LazyLock::new(|| Arc::new(Semaphore::new(USAGE_WRITER_CAPACITY)));
 
-fn notify_account_window_usage_committed() {
+fn notify_request_logs_committed(has_account_usage: bool) {
+    static ACCOUNT_USAGE: AtomicBool = AtomicBool::new(false);
     static PENDING: AtomicBool = AtomicBool::new(false);
     let Some(app) = crate::get_app_handle().cloned() else {
         return;
     };
+    if has_account_usage {
+        ACCOUNT_USAGE.store(true, Ordering::Release);
+    }
     if PENDING.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -22,8 +26,11 @@ fn notify_account_window_usage_committed() {
         tokio::time::sleep(Duration::from_millis(500)).await;
         // Allow a newer commit to schedule its own notification before emitting.
         PENDING.store(false, Ordering::Release);
-        let _ = app.emit("codex-local-access-usage-committed", ());
-        schedule_monthly_token_alert_check();
+        let _ = app.emit("codex-local-access-request-logs-committed", ());
+        if ACCOUNT_USAGE.swap(false, Ordering::AcqRel) {
+            let _ = app.emit("codex-local-access-usage-committed", ());
+            schedule_monthly_token_alert_check();
+        }
     });
 }
 
@@ -227,7 +234,7 @@ fn run_usage_log_writer(mut receiver: tokio::sync::mpsc::Receiver<UsageLogWrite>
             }
         }
         let budget_expired = AtomicBool::new(false);
-        let result = (|| -> Result<Option<(usize, bool)>, String> {
+        let result = (|| -> Result<Option<(usize, u64)>, String> {
             let Ok(_guard) = local_access_logs_db_write_lock().try_lock() else {
                 return Ok(None);
             };
@@ -246,17 +253,17 @@ fn run_usage_log_writer(mut receiver: tokio::sync::mpsc::Receiver<UsageLogWrite>
                 row_limit,
                 &budget_expired,
             )?;
-            let has_account_usage = batch[..count].iter().any(|write| {
-                write.epoch == epoch
-                    && !write.event.local_rejection
-                    && !write.event.account_id.is_empty()
-            });
-            Ok(Some((count, has_account_usage)))
+            Ok(Some((count, epoch)))
         })();
         match result {
-            Ok(Some((count, has_account_usage))) => {
-                if has_account_usage {
-                    notify_account_window_usage_committed();
+            Ok(Some((count, epoch))) => {
+                // Stale queued rows are discarded on clear. A local rejection
+                // updates the log but must not trigger account usage alerts.
+                let mut committed = batch[..count].iter().filter(|write| write.epoch == epoch).peekable();
+                if committed.peek().is_some() {
+                    notify_request_logs_committed(committed.any(|write| {
+                        !write.event.local_rejection && !write.event.account_id.is_empty()
+                    }));
                 }
                 if USAGE_WRITER_FAILED.swap(false, Ordering::AcqRel) {
                     logger::log_codex_api_info("请求日志写入已恢复");

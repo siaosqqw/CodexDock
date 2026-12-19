@@ -168,6 +168,7 @@ impl Host for CooldownHost {
                 websocket_endpoint: None,
                 default_service_tier: None,
                 permit: None,
+                overload: None,
             })
         })
     }

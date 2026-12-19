@@ -152,7 +152,7 @@ impl IdentityStore {
         };
         let Some(input) = generation
             .input
-            .as_ref()
+            .as_deref()
             .or_else(|| replay?.get("input")?.as_array())
         else {
             return Ok(());
@@ -186,7 +186,7 @@ impl IdentityStore {
         {
             return Ok(());
         }
-        let parameters = generation.parameters.clone().or_else(|| {
+        let parameters = generation.parameters.as_deref().cloned().or_else(|| {
             replay.map(|body| {
                 Value::Object(
                     [

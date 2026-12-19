@@ -2,16 +2,15 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 fn main() {
-    #[cfg(windows)]
-    if let Some(code) = antigravity_cockpit_tools_lib::try_run_antigravity_background_worker() {
-        std::process::exit(code);
-    }
-    #[cfg(target_os = "windows")]
-    if let Some(code) = antigravity_cockpit_tools_lib::try_record_antigravity_ssh_host_key_proof() {
-        std::process::exit(code);
-    }
-    if let Some(code) = antigravity_cockpit_tools_lib::try_run_codebuddy_cli() {
-        std::process::exit(code);
+    // Resolve inherited Codex profile variables together in data_paths.
+    for key in [
+        "CODEX_SQLITE_HOME",
+        "COCKPIT_TOOLS_DATA_DIR",
+        "COCKPIT_TOOLS_PROFILE",
+        "COCKPIT_TOOLS_TEST_DATA_DIR",
+        "COCKPIT_TEST_DATA_DIR",
+    ] {
+        std::env::remove_var(key);
     }
     #[cfg(target_os = "windows")]
     if let Some(code) = antigravity_cockpit_tools_lib::try_run_codex_package_launcher() {

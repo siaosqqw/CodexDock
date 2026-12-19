@@ -1,7 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { TFunction } from 'i18next';
-import { type DataTransferSelection, exportDataTransferBundle } from './dataTransferService';
-import { ALL_PLATFORM_IDS, PlatformId } from '../types/platform';
+import {
+  type DataTransferSelection, type DataTransferImportOptions, exportDataTransferBundle, importDataTransferJson,
+} from './dataTransferService';
+import type { PlatformId } from '../types/platform';
 import type { CodexAccount } from '../types/codex';
 import { getWebdavSyncSettings, uploadAutoBackupToWebdav } from './webdavSyncService';
 
@@ -146,13 +148,11 @@ function formatTimestampForFileName(date: Date): string {
 }
 
 export function autoBackupModeToSelection(mode: AutoBackupMode): DataTransferSelection {
-  if (mode === 'accounts') {
-    return { includeAccounts: true, includeConfig: false };
-  }
-  if (mode === 'config') {
-    return { includeAccounts: false, includeConfig: true };
-  }
-  return { includeAccounts: true, includeConfig: true };
+  return {
+    accountPlatform: 'codex',
+    includeAccounts: mode !== 'config',
+    includeConfig: mode !== 'accounts',
+  };
 }
 
 export function selectionToAutoBackupMode(selection: DataTransferSelection): AutoBackupMode {
@@ -165,31 +165,27 @@ export function selectionToAutoBackupMode(selection: DataTransferSelection): Aut
   return 'config';
 }
 
+export const CODEX_ACCOUNT_SELECTION = autoBackupModeToSelection('accounts');
+
 export function getSelectionFromAutoBackupSettings(
   settings: Pick<AutoBackupSettings, 'include_accounts' | 'include_config'>,
 ): DataTransferSelection {
-  if (settings.include_accounts && settings.include_config) {
-    return autoBackupModeToSelection('full');
-  }
-  if (settings.include_accounts) {
-    return autoBackupModeToSelection('accounts');
-  }
-  if (settings.include_config) {
-    return autoBackupModeToSelection('config');
-  }
-  return autoBackupModeToSelection('full');
+  return {
+    accountPlatform: 'codex',
+    includeAccounts: settings.include_accounts,
+    includeConfig: settings.include_config,
+  };
 }
 
 function buildManagedBackupFileName(
   selection: DataTransferSelection,
   trigger: AutoBackupTrigger,
   date: Date,
-  savedMfaPending: boolean,
   refreshId?: string,
 ): string {
   const mode = selectionToAutoBackupMode(selection);
   const refresh = refreshId ? `_token-refresh-${refreshId}` : '';
-  return `cockpit_${trigger}_backup_${mode}_${formatTimestampForFileName(date)}${refresh}${savedMfaPending ? '_mfa-pending' : ''}.json`;
+  return `codexdock_${trigger}_backup_${mode}_${formatTimestampForFileName(date)}${refresh}.json`;
 }
 
 function normalizeDate(value: string | null | undefined): Date | null {
@@ -365,27 +361,11 @@ export function extractAutoBackupPlatformJson(jsonContent: string, platform: Pla
 export function normalizeAutoBackupPlatforms(
   platforms: AutoBackupPlatformEntry[] | undefined,
 ): AutoBackupPlatformEntry[] {
-  const countByPlatform = new Map<PlatformId, number>();
-  for (const item of platforms ?? []) {
-    if (!ALL_PLATFORM_IDS.includes(item.platform)) continue;
-    const count = Number.isFinite(item.account_count)
-      ? Math.max(0, Math.floor(item.account_count))
-      : 0;
-    if (count <= 0) continue;
-    countByPlatform.set(item.platform, (countByPlatform.get(item.platform) ?? 0) + count);
-  }
-  return ALL_PLATFORM_IDS
-    .filter((platform) => countByPlatform.has(platform))
-    .map((platform) => ({
-      platform,
-      account_count: countByPlatform.get(platform) ?? 0,
-    }));
+  return (platforms ?? []).filter(item => item.platform === 'codex' && item.account_count > 0);
 }
 
 export function isAutoBackupDue(settings: AutoBackupSettings, now = new Date()): boolean {
-  if (!settings.enabled) return false;
-  const selection = getSelectionFromAutoBackupSettings(settings);
-  if (!hasSelection(selection)) return false;
+  if (!settings.enabled || !(settings.include_accounts || settings.include_config)) return false;
   const lastBackupAt = normalizeDate(settings.last_backup_at);
   if (!lastBackupAt) return true;
   return now.getTime() - lastBackupAt.getTime() >= AUTO_BACKUP_INTERVAL_MS;
@@ -417,9 +397,8 @@ export async function createManagedBackup(params: {
     });
     if (!containsFreshToken) throw new Error('codex_backup_missing_refreshed_token');
   }
-  const savedMfaPending = params.selection.includeConfig && bundle.config?.verification_records === undefined;
   const fileName = buildManagedBackupFileName(
-    params.selection, params.trigger, executedAt, savedMfaPending, fresh ? crypto.randomUUID() : undefined,
+    params.selection, params.trigger, executedAt, fresh ? crypto.randomUUID() : undefined,
   );
   const path = await invoke<string>('write_auto_backup_file', {
     fileName,
@@ -448,7 +427,7 @@ export async function createManagedBackup(params: {
   };
 }
 
-// Every refresh backup exports all platforms. Keep at most one running export
+// Keep at most one running export
 // and one waiting snapshot per account. A failed write still reaches its caller.
 let refreshExport = Promise.resolve();
 const waitingRefreshes = new Map<string, {
@@ -479,7 +458,7 @@ async function saveRefreshedAccountBackup(account: CodexAccount): Promise<Manage
   if (!settings.enabled || !settings.include_accounts) return null;
   return createManagedBackup({
     trigger: 'auto',
-    selection: getSelectionFromAutoBackupSettings(settings),
+    selection: CODEX_ACCOUNT_SELECTION,
     retentionDays: settings.retention_days,
     markAsLastRun: false,
     refreshedCodexAccount: account,
@@ -488,27 +467,48 @@ async function saveRefreshedAccountBackup(account: CodexAccount): Promise<Manage
 
 export async function runAutoBackupCycle(): Promise<ManagedBackupResult | null> {
   const settings = await getAutoBackupSettings();
-  const selection = getSelectionFromAutoBackupSettings(settings);
-
-  if (!settings.enabled || !hasSelection(selection) || !isAutoBackupDue(settings)) {
+  if (!isAutoBackupDue(settings)) {
     return null;
   }
 
   const result = await createManagedBackup({
     trigger: 'auto',
-    selection,
+    selection: getSelectionFromAutoBackupSettings(settings),
     retentionDays: settings.retention_days,
     markAsLastRun: true,
   });
 
   try {
     const webdavSettings = await getWebdavSyncSettings();
-    if (webdavSettings.enabled && webdavSettings.username.trim() && webdavSettings.has_password) {
-      await uploadAutoBackupToWebdav(result.file_name);
-    }
+    if (webdavSettings.enabled) await uploadAutoBackupToWebdav(result.file_name);
   } catch (error) {
-    console.warn('[WebDAV] Auto backup upload failed', error);
+    throw new Error(`本地已保存 ${result.file_name}。WebDAV 同步未完成，请在「定期备份」的文件列表中补传。
+${String(error)}`);
   }
 
   return result;
+}
+
+// A restore touches multiple independent stores. Save a private local recovery
+// point first, without uploading it or postponing the scheduled daily backup.
+export async function restoreCodexBackup(content: string, options: DataTransferImportOptions) {
+  if (!options.includeConfig) return importDataTransferJson(content, options);
+  let checkpoint: ManagedBackupResult | undefined;
+  try {
+    return await importDataTransferJson(content, {
+      ...options,
+      beforeConfigRestore: async () => {
+        const settings = await getAutoBackupSettings();
+        checkpoint = await createManagedBackup({
+          trigger: 'manual',
+          selection: options,
+          retentionDays: settings.retention_days,
+          markAsLastRun: false,
+        });
+      },
+    });
+  } catch (error) {
+    if (!checkpoint) throw error;
+    throw new Error(`恢复未完成，部分数据可能已写入。恢复前的本地备份为 ${checkpoint.file_name}。\n${String(error)}`);
+  }
 }

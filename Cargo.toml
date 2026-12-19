@@ -58,7 +58,7 @@ tao = { path = "vendor/tao" }
 [profile.dev]
 debug = "line-tables-only"
 
-[profile.dev.package.cockpit-tools]
+[profile.dev.package.codex-desk]
 # Keep macOS rebuilds from retaining a fresh set of .rcgu.o files (rust-lang/rust#161824).
 split-debuginfo = "packed"
 

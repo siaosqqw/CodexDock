@@ -75,13 +75,9 @@ export function mergeCodexBatchImportDefaultSelection(
 ): string[] {
   const next = new Set(selectedIds);
   for (const item of items) {
-    if (
-      item.defaultSelected &&
-      item.selectable &&
-      (item.status === "ready" || item.status === "existing")
-    ) {
-      next.add(item.itemId);
-    }
+    // A later file can supersede an earlier row in the same preview.
+    if (!item.selectable) next.delete(item.itemId);
+    else if (item.defaultSelected && item.status === "ready") next.add(item.itemId);
   }
   return Array.from(next);
 }

@@ -37,28 +37,6 @@ struct SwitchAccountInput {
     launch_after_switch: bool,
 }
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct T3InstanceInput {
-    /// ID from list_t3code_instances. Defaults to the default T3 Code instance.
-    t3_instance_id: Option<String>,
-    /// Limit the response to one driver when known, for example antigravity.
-    driver: Option<String>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct T3SwitchInput {
-    /// ID from list_t3code_instances. Defaults to the default T3 Code instance.
-    t3_instance_id: Option<String>,
-    /// Exact driver ID from list_t3code_providers.
-    driver: String,
-    /// Existing provider instance ID. Omit to change the driver's default account.
-    provider_instance_id: Option<String>,
-    /// Eligible Cockpit account ID returned by list_t3code_providers for the driver.
-    account_id: String,
-}
-
 #[derive(JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
@@ -111,15 +89,6 @@ struct SwitchResult {
 }
 
 #[derive(JsonSchema)]
-#[serde(rename_all = "snake_case")]
-#[allow(dead_code)]
-enum T3SwitchEffect {
-    ProviderAccountAppliedLive,
-    ProviderBindingSaved,
-    DefaultSelectionQueued,
-}
-
-#[derive(JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
 struct CodexDefaultStatus {
@@ -128,20 +97,6 @@ struct CodexDefaultStatus {
     bound_account_id: Option<String>,
     running: bool,
     launch_mode: String,
-}
-
-#[derive(JsonSchema)]
-#[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
-struct T3SwitchResult {
-    t3_instance_id: String,
-    driver: String,
-    provider_instance_id: String,
-    account_id: String,
-    effect: T3SwitchEffect,
-    applied_live: bool,
-    restart_required: bool,
-    running: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -180,7 +135,7 @@ impl CockpitMcp {
     }
 
     #[tool(
-        description = "List the local Cockpit CLI's supported platform and target IDs.",
+        description = "List the local CodexDock CLI's supported platform and target IDs.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_platforms(&self) -> CallToolResult {
@@ -191,7 +146,7 @@ impl CockpitMcp {
     }
 
     #[tool(
-        description = "List a platform's saved Cockpit accounts with IDs, display information, original plans, and tags.",
+        description = "List a platform's saved CodexDock accounts with IDs, display information, original plans, and tags.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_accounts(&self, Parameters(input): Parameters<PlatformInput>) -> CallToolResult {
@@ -264,56 +219,6 @@ impl CockpitMcp {
     }
 
     #[tool(
-        description = "List T3 Code desktop instances, their IDs and running status. Use the returned ID to target a named instance.",
-        annotations(read_only_hint = true, open_world_hint = false)
-    )]
-    async fn list_t3code_instances(&self) -> CallToolResult {
-        tool_result(
-            automation::call(Operation::T3CodeInstances).await,
-            Some("instances"),
-        )
-    }
-
-    #[tool(
-        description = "List providers, current bindings and eligible Cockpit accounts with cached quota windows inside the chosen T3 Code instance. The default T3 Code instance is used when no ID is provided.",
-        annotations(read_only_hint = true, open_world_hint = false)
-    )]
-    async fn list_t3code_providers(
-        &self,
-        Parameters(input): Parameters<T3InstanceInput>,
-    ) -> CallToolResult {
-        tool_result(
-            automation::call(Operation::T3CodeProviders {
-                t3_instance_id: input.t3_instance_id,
-                driver: input.driver,
-            })
-            .await,
-            None,
-        )
-    }
-
-    #[tool(
-        description = "Change a provider account inside T3 Code. Omit providerInstanceId to set the driver's default account. An account already bound to a parallel provider can be queued for promotion. Return whether the binding applied live, was saved, or was queued.",
-        output_schema = schema_for_output::<T3SwitchResult>(),
-        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false)
-    )]
-    async fn switch_t3code_provider_account(
-        &self,
-        Parameters(input): Parameters<T3SwitchInput>,
-    ) -> CallToolResult {
-        tool_result(
-            automation::call(Operation::T3CodeSwitchProvider {
-                t3_instance_id: input.t3_instance_id,
-                driver: input.driver,
-                provider_instance_id: input.provider_instance_id,
-                account_id: input.account_id,
-            })
-            .await,
-            None,
-        )
-    }
-
-    #[tool(
         description = "List configured Codex API Service members, including member and source account IDs, access mode, and pause state.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -363,7 +268,7 @@ impl CockpitMcp {
 impl ServerHandler for CockpitMcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
-            Implementation::new("cockpit-tools", env!("COCKPIT_CLI_VERSION")),
+            Implementation::new("codex-desk", env!("COCKPIT_CLI_VERSION")),
         )
     }
 }

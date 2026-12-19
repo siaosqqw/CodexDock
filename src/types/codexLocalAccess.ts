@@ -57,6 +57,7 @@ export type CodexLocalAccessRoutingStrategy =
   | "plan_low_first"
   | "expiry_soon_first"
   | "five_hour_reset_soon_first"
+  | "weekly_reset_soon_first"
   | "custom";
 
 export interface CodexLocalAccessCustomRoutingRule {
@@ -133,6 +134,7 @@ export interface CodexLocalAccessApiKey {
   label: string;
   key: string;
   providerGateway?: unknown | null;
+  modelRouting?: { routes: Array<{ providerAccountId: string; namespace?: string }> } | null;
   inheritAccountPool?: boolean;
   accountPoolId?: string;
   accountIds?: string[];
@@ -252,6 +254,9 @@ export interface CodexLocalAccessCollection {
   accountIds: string[];
   /** Paused service members retain their scopes and scheduling preferences. */
   pausedAccountIds?: string[];
+  manualPausedAccountIds?: string[];
+  chatgptPlanServiceRevision: number;
+  accountPoolRevision: number;
   /** Display-only ownership; it never grants access to a credential. */
   officialAccountSourceIds?: Record<string, string>;
   /** Active official credential per original service member; never a member ID. */
@@ -408,9 +413,22 @@ export interface CodexLocalAccessUsageEvent {
   httpStatus?: number | null;
   errorCategory: string;
   errorMessage: string;
+  failurePhase?: string | null;
   latencyMs: number;
   /** Time to the first upstream response fragment; absent on older records. */
   firstResponseMs?: number | null;
+  /** Extra upstream dispatches on this page, absent for missing or incomplete diagnostics. */
+  upstreamRetryCount?: number;
+  /** Derived from complete attempts or a verified resend chain on this log page. */
+  recovery?: 'retried' | 'switched' | 'resent';
+  /** Recorded by the native gateway for streamed Responses. Upstream attempts can use other protocols. */
+  responseTiming?: {
+    stream: 'websocket' | 'sse';
+    initialLocalPrepareMs: number | null;
+    firstUpstreamResponseMs: number | null;
+    firstTextMs: number | null;
+    maxTextGapMs?: number | null;
+  } | null;
   /** Observed streaming window for this successful upstream attempt; never inferred for older logs. */
   outputGenerationMs?: number | null;
   /** Unicode scalar count of submitted message and instruction text. */
@@ -492,7 +510,32 @@ export interface CodexRequestReasoning {
   configurationEffort?: string | null;
 }
 
+export interface CodexRouteAvailability {
+  eligible: number;
+  quota: number;
+  overloaded: number;
+  unauthorized: number;
+  paused: number;
+  cooling: number;
+  attempted: number;
+  available: number;
+  retryAtMs?: number;
+}
+
+export type CodexAttemptWorkload = 'normal' | 'long' | 'reasoning' | 'long_reasoning';
+
 export interface CodexLocalAccessRequestAttempt {
+  /** Clock starts at the dispatch of this attempt, not at the beginning of the turn. */
+  firstTextMs?: number;
+  uploadMs?: number | null;
+  upstreamWaitMs?: number | null;
+  continuationSource?: 'durable' | 'socket' | 'original' | 'full_input_requested' | 'missing' | null;
+  checkpointState?: 'durable' | 'socket_only' | 'unavailable' | null;
+  workload?: CodexAttemptWorkload;
+  availability?: CodexRouteAvailability;
+  switchBlockedReason?: string | null;
+  overloadDetected?: boolean;
+  quotaExhausted?: boolean;
   accountQuotaNote?: string;
   clientReasoning?: CodexRequestReasoning | null;
   upstreamReasoning?: CodexRequestReasoning | null;
@@ -568,6 +611,19 @@ export interface CodexLocalAccessRequestPayload {
 }
 
 export interface CodexLocalAccessRequestDetail {
+  resendChain?: {
+    currentIndex: number;
+    entries: Array<{
+      startedAtMs: number;
+      latencyMs: number;
+      firstTextMs?: number | null;
+      success: boolean;
+      canceled: boolean;
+      httpStatus?: number | null;
+      switches?: number | null;
+    }>;
+  };
+  availability?: CodexRouteAvailability;
   requestId: string;
   firstResponseMs?: number | null;
   failurePhase?: string | null;
@@ -581,10 +637,16 @@ export interface CodexLocalAccessRequestDetail {
   attempts: CodexLocalAccessRequestAttempt[];
   payloads: CodexLocalAccessRequestPayload[];
   capturedAtMs: number;
+  /** Older records only have the aggregate truncated flag. */
+  attemptsTruncated?: boolean;
   truncated: boolean;
 }
 
+export type CodexRequestDiagnosticFilter =
+  | 'unresolved' | 'switched_success' | 'switched_failed' | 'not_switched' | 'quota' | 'overload' | 'no_text_failed';
+
 export interface CodexLocalAccessRequestLogQuery {
+  diagnosticFilter?: CodexRequestDiagnosticFilter | null;
   page: number;
   pageSize: number;
   statsRange?: "daily" | "weekly" | "monthly" | null;
@@ -617,6 +679,14 @@ export interface CodexLocalAccessAccountCooldown {
 }
 
 export interface CodexLocalAccessAccountHealth {
+  performance?: {
+    score: number | null;
+    samples: number;
+    medianMs: number | null;
+    successRate: number | null;
+    overloads: number;
+    slow: number;
+  };
   accountId: string;
   email: string;
   available: boolean;
@@ -685,6 +755,7 @@ export interface CodexLocalAccessProfileAttachment {
 
 export interface CodexLocalAccessQuotaReserveStatus {
   accountId: string;
+  sharedAccountIds?: string[];
   snapshotUpdatedAt: number | null;
   snapshotFresh: boolean;
   blocked: boolean;
@@ -705,7 +776,58 @@ export interface CodexServiceMemberAccess {
   paused: boolean;
 }
 
+export interface CodexRoutePreview {
+  excludedPricing?: Array<{ accountId: string; model: string }>;
+  excludedSummary?: string | null;
+  preference?: 'priority' | 'keyPriority' | 'slow' | 'demoted' | 'load' | 'health' | 'latency'
+    | 'generation' | 'quota' | 'busy' | 'trial' | 'only' | 'available' | null;
+  speedDispatch: boolean;
+  softFallback: boolean;
+  randomSelection: boolean;
+  candidates: Array<{
+    accountId: string;
+    model: string;
+    busy: boolean;
+    trial: boolean;
+    activeRequests: number;
+    concurrencyLimit: number;
+    slowUntilMs: number | null;
+    speed: {
+      samples: number;
+      medianMs: number | null;
+      generationSamples?: number;
+      tokensPerSecond?: number | null;
+      recentFailures: number;
+      recentSlow: number;
+      score: number | null;
+      successRate: number | null;
+      overloads: number;
+    };
+  }>;
+}
+
+export interface CodexOverloadPoolEntry {
+  accountId: string;
+  reason: 'manual' | 'overload' | 'rateLimit' | 'modelCapacity' | 'trialFailed';
+  model: string | null;
+  enteredAt: number;
+  retryAt: number;
+  retryAfterUntil: number | null;
+  testing: boolean;
+}
+
+export interface CodexOverloadPool {
+  /** Confirmed duplicate member IDs mapped to their local group representative. */
+  identityIds?: Record<string, string>;
+  speedDispatch: boolean;
+  autoEnabled: boolean;
+  cooldownMinutes: number;
+  entries: CodexOverloadPoolEntry[];
+  persistenceError: string | null;
+}
+
 export interface CodexLocalAccessState {
+  overloadPool: CodexOverloadPool;
   projectStateDeferred?: boolean;
   terminalLaunchError?: string;
   collection: CodexLocalAccessCollection | null;

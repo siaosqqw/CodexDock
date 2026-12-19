@@ -376,7 +376,7 @@ export function CodexAddAccountDialog(props: CodexAccountsViewProps) {
                         <p className="section-desc">
                           {t(
                             "codex.tempLogin.desc",
-                            "由官方客户端打开浏览器完成登录并处理授权回调。Cockpit 在临时客户端关闭后读取最终凭据并导入。",
+                            "官方客户端会打开浏览器完成登录。临时客户端关闭后，CodexDock 将导入该账号。",
                           )}
                         </p>
                         <ol className="codex-temp-login-steps">
@@ -1424,7 +1424,7 @@ export function CodexAddAccountDialog(props: CodexAccountsViewProps) {
                                   <small>
                                     {t(
                                       "codex.api.modelCatalog.syncDescription",
-                                      "在 Cockpit 中用此账号启动 Codex 时应用此模型列表。已有自定义目录时优先使用该目录。",
+                                      "在 CodexDock 中用此账号启动 Codex 时应用此模型列表。已有自定义目录时优先使用该目录。",
                                     )}
                                   </small>
                                 </span>
@@ -1731,9 +1731,8 @@ export function CodexAddAccountDialog(props: CodexAccountsViewProps) {
                           >
                             <span className="codex-local-import-instance-modal__option-name">
                               {instance.isDefault
-                                ? t("instances.defaultName", "默认实例")
-                                : instance.name ||
-                                  t("instances.defaultName", "默认实例")}
+                                ? t("instances.codexDefaultName", "默认实例（官方 Codex）")
+                                : instance.name || instance.id}
                             </span>
                             <span className="codex-local-import-instance-modal__option-dir">
                               {instance.userDataDir}

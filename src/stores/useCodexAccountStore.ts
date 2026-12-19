@@ -33,7 +33,7 @@ const reconcileAccountUpdates = (account: CodexAccount) => mergeCodexSubscriptio
   subscriptionUpdates.get(account.id),
 );
 
-const APP_PROFILE = (import.meta.env?.VITE_COCKPIT_TOOLS_PROFILE || '').trim();
+const APP_PROFILE = (import.meta.env?.VITE_CODEX_DESK_PROFILE || '').trim();
 const STORAGE_PROFILE_SUFFIX = APP_PROFILE && APP_PROFILE !== 'prod' ? `.${APP_PROFILE}` : '';
 const CODEX_ACCOUNTS_CACHE_KEY = `agtools.codex.accounts.cache${STORAGE_PROFILE_SUFFIX}`;
 const CODEX_CURRENT_ACCOUNT_CACHE_KEY = `agtools.codex.accounts.current${STORAGE_PROFILE_SUFFIX}`;
@@ -95,6 +95,9 @@ export async function readCodexAccountForEditing(account: CodexAccount): Promise
   if (!fetched) throw new Error(CODEX_STALE_ACCOUNT_ERROR);
 
   const live = reconcileAccountUpdates(fetched);
+  if (latest.desk_identity_id && sameDisplayIdentity(latest, live)) {
+    live.desk_identity_id = latest.desk_identity_id;
+  }
   useCodexAccountStore.setState(state => ({
     accounts: state.accounts.map(item => item.id === live.id ? live : item),
     currentAccount: state.currentAccount?.id === live.id ? live : state.currentAccount,
@@ -133,6 +136,16 @@ const shouldHydrateCodexProfile = (account: CodexAccount): boolean =>
 
 const CODEX_STALE_ACCOUNT_ERROR = 'CODEX_STALE_ACCOUNT';
 
+// Single-card commands return the saved account without the list-only identity.
+function sameDisplayIdentity(before: CodexAccount, after: CodexAccount) {
+  return before.created_at === after.created_at && before.auth_mode === after.auth_mode &&
+    before.user_id === after.user_id && before.account_id === after.account_id &&
+    before.organization_id === after.organization_id && before.api_provider_id === after.api_provider_id &&
+    before.api_base_url === after.api_base_url &&
+    (isCodexAccountDisplayCache(before) ? before.token_generation === after.token_generation
+      : before.openai_api_key === after.openai_api_key);
+}
+
 const mergeCodexAccountIntoList = (
   accounts: CodexAccount[],
   account: CodexAccount,
@@ -142,7 +155,9 @@ const mergeCodexAccountIntoList = (
     return [account, ...accounts];
   }
   const next = [...accounts];
-  next[index] = account;
+  const previous = accounts[index];
+  next[index] = previous.desk_identity_id && !account.desk_identity_id && sameDisplayIdentity(previous, account)
+    ? { ...account, desk_identity_id: previous.desk_identity_id } : account;
   return next;
 };
 
@@ -246,8 +261,14 @@ export const useCodexAccountStore = create<CodexAccountState>((set, get) => ({
       if (requestId !== fetchCodexAccountsSeq) {
         return;
       }
-      set({ accounts, accountsLoaded: true, loading: false });
-      persistCodexAccountsCache(accounts);
+      // IPC returns fresh JSON objects even when the persisted list has not changed.
+      // Keep the list reference so the hidden account suite can reuse its derived maps.
+      const previous = get().accounts;
+      const unchanged = previous.length === accounts.length && accounts.every((account, index) =>
+        account.id === previous[index].id && JSON.stringify(account) === JSON.stringify(previous[index]),
+      );
+      set({ accounts: unchanged ? previous : accounts, accountsLoaded: true, loading: false });
+      if (!unchanged) persistCodexAccountsCache(accounts);
       void get().hydrateAccountProfilesIfNeeded(accounts.map((account) => account.id));
     } catch (e) {
       if (requestId !== fetchCodexAccountsSeq) {
@@ -268,6 +289,7 @@ export const useCodexAccountStore = create<CodexAccountState>((set, get) => ({
       if (requestId !== fetchCodexCurrentAccountSeq) {
         return;
       }
+      if (JSON.stringify(currentAccount) === JSON.stringify(get().currentAccount)) return;
       set({ currentAccount });
       persistCodexCurrentAccountCache(currentAccount);
     } catch (e) {

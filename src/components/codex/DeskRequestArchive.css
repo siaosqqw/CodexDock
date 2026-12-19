@@ -1,0 +1,18 @@
+.desk-archive {
+  order: 10;
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--desk-paper);
+  border: 1px solid var(--desk-line);
+  border-radius: 12px;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+.desk-archive > div { flex: 1 1 280px; }
+.desk-archive p { margin: 4px 0 0; font-size: 12px; color: var(--desk-muted); }
+.desk-archive [role="alert"] { flex: 1 0 100%; color: var(--danger); overflow-wrap: anywhere; }
+.desk-archive select { min-height: 32px; padding: 4px 8px; background: var(--desk-paper); border: 1px solid var(--desk-line); border-radius: 8px; color: inherit; }

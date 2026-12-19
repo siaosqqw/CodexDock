@@ -3,13 +3,16 @@ import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SingleSelectDropdown } from "../SingleSelectDropdown";
 import type { CodexAccount } from "../../types/codex";
-import type { CodexLocalAccessAccountPool } from "../../types/codexLocalAccess";
+import { CodexPoolImpact } from "./CodexPoolImpact";
+import type { CodexLocalAccessAccountPool, CodexLocalAccessCollection } from "../../types/codexLocalAccess";
 import { selectCodexApiKeyScopeAccounts } from "../../utils/codexApiKeyAccountScope";
 import { buildCodexAccountPresentation } from "../../presentation/platformAccountPresentation";
 import { CodexApiServiceAccountLabel } from "./CodexApiServiceFields";
 import "./CodexNamedAccountPools.css";
 
 interface Props {
+  collection: CodexLocalAccessCollection | null;
+  modelIds: string[];
   pools: CodexLocalAccessAccountPool[];
   accounts: CodexAccount[];
   busy: boolean;
@@ -22,13 +25,15 @@ interface Props {
 type Draft = { id: string | null; label: string; accountIds: string[] };
 
 export function CodexNamedAccountPools({
-  pools, accounts, busy, maskAccountText, onCreateKey, onSave, onRemove,
+  collection, modelIds, pools, accounts, busy, maskAccountText, onCreateKey, onSave, onRemove,
 }: Props) {
   const { t } = useTranslation();
   const [poolId, setPoolId] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [removePoolId, setRemovePoolId] = useState<string | null>(null);
   const selectedPool = pools.find((pool) => pool.id === poolId);
+  const removed = draft?.id ? pools.find(pool => pool.id === draft.id)?.accountIds
+    .filter(id => !draft.accountIds.includes(id)) ?? [] : [];
   const poolLabel = t("codex.apiService.accountPools.title");
   const selectableAccounts = draft ? selectCodexApiKeyScopeAccounts({
     accounts, scopedAccountIds: draft.accountIds,
@@ -121,11 +126,17 @@ export function CodexNamedAccountPools({
                 })}
                 {selectableAccounts.length === 0 && <p>{t("codex.localAccess.emptyMembers")}</p>}
               </div>
+              {collection && draft.id && removed.length > 0 && <CodexPoolImpact
+                collection={collection} modelIds={modelIds} poolId={draft.id} action="remove" ids={removed} draftIds={draft.accountIds} mask={maskAccountText}
+                names={removed.map(id => {
+                  const account = accounts.find(item => item.id === id);
+                  return account ? buildCodexAccountPresentation(account, t).displayName : "未识别成员";
+                })} />}
               <div className="codex-named-pools-actions">
                 <button type="button" className="btn btn-secondary btn-sm" disabled={busy}
                   onClick={() => setDraft(null)}>{t("common.cancel")}</button>
                 <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !draft.label.trim()}>
-                  {t("common.save")}
+                  {removed.length ? "确认移除并保存" : t("common.save")}
                 </button>
               </div>
             </form>

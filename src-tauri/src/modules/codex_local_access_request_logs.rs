@@ -1,5 +1,7 @@
 // Codex Local Access：Request log database, usage statistics and repricing workers。
 include!("codex_local_access_log_maintenance.rs");
+include!("codex_local_access_desk_export.rs");
+include!("codex_local_access_desk_log_filters.rs");
 include!("codex_local_access_window_stats.rs");
 // 通过 include! 保持原 modules::codex_local_access 作用域和私有调用关系。
 fn request_kind_to_db_value(request_kind: CodexLocalAccessRequestKind) -> &'static str {
@@ -217,6 +219,7 @@ fn create_request_logs_table(
             error_message TEXT NOT NULL DEFAULT '',
             latency_ms INTEGER NOT NULL DEFAULT 0,
             first_response_ms INTEGER,
+            response_timing_json TEXT,
             output_generation_ms INTEGER,
             input_text_characters INTEGER,
             input_tokens INTEGER NOT NULL DEFAULT 0,
@@ -324,6 +327,7 @@ fn open_local_access_logs_db_once(
     )?;
     ensure_request_logs_column(&conn, "latency_ms", "latency_ms INTEGER NOT NULL DEFAULT 0")?;
     ensure_request_logs_column(&conn, "first_response_ms", "first_response_ms INTEGER")?;
+    ensure_request_logs_column(&conn, "response_timing_json", "response_timing_json TEXT")?;
     ensure_request_logs_column(
         &conn,
         "output_generation_ms",
@@ -534,29 +538,59 @@ fn deserialize_token_breakdown_from_db(raw: &str) -> Option<CodexTokenBreakdown>
     serde_json::from_str(raw).ok()
 }
 
-fn request_logs_proxy_route_select(conn: &Connection) -> Result<String, String> {
-    let projection = ["proxy_route_json", "authorization_route"].into_iter().map(|column| {
-        request_logs_has_column(conn, column).map(|exists| if exists { column.to_string() } else { format!("'' AS {column}") })
-    }).collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;
+fn request_logs_route_and_timing_select(conn: &Connection, include_timing: bool) -> Result<String, String> {
+    let projection = [("proxy_route_json", "''"), ("authorization_route", "''"), ("response_timing_json", "NULL")]
+        .into_iter().map(|(column, missing)| {
+            // Only paginated logs and the bounded recent-event cache show
+            // timing details. Aggregations must not decode JSON for every row.
+            if column == "response_timing_json" && !include_timing {
+                return Ok(format!("{missing} AS {column}"));
+            }
+            request_logs_has_column(conn, column).map(|exists| {
+                if exists { column.to_string() } else { format!("{missing} AS {column}") }
+            })
+        }).collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;
     Ok(projection.join(", "))
 }
 
-fn request_logs_authorization_fallback_select(conn: &Connection) -> Result<String, String> {
+fn request_logs_attempt_projection(conn: &Connection) -> Result<(&'static str, String), String> {
     if !diagnostics_table_exists(conn).map_err(|error| error.to_string())? {
-        return Ok("'' AS authorization_attempts_json".into());
+        return Ok(("NULL AS authorization_attempts_json, NULL AS attempts_truncated, NULL AS diagnostic_failure_phase", String::new()));
     }
-    // Primary-key lookup per visible row only. Never read payloads, wait for an in-flight
-    // diagnostic, or scan all diagnostics merely to decorate a paginated list.
-    Ok("(SELECT CASE WHEN length(CAST(attempts_json AS BLOB)) <= 65536 THEN attempts_json ELSE '[]' END FROM request_diagnostics WHERE request_id=request_logs.request_id) AS authorization_attempts_json".into())
+    let truncated = diagnostic_attempt_truncation_sql(conn)?;
+    // One indexed lookup per visible request. Keep diagnostic payloads out of the page.
+    Ok((
+        "CASE WHEN length(CAST(attempts_json AS BLOB)) <= 65536 THEN attempts_json END AS authorization_attempts_json,
+         attempts_truncated, diagnostic_failure_phase",
+        format!("LEFT JOIN (SELECT request_id AS diagnostic_id, attempts_json, {truncated} AS attempts_truncated,
+         failure_phase AS diagnostic_failure_phase
+         FROM request_diagnostics) AS page_diagnostics ON page_diagnostics.diagnostic_id = request_logs.request_id"),
+    ))
 }
 
-fn authorization_fallback_from_attempts_json(raw: &str) -> Option<crate::models::codex_local_access::CodexLocalAccessAuthorizationFallbackTrace> {
-    if raw.is_empty() || raw.len() > 65536 { return None; }
-    let attempts: Vec<CodexLocalAccessRequestAttempt> = serde_json::from_str(raw).ok()?;
-    attempts.into_iter().take(REQUEST_DIAGNOSTICS_MAX_ATTEMPTS).find_map(|mut attempt| {
-        normalize_authorization_fallback_trace(&mut attempt);
-        attempt.authorization_fallback
-    })
+fn recorded_upstream_dispatch(attempt: &CodexLocalAccessRequestAttempt) -> bool {
+    attempt.transport != "preflight" && !matches!(
+        attempt.failure_phase.as_deref(),
+        Some("routing" | "identity" | "validation" | "preparation")
+    )
+}
+
+fn recorded_upstream_retry_count(attempts: &[CodexLocalAccessRequestAttempt]) -> Option<usize> {
+    if attempts.len() > REQUEST_DIAGNOSTICS_MAX_ATTEMPTS {
+        return None;
+    }
+    // Proven-unsent connection retries are recorded separately. A preflight is
+    // local work and does not count as either the first send or a retry.
+    let mut sent: usize = 0;
+    for (index, attempt) in attempts.iter().enumerate() {
+        if attempt.sequence as usize != index + 1 || attempt.transport.is_empty() {
+            return None;
+        }
+        if recorded_upstream_dispatch(attempt) {
+            sent += 1;
+        }
+    }
+    sent.checked_sub(1)
 }
 
 fn service_tier_adaptation_from_attempts_json(raw: &str) -> Option<crate::models::codex_local_access::CodexLocalAccessServiceTierAdaptation> {
@@ -899,18 +933,15 @@ fn insert_local_access_usage_event_with_identity(conn:&Connection,event:&CodexLo
         .map_err(|error| format!("添加输出计时列失败: {error}"))?;
     let output_generation = event.output_generation_ms.map(|value| value.min(i64::MAX as u64) as i64);
     let event_key = local_access_log_event_key(event);
-    if let Some(characters) = event.input_text_characters {
-        conn.execute(
-            "UPDATE request_logs SET output_generation_ms=COALESCE(?1,output_generation_ms),
-                input_text_characters=?2 WHERE event_key=?3",
-            params![output_generation, characters.min(i64::MAX as u64) as i64, event_key],
-        ).map_err(|error| format!("保存请求字符数与输出计时失败: {error}"))?;
-    } else {
-        conn.execute(
-            "UPDATE request_logs SET output_generation_ms=COALESCE(?1,output_generation_ms) WHERE event_key=?2",
-            params![output_generation, event_key],
-        ).map_err(|error| format!("保存输出计时失败: {error}"))?;
-    }
+    let response_timing = event.response_timing.as_ref().map(serde_json::to_string)
+        .transpose().map_err(|error| format!("序列化请求计时失败: {error}"))?;
+    conn.execute(
+        "UPDATE request_logs SET output_generation_ms=COALESCE(?1,output_generation_ms),
+            input_text_characters=COALESCE(?2,input_text_characters),
+            response_timing_json=COALESCE(?3,response_timing_json) WHERE event_key=?4",
+        params![output_generation, event.input_text_characters.map(|n| n.min(i64::MAX as u64) as i64),
+            response_timing, event_key],
+    ).map_err(|error| format!("保存请求字符数与输出计时失败: {error}"))?;
     ensure_request_logs_column(conn, "first_response_ms", "first_response_ms INTEGER")
         .map_err(|error| format!("添加请求首响列失败: {error}"))?;
     let first_response_ms = event
@@ -1725,6 +1756,12 @@ fn clear_local_access_usage_events_db() -> Result<(), String> {
 }
 
 fn usage_event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodexLocalAccessUsageEvent> {
+    usage_event_with_attempts_from_row(row).map(|(event, _)| event)
+}
+
+fn usage_event_with_attempts_from_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(CodexLocalAccessUsageEvent, Option<Vec<CodexLocalAccessRequestAttempt>>)> {
     let request_kind: String = row.get("request_kind")?;
     let service_tier: String = row.get("service_tier")?;
     let reasoning_effort: String = row.get::<_, String>("reasoning_effort").unwrap_or_default();
@@ -1738,16 +1775,43 @@ fn usage_event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodexLocalA
     };
     let authorization_route = row.get::<_, String>("authorization_route").ok()
         .filter(|route| matches!(route.as_str(), "official" | "local_gateway"));
-    let attempts = row.get::<_, Option<String>>("authorization_attempts_json").ok().flatten();
+    let raw_attempts = row.get::<_, Option<String>>("authorization_attempts_json").ok().flatten();
+    let mut attempts = raw_attempts.as_deref()
+        .and_then(|raw| serde_json::from_str::<Vec<CodexLocalAccessRequestAttempt>>(raw).ok());
+    let upstream_retry_count = match attempts.as_deref() {
+        Some(rows) if !row.get::<_, bool>("attempts_truncated")? => recorded_upstream_retry_count(rows),
+        _ => None,
+    };
+    let timing_column = row.as_ref().column_index("response_timing_json")?;
+    let response_timing = row.get::<_, Option<String>>(timing_column)?
+        .map(|raw| serde_json::from_str(&raw).map_err(|error| SqliteError::FromSqlConversionFailure(
+            timing_column, rusqlite::types::Type::Text, Box::new(error),
+        ))).transpose()?;
     let mut event = CodexLocalAccessUsageEvent {
         local_rejection: false,
         rejection_diagnostics: None,
         connection_source: request_connection_source_from_row(row),
         budget_settlement: None,
-        service_tier_adaptation: attempts.as_deref().and_then(service_tier_adaptation_from_attempts_json)
+        service_tier_adaptation: raw_attempts.as_deref().and_then(service_tier_adaptation_from_attempts_json)
             .filter(|trace| trace.is_valid_for_route(authorization_route.as_deref())),
         authorization_route,
-        authorization_fallback: attempts.as_deref().and_then(authorization_fallback_from_attempts_json),
+        authorization_fallback: attempts.iter_mut().flatten()
+            .take(REQUEST_DIAGNOSTICS_MAX_ATTEMPTS)
+            .find_map(|attempt| {
+                normalize_authorization_fallback_trace(attempt);
+                attempt.authorization_fallback.clone()
+            }),
+        upstream_retry_count,
+        recovery: if success != 0 && upstream_retry_count.is_some_and(|count| count > 0) {
+            attempts.as_deref().and_then(recorded_log_recovery)
+        } else {
+            None
+        },
+        failure_phase: match row.as_ref().column_index("diagnostic_failure_phase") {
+            Ok(index) => row.get(index)?,
+            Err(SqliteError::InvalidColumnName(_)) => None,
+            Err(error) => return Err(error),
+        },
         timestamp: row.get("timestamp")?,
         request_id: row.get("request_id")?,
         account_id: row.get("account_id")?,
@@ -1786,6 +1850,7 @@ fn usage_event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodexLocalA
             .ok()
             .flatten()
             .and_then(|value| u64::try_from(value).ok()),
+        response_timing,
         input_text_characters: row
             .get::<_, Option<i64>>("input_text_characters")
             .unwrap_or_default()
@@ -1810,7 +1875,7 @@ fn usage_event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodexLocalA
     // A background migration may not have reached this row yet. Decode the
     // same category on either side of its checkpoint, without another scan.
     normalize_request_log_event_category(&mut event);
-    Ok(event)
+    Ok((event, attempts))
 }
 
 fn for_each_local_access_usage_event_since<F>(since: i64, on_event: F) -> Result<(), String>
@@ -1849,7 +1914,7 @@ where F:FnMut(CodexLocalAccessUsageEvent)->Result<(),String> {
         "'' AS reasoning_effort"
     };
     let service_tier_evidence_select = request_logs_service_tier_evidence_select(conn)?;
-    let proxy_route_select = request_logs_proxy_route_select(conn)?;
+    let proxy_route_select = request_logs_route_and_timing_select(conn, limit.is_some())?;
     let first_response_select = request_logs_first_response_select(conn)?;
     let input_characters_select = request_logs_input_characters_select(conn)?;
     let output_generation_select = request_logs_output_generation_select(conn)?;
@@ -2092,6 +2157,7 @@ fn query_local_access_usage_events_blocking(
     min_total_tokens: Option<i64>,
     account_ids: Option<Vec<String>>,
     connection_source_filter: RequestConnectionSourceFilter,
+    diagnostic_filter: Option<CodexRequestDiagnosticFilter>,
 ) -> Result<CodexLocalAccessUsageEventPage, String> {
     let page_size = page_size.clamp(1, 200);
     let page = page.max(1);
@@ -2187,10 +2253,13 @@ fn query_local_access_usage_events_blocking(
         clauses.push("0".into());
     }
     connection_source_filter.append_sql(&mut clauses, &mut params);
-    let where_sql = if clauses.is_empty() { String::new() } else { format!(" WHERE {}", clauses.join(" AND ")) };
     with_request_log_sql_budget(&conn, ACCOUNT_WINDOW_QUERY_BUDGET, || {
     let transaction = conn.unchecked_transaction().map_err(|error| error.to_string())?;
     let conn = &transaction;
+    if let Some(filter) = diagnostic_filter {
+        filter.append_sql(conn, &mut clauses, &mut params)?;
+    }
+    let where_sql = if clauses.is_empty() { String::new() } else { format!(" WHERE {}", clauses.join(" AND ")) };
     let audit_cte = request_logs_with_rejections_cte(conn).map_err(|error| error.to_string())?;
     let total_sql = format!("{audit_cte}SELECT COUNT(*) FROM request_logs{where_sql}");
     let total: u64 = match conn.query_row(
@@ -2238,11 +2307,11 @@ fn query_local_access_usage_events_blocking(
         }
     };
     let service_tier_evidence_select = request_logs_service_tier_evidence_select(&conn)?;
-    let proxy_route_select = request_logs_proxy_route_select(&conn)?;
+    let proxy_route_select = request_logs_route_and_timing_select(&conn, true)?;
     let first_response_select = request_logs_first_response_select(&conn)?;
     let input_characters_select = request_logs_input_characters_select(&conn)?;
     let output_generation_select = request_logs_output_generation_select(&conn)?;
-    let authorization_fallback_select = request_logs_authorization_fallback_select(&conn)?;
+    let (attempt_select, attempt_join) = request_logs_attempt_projection(&conn)?;
     let list_sql = format!(
         r#"
         {audit_cte}
@@ -2265,7 +2334,7 @@ fn query_local_access_usage_events_blocking(
             {reasoning_effort_select},
             {service_tier_evidence_select},
             {proxy_route_select},
-            {authorization_fallback_select},
+            {attempt_select},
             {first_response_select}, {output_generation_select}, {input_characters_select},
             turn_state_length,
             turn_state_class,
@@ -2286,7 +2355,7 @@ fn query_local_access_usage_events_blocking(
             output_usd_per_million,
             cached_input_usd_per_million
         FROM request_logs LEFT JOIN request_connection_sources
-            ON request_connection_sources.log_id = request_logs.id {}
+            ON request_connection_sources.log_id = request_logs.id {attempt_join} {}
         ORDER BY timestamp DESC, id DESC
         LIMIT ? OFFSET ?
         "#,
@@ -2312,7 +2381,7 @@ fn query_local_access_usage_events_blocking(
             return Err(error.to_string());
         }
     };
-    let events = match rows.collect::<Result<Vec<_>, _>>() {
+    let mut events = match rows.collect::<Result<Vec<_>, _>>() {
         Ok(events) => events,
         Err(error) => {
             logger::log_codex_api_warn(&format!(
@@ -2322,6 +2391,18 @@ fn query_local_access_usage_events_blocking(
             return Err(error.to_string());
         }
     };
+
+    if diagnostic_filter != Some(CodexRequestDiagnosticFilter::Unresolved) && !events.is_empty() {
+        let ids: Vec<_> = events.iter().map(|event| event.request_id.as_str()).collect();
+        let page_ids = serde_json::to_string(&ids).map_err(|error| error.to_string())?;
+        let linked = desk_impact_resends(conn, now_ms() - REQUEST_DIAGNOSTICS_RETENTION_MS, i64::MAX, Some(&page_ids))
+            .map_err(|error| error.to_string())?;
+        for event in &mut events {
+            if matches!(linked.get(&event.request_id), Some((_, DeskTurnOutcome::Resent))) {
+                event.recovery = Some(RequestRecovery::Resent);
+            }
+        }
+    }
 
     Ok(CodexLocalAccessUsageEventPage {
         events,
@@ -2355,6 +2436,7 @@ pub async fn query_local_access_usage_events(
     account_ids: Option<Vec<String>>,
     source_kind: Option<String>,
     peer_ip: Option<String>,
+    diagnostic_filter: Option<CodexRequestDiagnosticFilter>,
 ) -> Result<CodexLocalAccessUsageEventPage, String> {
     let permit=report_query_slots().clone().try_acquire_owned().map_err(|_|crate::modules::background_maintenance::busy_message())?;
     ensure_runtime_loaded_without_start().await?;
@@ -2385,6 +2467,7 @@ pub async fn query_local_access_usage_events(
             min_total_tokens,
             account_ids,
             RequestConnectionSourceFilter { kind: source_kind, peer_ip },
+            diagnostic_filter,
         )
     })
     .await
@@ -2427,7 +2510,7 @@ fn query_local_access_stats_window_blocking(
         "'' AS reasoning_effort"
     };
     let service_tier_evidence_select = request_logs_service_tier_evidence_select(&conn)?;
-    let proxy_route_select = request_logs_proxy_route_select(&conn)?;
+    let proxy_route_select = request_logs_route_and_timing_select(&conn, false)?;
     let first_response_select = request_logs_first_response_select(&conn)?;
     let input_characters_select = request_logs_input_characters_select(&conn)?;
     let output_generation_select = request_logs_output_generation_select(&conn)?;
@@ -2620,6 +2703,9 @@ fn append_usage_event_with_meta(
         budget_settlement: None,
         authorization_route: None,
         authorization_fallback: None,
+        upstream_retry_count: None,
+        recovery: None,
+        failure_phase: None,
         service_tier_adaptation: None,
         timestamp: now,
         request_id: request_id.unwrap_or_default().trim().to_string(),
@@ -2656,6 +2742,7 @@ fn append_usage_event_with_meta(
         error_message: error_message.unwrap_or_default().trim().to_string(),
         latency_ms,
         first_response_ms: cached_request_first_response(request_id),
+        response_timing: None,
         output_generation_ms: None,
         input_text_characters: None,
         input_tokens: usage.input_tokens,
@@ -3071,4 +3158,93 @@ fn apply_reprice_changes_to_stats(
     sort_usage_accounts(&mut stats.monthly.accounts);
     sort_usage_models(&mut stats.monthly.models);
     sort_usage_api_keys(&mut stats.monthly.api_keys);
+}
+
+#[test]
+fn desk_request_performance_counts_only_recorded_sends_on_log_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open_local_access_logs_db_once(&root.path().join("performance.sqlite"), true).unwrap();
+    let event = CodexLocalAccessUsageEvent {
+        request_id: "request-1".into(),
+        timestamp: now_ms(),
+        ..Default::default()
+    };
+    insert_local_access_usage_event_with_identity(&db, &event, None).unwrap();
+    let read = || {
+        let (columns, join) = request_logs_attempt_projection(&db).unwrap();
+        db.query_row(
+            &format!("SELECT request_logs.*, {columns} FROM request_logs {join} ORDER BY timestamp DESC, id DESC LIMIT 1"),
+            [], usage_event_from_row,
+        ).unwrap().upstream_retry_count
+    };
+    assert_eq!(read(), None);
+    create_request_diagnostics_table(&db).unwrap();
+    let write = |json: &str, truncated: bool| {
+        db.execute(
+            "INSERT OR REPLACE INTO request_diagnostics (request_id,captured_at_ms,attempts_json,truncated)
+             VALUES ('request-1',1,?1,?2)", params![json, truncated],
+        ).unwrap();
+        read()
+    };
+    let dispatches = r#"[{"sequence":1,"transport":"preflight"},{"sequence":2,"transport":"websocket"},{"sequence":3,"transport":"http"}]"#;
+    assert_eq!(write(dispatches, false), Some(1));
+    assert_eq!(write(dispatches, true), None);
+    assert_eq!(write(r#"[{"sequence":1,"transport":"http"}]"#, false), Some(0));
+    assert_eq!(write(r#"[{"sequence":1,"transport":"preflight"}]"#, false), None);
+    assert_eq!(write(r#"[{"sequence":4,"transport":"http"}]"#, false), None);
+    assert_eq!(write("[]", false), None);
+    assert_eq!(write("broken", false), None);
+    db.execute("UPDATE request_diagnostics SET failure_phase='upstream_write' WHERE request_id='request-1'", []).unwrap();
+    let (columns, join) = request_logs_attempt_projection(&db).unwrap();
+    let page = db.query_row(
+        &format!("SELECT request_logs.*, {columns} FROM request_logs {join}"),
+        [], usage_event_from_row,
+    ).unwrap();
+    assert_eq!(page.failure_phase.as_deref(), Some("upstream_write"));
+}
+
+#[test]
+fn response_stream_timing_round_trips_without_backfilling_old_rows() {
+    use native_api::diagnostics::{ResponseStream, ResponseTiming};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("timing.sqlite");
+    let db = open_local_access_logs_db_once(&path, true).unwrap();
+    let mut event = CodexLocalAccessUsageEvent {
+        timestamp: now_ms(),
+        request_id: "older".into(),
+        first_response_ms: Some(12),
+        ..Default::default()
+    };
+    insert_local_access_usage_event_with_identity(&db, &event, None).unwrap();
+    db.execute("ALTER TABLE request_logs DROP COLUMN response_timing_json", []).unwrap();
+    let select = request_logs_route_and_timing_select(&db, true).unwrap();
+    let old = db.query_row(&format!("SELECT *, {select} FROM request_logs"), [], usage_event_from_row).unwrap();
+    assert_eq!(old.first_response_ms, Some(12));
+    assert_eq!(old.response_timing, None);
+    drop(db);
+    let db = open_local_access_logs_db_once(&path, true).unwrap();
+    for protocol in [ResponseStream::WebSocket, ResponseStream::Sse] {
+        event.request_id = format!("new-{protocol:?}");
+        event.response_timing = Some(ResponseTiming {
+            stream: Some(protocol),
+            initial_local_prepare_ms: Some(2),
+            first_upstream_response_ms: Some(7),
+            first_text_ms: Some(41),
+            max_text_gap_ms: Some(7),
+        });
+        insert_local_access_usage_event_with_identity(&db, &event, None).unwrap();
+        let read = db.query_row("SELECT * FROM request_logs WHERE request_id=?1",
+            params![event.request_id], usage_event_from_row).unwrap();
+        assert_eq!(read.response_timing, event.response_timing);
+        assert_eq!(read.first_response_ms, Some(12));
+    }
+    let old = db.query_row("SELECT * FROM request_logs WHERE request_id='older'", [], usage_event_from_row).unwrap();
+    assert_eq!(old.response_timing, None);
+    let mut seen = 0;
+    for_each_usage_event_from_conn(&db, 0, None, |row| {
+        assert_eq!(row.response_timing, None);
+        seen += 1;
+        Ok(())
+    }).unwrap();
+    assert_eq!(seen, 3);
 }

@@ -1,27 +1,17 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Check, FolderSymlink, Loader2, Minus, PackageOpen, PlugZap, X } from 'lucide-react';
+import { AlertCircle, Check, Loader2, Minus, X } from 'lucide-react';
 import { useEscCloseTopmost } from '../../hooks/useEscClose';
-import { renderPlatformIcon } from '../../utils/platformMeta';
-import { ALL_PLATFORM_IDS } from '../../types/platform';
+import { CodexIcon } from '../icons/CodexIcon';
 import { SingleSelectDropdown, type SingleSelectOption } from '../SingleSelectDropdown';
 import { COCKPIT_LIBRARY_SOURCE } from '../../types/clientExtensions';
-import { platformAliases, type Column, type Kind, type Row, type Target } from './matrix';
+import type { Column, Kind, Row, Target } from './matrix';
 
-export function PlatformIcon({ name, size = 18 }: { name: string; size?: number }) {
-  const id = platformAliases[name] ?? ALL_PLATFORM_IDS.find((p) => p === name);
+export function PlatformIcon({ size = 18 }: { size?: number }) {
   return (
     <span className="cx-platform-icon" aria-hidden="true">
-      {id ? (
-        renderPlatformIcon(id, size)
-      ) : name === 'plugin_cache' ? (
-        <PackageOpen size={size} />
-      ) : name === 'agents' ? (
-        <FolderSymlink size={size} />
-      ) : (
-        <PlugZap size={size} />
-      )}
+      <CodexIcon size={size} />
     </span>
   );
 }
@@ -130,7 +120,7 @@ export function SourcePicker({
           )}
         </span>
       ) : undefined,
-      leadingIcon: <PlatformIcon name={target.platformKey} size={15} />,
+      leadingIcon: <PlatformIcon size={15} />,
     });
   }
   return (

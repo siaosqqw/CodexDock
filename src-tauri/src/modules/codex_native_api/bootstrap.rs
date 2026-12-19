@@ -116,18 +116,31 @@ impl Fence {
         }
         self.active=false;
         if !pre_execution(event) {return None;}
-        grok.then(||super::grok_errors::rejection(event)).flatten().or_else(||rejection(event))
+        grok.then(||super::grok_errors::rejection(event)).flatten().or_else(||http_rejection(event))
             .or_else(||super::encrypted_reasoning::rejection(event))
     }
+}
+
+// WS has its own first-frame auth gate. Do not expand that gate after a
+// response.created event when recognizing pre-output HTTP/SSE denials.
+fn http_rejection(event: &Value) -> Option<(u16, Value)> {
+    let details = super::diagnostics::error_object(event);
+    if matches!(event["type"].as_str(), Some("error" | "response.error" | "response.failed"))
+        && matches!(details["code"].as_str(), Some("invalid_api_key" | "invalid_token" | "token_revoked" | "token_invalidated"))
+        && super::upstream_errors::chat_failure(event, 0).is_some_and(|error| error.status == 401)
+        && !super::upstream_errors::request_fault(401, event)
+        && !details["message"].as_str().is_some_and(super::diagnostics::is_cloudflare_challenge)
+        && pre_execution(event)
+    {
+        return Some((401, json!({"error": details})));
+    }
+    rejection(event)
 }
 
 /// Structured input faults take precedence over contradictory capacity hints.
 pub(super) fn rejection(event: &Value) -> Option<(u16, Value)> {
     if event["type"] == "response.incomplete"
-        && event
-            .pointer("/response/incomplete_details/reason")
-            .and_then(Value::as_str)
-            != Some("interrupted")
+        && super::events::silent_incomplete_termination(event)
         && event
             .pointer("/response/output")
             .and_then(Value::as_array)
@@ -264,6 +277,7 @@ pub(super) fn rejection(event: &Value) -> Option<(u16, Value)> {
         if !(capacity
             || super::overload::capacity_code(&kind)
             || super::overload::capacity_code(&code)
+            || super::overload::pool_reason(503, &code, Some(event)).is_some()
             || kind == "rate_limit_error"
             || code == "rate_limit_exceeded"
             || ((kind == "server_error" || code == "server_error")
@@ -550,7 +564,9 @@ pub(super) fn pre_execution(event: &Value) -> bool {
 /// not permission to replay output/tool execution returned in that body.
 pub(super) fn http_execution_observed(body: &Value) -> bool {
     [Some(body), body.get("body")].into_iter().flatten()
-        .any(|value| value.is_object() && !pre_execution(value))
+        .any(|value| value.is_object() && (!pre_execution(value)
+            || value.get("choices").is_some_and(|choices| !choices.is_null()
+                && !choices.as_array().is_some_and(Vec::is_empty))))
 }
 
 pub(super) fn image_execution_observed(value: &Value) -> bool {
@@ -615,6 +631,19 @@ pub(super) fn created_with_zero_tool_usage() -> Value {
 #[cfg(test)]
 mod official_handshake_tests {
     use super::*;
+
+    #[test]
+    fn desk_auth_stream_rejection_requires_unambiguous_401_before_execution() {
+        let mut event = json!({"type": "error", "status": 401,
+            "error": {"code": "invalid_api_key", "type": "authentication_error", "message": "Rejected"}});
+        assert_eq!(http_rejection(&event).unwrap().0, 401);
+        assert!(rejection(&event).is_none());
+        event["status"] = json!(403);
+        assert!(http_rejection(&event).is_none());
+        event["status"] = json!(401);
+        event["response"] = json!({"output": [{"type": "function_call"}]});
+        assert!(http_rejection(&event).is_none());
+    }
 
     #[test]
     fn echoed_counters_and_options_require_an_empty_response_without_execution_evidence() {
@@ -927,9 +956,11 @@ async fn probe_inner(
                                 || super::transient_rate_limit::applies(&value)
                             {
                                 reject = Some((429, value));
-                            } else if policy.continuous_overload_retry
-                                && super::overload::event(&value)
+                            } else if let Some(error) = super::upstream_errors::chat_failure(&value, 503)
+                                .filter(|error| super::overload::pool_reason(error.status, error.code, Some(&value)).is_some())
                             {
+                                reject = Some((error.status, value));
+                            } else if policy.continuous_overload_retry && super::overload::event(&value) {
                                 reject = rejection(&value).or_else(|| Some((503, value)));
                             }
                         }
@@ -992,7 +1023,7 @@ async fn probe_inner(
                     _ => grok
                         .then(|| super::grok_errors::rejection(&event))
                         .flatten()
-                        .or_else(|| rejection(&event))
+                        .or_else(|| http_rejection(&event))
                         .or_else(|| super::encrypted_reasoning::rejection(&event)),
                 };
                 if let Some(failure) = failure {

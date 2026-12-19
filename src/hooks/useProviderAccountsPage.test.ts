@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { codexImportConfirmation } from '../utils/externalProviderImport';
 import { deferred, loadHookModule, settlePromises } from '../../tests/helpers/reactHookHarness';
 
 function setup(external = false, importer?: (
   content: string, report: (completed: number, total: number) => void,
-) => Promise<{ id: string }[]>) {
+) => Promise<{ id: string }[]>, accepted = true) {
   const noop = () => {};
   const events: string[] = [];
   const gate = deferred<void>();
@@ -26,7 +27,9 @@ function setup(external = false, importer?: (
       emitAccountsChanged: async ({ reason }: { reason: string }) => { events.push(reason); },
     },
     '../utils/privacy': { isPrivacyModeEnabledByDefault: () => false, persistPrivacyModeEnabled: noop },
+    '@tauri-apps/plugin-dialog': { confirm: async () => accepted },
     '../utils/externalProviderImport': {
+      codexImportConfirmation,
       consumeQueuedExternalProviderImportForPlatform: () => {
         if (!queued) return null;
         queued = false;
@@ -109,8 +112,19 @@ test('a failed save remains visible and does not notify other views of a new acc
   h.unmount();
 });
 
+test('declining a Codex link prevents the import, activation and API service sync', async () => {
+  let imports = 0;
+  const { h, events } = setup(true, async () => { imports++; return [{ id: 'b' }]; }, false);
+  await settlePromises();
+  assert.equal(imports, 0);
+  assert.deepEqual(events, []);
+  assert.equal(h.flush().externalImportProgress.visible, false);
+  h.unmount();
+});
+
 test('external import waits for activation and requested service sync, but not quota or the list', async () => {
-  const { h, events, gate, activation, sync } = setup(true);
+  const { h, events, gate, activation, sync, reads } = setup(true);
+  assert.equal(reads(), 0, 'CodexDock already reads accounts when opening the account suite');
   await settlePromises();
   assert.deepEqual(events, ['activate b']);
   activation.resolve();

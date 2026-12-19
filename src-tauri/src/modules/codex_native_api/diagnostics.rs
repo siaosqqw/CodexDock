@@ -24,9 +24,42 @@ pub(super) use error::{
     failure_phase, sanitize_error_text, transport_failure, upstream_error_metadata,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResponseStream {
+    WebSocket,
+    Sse,
+}
+
+/// Timings for the client-facing Responses stream, independent of the
+/// transport used by each upstream attempt. No content is retained.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResponseTiming {
+    pub stream: Option<ResponseStream>,
+    pub initial_local_prepare_ms: Option<u64>,
+    pub first_upstream_response_ms: Option<u64>,
+    pub first_text_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_text_gap_ms: Option<u64>,
+}
+
+impl ResponseTiming {
+    pub(super) fn record_text_interval(&mut self, interval: std::time::Duration) {
+        let gap = interval.as_millis() as u64;
+        self.max_text_gap_ms = Some(self.max_text_gap_ms.map_or(gap, |max| max.max(gap)));
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiagnosticContext {
+    #[serde(skip)]
+    pub(crate) resend: Option<super::ResendEvidence>,
+    #[serde(default)]
+    pub attempts_truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<Box<super::contract::RouteAvailability>>,
     pub request_id: String,
     #[serde(default)]
     pub client_identity_metadata_captured: bool,
@@ -52,9 +85,7 @@ pub struct DiagnosticContext {
     pub started_at_ms: i64,
     pub first_response_ms: Option<u64>,
     #[serde(skip)]
-    pub initial_local_prepare_ms: Option<u64>,
-    #[serde(skip)]
-    pub first_upstream_response_ms: Option<u64>,
+    pub response_timing: ResponseTiming,
     pub output_generation_ms: Option<u64>,
     pub proxy_route: Option<Value>,
     pub failure_phase: Option<String>,
@@ -199,9 +230,49 @@ impl ConnectionRecoveryDiagnostic {
     }
 }
 
+/// Evidence chosen when an upstream explicitly rejected the previous response.
+/// Success is tracked by the next attempt, never inferred from this choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContinuationSource {
+    Durable,
+    Socket,
+    Original,
+    FullInputRequested,
+    Missing,
+}
+
+/// Storage at the completion of this turn, not a promise of future availability.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckpointState {
+    Durable,
+    SocketOnly,
+    Unavailable,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiagnosticAttempt {
+    /// Completed generating WebSocket frame only; no handshake or preloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload_ms: Option<u64>,
+    /// From the flushed frame to the first response event, excluding heartbeats and rate-limit updates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_wait_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation_source: Option<ContinuationSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_state: Option<CheckpointState>,
+    /// From this upstream dispatch to the first non-empty text forwarded to the client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_text_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<Box<super::contract::RouteAvailability>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_blocked_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub overload_detected: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_reasoning: Option<ReasoningSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -267,6 +338,38 @@ pub struct DiagnosticAttempt {
     pub service_tier_adaptation: Option<crate::models::codex_local_access::CodexLocalAccessServiceTierAdaptation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream_request_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttemptWorkload {
+    Normal,
+    Long,
+    Reasoning,
+    LongReasoning,
+}
+
+impl DiagnosticAttempt {
+    /// The client may send only a delta while the gateway rebuilds a full history.
+    /// Use sizes already observed on both sides, never serialize the input again.
+    pub(crate) fn workload(&self) -> Option<AttemptWorkload> {
+        const LONG_BYTES: u64 = 1024 * 1024;
+        let size = self.request_size.as_ref()?;
+        let reasoning = self.upstream_reasoning.or(self.client_reasoning)?;
+        let long = size.input_bytes >= LONG_BYTES
+            || self.upstream_request_bytes.is_some_and(|bytes| bytes >= LONG_BYTES);
+        let high = match reasoning.summary() {
+            "high" | "xhigh" | "max" | "ultra" | "persistent" => true,
+            "unknown" => return None,
+            _ => false,
+        };
+        Some(match (long, high) {
+            (false, false) => AttemptWorkload::Normal,
+            (true, false) => AttemptWorkload::Long,
+            (false, true) => AttemptWorkload::Reasoning,
+            (true, true) => AttemptWorkload::LongReasoning,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

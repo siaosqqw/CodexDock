@@ -127,6 +127,7 @@ pub async fn client_extensions_import_skill_path(
     path: std::path::PathBuf,
 ) -> Result<SkillsSnapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        crate::modules::data_paths::validate_desk_path(&path)?;
         if path.is_dir() {
             skills_manager::import_skill_directory(&path)
         } else {

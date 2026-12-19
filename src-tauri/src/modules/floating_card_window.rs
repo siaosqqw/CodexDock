@@ -357,15 +357,18 @@ pub fn resize_floating_card_window<R: Runtime>(
     if label != FLOATING_CARD_WINDOW_LABEL && !is_instance_floating_card_window_label(label) {
         return Err("invalid_floating_card_window".to_string());
     }
-    let minimal = config::get_user_config().floating_card_minimal;
+    let settings = config::get_user_config();
+    let minimal = settings.floating_card_minimal;
+    let scale = settings.ui_scale.clamp(0.3, 2.0);
+    let size = floating_card_logical_size(minimal, height);
     window
         .set_min_size(Some(LogicalSize::new(
-            FLOATING_CARD_WIDTH,
-            floating_card_min_height(minimal),
+            FLOATING_CARD_WIDTH * scale,
+            floating_card_min_height(minimal) * scale,
         )))
         .map_err(|err| err.to_string())?;
     window
-        .set_size(floating_card_logical_size(minimal, height))
+        .set_size(LogicalSize::new(size.width * scale, size.height * scale))
         .map_err(|err| err.to_string())
 }
 

@@ -18,7 +18,7 @@ pub(crate) const TASKS_FILE: &str = "codex_wakeup_tasks.json";
 pub(crate) const HISTORY_FILE: &str = "codex_wakeup_history.json";
 const RUNTIME_CONFIG_FILE: &str = "codex_wakeup_runtime_config.json";
 const MANAGED_HOMES_DIR: &str = "codex_wakeup_homes";
-const MAX_HISTORY_ITEMS: usize = 300;
+pub(super) const MAX_HISTORY_ITEMS: usize = 300;
 const MAX_LOGGED_SEARCH_DIRS: usize = 8;
 const REQUIRED_RUNTIME_PATH_CODEX_CLI: &str = "codex_cli_path";
 const REQUIRED_RUNTIME_PATH_NODE: &str = "node_path";
@@ -409,6 +409,7 @@ impl Default for CodexWakeupState {
             tasks: Vec::new(),
             model_presets: default_model_presets(),
             model_preset_migrations: vec![
+                "preset-gpt-6-3-astra".into(),
                 GPT_5_6_MODEL_PRESETS_MIGRATION_ID.to_string(),
                 GPT_5_5_MODEL_PRESET_MIGRATION_ID.to_string(),
                 RETIRE_GPT_5_5_WAKEUP_MODEL_MIGRATION_ID.to_string(),
@@ -572,6 +573,7 @@ fn default_model_presets() -> Vec<CodexWakeupModelPreset> {
         ("preset-gpt-5-6-luna", "GPT-5.6 Luna", "gpt-5.6-luna"),
         ("preset-gpt-6-2-sol", "GPT-6.2 Sol", "gpt-6.2-sol"),
         ("preset-gpt-6-2-astra", "GPT-6.2 Astra", "gpt-6.2-astra"),
+        ("preset-gpt-6-3-astra", "GPT-6.3 Astra", "gpt-6.3-astra"),
     ];
 
     items
@@ -988,6 +990,14 @@ fn apply_model_preset_migrations(state: &mut CodexWakeupState) -> bool {
                 && !known_ids.contains(&preset.model)
         }));
         state.model_preset_migrations.push(GPT_6_2_MODEL_PRESETS_MIGRATION_ID.into());
+        changed = true;
+    }
+    const ASTRA_PRESET: &str = "preset-gpt-6-3-astra";
+    if !state.model_preset_migrations.iter().any(|id| id == ASTRA_PRESET) {
+        if !state.model_presets.iter().any(|p| p.id == ASTRA_PRESET || p.model.trim().eq_ignore_ascii_case("gpt-6.3-astra")) {
+            state.model_presets.extend(default_model_presets().into_iter().filter(|p| p.id == ASTRA_PRESET));
+        }
+        state.model_preset_migrations.push(ASTRA_PRESET.into());
         changed = true;
     }
     changed |= prefix_builtin_model_preset_names(state);
@@ -3440,4 +3450,30 @@ mod wakeup_stack_tests {
             failures.join("\n")
         );
     }
+}
+
+pub(crate) fn duplicate_task_members(state: &CodexWakeupState) -> serde_json::Value {
+    let mut members = serde_json::json!({});
+    for task in &state.tasks {
+        members[&task.id] = serde_json::json!(task.account_ids);
+    }
+    members
+}
+
+pub(crate) fn update_duplicate_task_links(
+    patch: &codex_account::ReferencePatch, undo: bool, write: bool,
+) -> Result<(), String> {
+    if patch.is_empty() { return Ok(()); }
+    let _lock = TASKS_LOCK.lock().map_err(|_| "获取 Codex 唤醒任务锁失败")?;
+    let _file_lock = task_state::lock_task_state()?;
+    let store = run_store()?;
+    let mut state = store.load()?;
+    let mut members = duplicate_task_members(&state);
+    if patch.apply(&mut members, undo, "唤醒任务")? && write {
+        for task in &mut state.tasks {
+            task.account_ids = serde_json::from_value(members[&task.id].take()).map_err(|e| e.to_string())?;
+        }
+        store.save_rules(&state, &[])?;
+    }
+    Ok(())
 }

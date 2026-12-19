@@ -512,7 +512,7 @@ where
                     }
                 }
                 Some(Ok(UpstreamMessage::Ping(value))) => {
-                    timed_until(state, Some(until), sink.send(UpstreamMessage::Pong(value)))
+                    timed_pong(state, deadline, until, sink.send(UpstreamMessage::Pong(value)))
                         .await?;
                 }
                 Some(Ok(UpstreamMessage::Pong(_) | UpstreamMessage::Frame(_))) => {}

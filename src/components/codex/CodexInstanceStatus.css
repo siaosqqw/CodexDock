@@ -1,0 +1,182 @@
+.codex-instance-summary,
+.codex-instance-filters,
+.codex-instance-read,
+.codex-instance-empty {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.codex-instance-summary {
+  justify-content: space-between;
+}
+
+.codex-instance-summary button,
+.codex-instance-empty button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.codex-instance-summary button:hover,
+.codex-instance-empty button:hover {
+  background: var(--bg-hover);
+}
+
+.codex-instance-summary button[aria-pressed="true"] {
+  color: var(--primary);
+  background: var(--primary-light);
+  font-weight: 600;
+}
+
+.codex-instance-filters b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.codex-instance-read button,
+.codex-instance-empty button {
+  color: var(--primary);
+}
+
+.codex-instance-read button:disabled {
+  opacity: .65;
+  cursor: progress;
+}
+
+.codex-instance-empty {
+  justify-content: center;
+  padding: 24px 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.codex-instances-content .instances-page {
+  container: instance-list / inline-size;
+}
+
+.codex-instances-content .instances-list.instances-list-codex {
+  background: var(--bg-secondary);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.codex-instances-content .instances-list-codex .instances-list-header {
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  border-color: var(--border);
+}
+
+.codex-instances-content .instances-list.instances-list-codex .instance-item {
+  background: transparent;
+  border-color: var(--border-light);
+}
+
+.codex-instances-content .instances-list-codex .instance-item:hover {
+  background: var(--bg-hover);
+}
+
+.codex-instances-content .instances-list.instances-list-codex :is(.instances-list-header, .instance-item) {
+  grid-template-columns: minmax(170px, 1fr) 82px minmax(180px, 1.08fr) 74px 126px 208px;
+  min-width: 0;
+  gap: 12px;
+}
+
+.codex-instances-content .instance-status-cell,
+.codex-instances-content .instance-account,
+.codex-instance-last {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.codex-instances-content .instance-account .account-select {
+  width: 100%;
+}
+
+.codex-instance-hint,
+.codex-instance-read,
+.codex-instance-project,
+.codex-instance-last {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.codex-instance-project {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.codex-instance-project > :not(b) {
+  flex: none;
+}
+
+.codex-instance-project b {
+  min-width: 0;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+}
+
+.codex-instance-last time {
+  color: var(--text-primary);
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@container instance-list (max-width: 980px) {
+  .codex-instances-content .instances-list.instances-list-codex .instances-list-header {
+    display: none;
+  }
+
+  .codex-instances-content .instances-list.instances-list-codex .instance-item {
+    grid-template-columns: minmax(155px, 1fr) minmax(140px, 1fr) minmax(208px, 1fr);
+    grid-template-areas: "identity binding tools" "status speed actions";
+    gap: 10px 16px;
+    padding: 14px;
+  }
+
+  .codex-instances-content .instance-main-info { grid-area: identity; }
+  .codex-instances-content .instance-account { grid-area: binding; }
+  .codex-instances-content .instance-actions { grid-area: actions; justify-content: flex-end; }
+  .codex-instances-content .instance-pid { grid-area: tools; justify-self: end; }
+  .codex-instances-content .instance-pid .codex-instance-last { align-items: flex-end; }
+  .codex-instances-content .instance-status-cell {
+    grid-area: status;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .codex-instances-content .instances-list.instances-list-codex .instance-item .instance-speed {
+    grid-area: speed;
+    justify-self: start;
+  }
+}
+
+@container instance-list (max-width: 602px) {
+  .codex-instances-content .instances-list.instances-list-codex .instance-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "identity status" "binding binding" "tools speed" "actions actions";
+    gap: 9px;
+  }
+  .codex-instances-content .instance-status-cell { flex-direction: column; }
+  .codex-instances-content .instance-pid { justify-self: start; }
+  .codex-instances-content .instance-pid .codex-instance-last { align-items: flex-start; }
+}

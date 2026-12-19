@@ -46,6 +46,47 @@ export async function listCodexAccounts(): Promise<CodexAccount[]> {
   return accounts;
 }
 
+export interface CodexDuplicateGroup {
+  kind: 'confirmed' | 'suspected' | 'differentWorkspace';
+  accountIds: string[];
+  recommendedId: string | null;
+}
+
+export interface CodexDuplicateReport {
+  groups: CodexDuplicateGroup[];
+  backup: { id: string; createdAt: number; accountCount: number } | null;
+  recoveryRequired: boolean;
+}
+
+export function scanCodexAccountDuplicates(): Promise<CodexDuplicateReport> {
+  return invoke('scan_codex_account_duplicates');
+}
+
+export interface CodexMergePreview {
+  revision: string;
+  groups: string[];
+  instances: string[];
+  tasks: string[];
+  serviceChanged: boolean;
+  keyScopes: number;
+  linkedAccounts: number;
+  currentReassigned: boolean;
+}
+
+export function previewCodexAccountMerge(keepId: string, accountIds: string[]): Promise<CodexMergePreview> {
+  return invoke('preview_codex_account_merge', { keepId, accountIds });
+}
+
+export function mergeCodexAccountDuplicates(
+  keepId: string, accountIds: string[], previewRevision: string,
+): Promise<CodexDuplicateReport> {
+  return invoke('merge_codex_account_duplicates', { keepId, accountIds, previewRevision });
+}
+
+export function restoreCodexAccountMerge(backupId: string): Promise<CodexDuplicateReport> {
+  return invoke('restore_codex_account_merge', { backupId });
+}
+
 export async function getCodexAccount(accountId: string): Promise<CodexAccount | null> {
   return invoke('get_codex_account', { accountId });
 }
@@ -601,16 +642,29 @@ export async function refreshAllCodexQuotas(): Promise<number> {
   return await invoke('refresh_all_codex_quotas');
 }
 
+export interface CodexRefreshItem {
+  accountId: string;
+  status: 'success' | 'skipped' | 'failed';
+  reason: string;
+}
+
+export function refreshCodexQuotasDetailed(
+  accountIds: string[], respectGroupQuotaRefresh: boolean, apiServiceOnly: boolean,
+): Promise<CodexRefreshItem[]> {
+  return invoke('refresh_codex_quotas_detailed', { accountIds, respectGroupQuotaRefresh, apiServiceOnly });
+}
+
 /** 按 ID 列表限流并发刷新配额（分组/本地访问批量）；后端统一限流并只做一次 tray 更新 */
 export async function refreshCodexQuotasBatch(
   accountIds: string[],
-  options?: { respectGroupQuotaRefresh?: boolean; background?: boolean },
+  options?: { respectGroupQuotaRefresh?: boolean; background?: boolean; apiServiceOnly?: boolean },
 ): Promise<number> {
   return await invoke('refresh_codex_quotas_batch', {
     accountIds,
     // 缺省 true：遵守分组「额度刷新」开关；显式刷新分组时传 false
     respectGroupQuotaRefresh: options?.respectGroupQuotaRefresh ?? true,
     background: options?.background ?? false,
+    ...(options?.apiServiceOnly ? { apiServiceOnly: true } : {}),
   });
 }
 

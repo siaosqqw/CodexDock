@@ -11,6 +11,7 @@ export function useCodexApiServiceAccounts(
   codexAccounts: CodexAccount[],
   collection: CodexLocalAccessCollection | null,
   loadSources = true,
+  identityIds?: Record<string, string>,
 ) {
   const antigravityAccounts = useAccountStore((store) => store.accounts);
   const fetchAntigravityAccounts = useAccountStore((store) => store.fetchAccounts);
@@ -23,9 +24,9 @@ export function useCodexApiServiceAccounts(
   const planOverview = useChatGptPlanOverview(collection?.accountIds, collection?.officialAccountBindings);
   const quotaPoolSummary = useMemo(() => serviceQuotaPools(collection, {
     sourceAccounts: codexAccounts, grants: planOverview.accounts, displaySourceIds: planOverview.displaySourceIds,
-  }, antigravityAccounts, workbuddyAccounts), [
+  }, antigravityAccounts, workbuddyAccounts, identityIds), [
     collection, codexAccounts, planOverview.accounts, planOverview.displaySourceIds,
-    antigravityAccounts, workbuddyAccounts,
+    antigravityAccounts, workbuddyAccounts, identityIds,
   ]);
 
   const view = useMemo(

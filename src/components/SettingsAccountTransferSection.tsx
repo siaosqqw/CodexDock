@@ -10,13 +10,14 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Archive, ChevronLeft, Download, FolderOpen, RefreshCw, Trash2, X } from 'lucide-react';
+import { Archive, ChevronLeft, Download, FolderOpen, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { createPortal } from 'react-dom';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
+import { CodexBackupScope, useCodexRestorePreview } from './CodexBackupScope';
+import { getWebdavSyncSettings, uploadAutoBackupToWebdav } from '../services/webdavSyncService';
 import { ExportJsonModal } from './ExportJsonModal';
-import { SingleSelectDropdown } from './SingleSelectDropdown';
 import { useExportJsonModal } from '../hooks/useExportJsonModal';
 import { useEscCloseTopmost } from '../hooks/useEscClose';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
@@ -29,7 +30,6 @@ import {
   DataTransferSelection,
   exportDataTransferJson,
   getDataTransferFileNameBase,
-  importDataTransferJson,
 } from '../services/dataTransferService';
 import {
   AUTO_BACKUP_STATE_CHANGED_EVENT,
@@ -41,7 +41,9 @@ import {
   AutoBackupFileEntry,
   AutoBackupMode,
   AutoBackupSettings,
-  autoBackupModeToSelection,
+  CODEX_ACCOUNT_SELECTION,
+  getSelectionFromAutoBackupSettings,
+  restoreCodexBackup,
   backupMaintenanceWarning,
   cancelBackupDirectoryChange,
   cleanupAutoBackupFiles,
@@ -52,16 +54,15 @@ import {
   deleteAutoBackupFile,
   extractAutoBackupPlatformJson,
   getAutoBackupState,
-  getSelectionFromAutoBackupSettings,
   listAutoBackupFiles,
   normalizeAutoBackupPlatforms,
   openAutoBackupDir,
   previewBackupDirectoryChange,
   readAutoBackupFile,
   saveAutoBackupSettings,
-  selectionToAutoBackupMode,
 } from '../services/scheduledBackupService';
-import { ALL_PLATFORM_IDS, PlatformId } from '../types/platform';
+import type { PlatformId } from '../types/platform';
+import { useCodexAccountStore } from '../stores/useCodexAccountStore';
 import { getPlatformLabel } from '../utils/platformMeta';
 import { presentWindowsOperationError } from '../utils/windowsOperationDialog';
 
@@ -73,24 +74,8 @@ interface TransferFeedback {
   text: string;
 }
 
-const DEFAULT_TRANSFER_SELECTION: DataTransferSelection = {
-  includeAccounts: true,
-  includeConfig: true,
-};
-
 const BACKUP_FILE_NAME_REGEX =
-  /^cockpit_(auto|manual)_backup_(full|accounts|config)_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:_token-refresh-[a-f0-9-]{36})?(?:_mfa-pending)?\.(json|zip)$/i;
-
-const BACKUP_USAGE_SOURCE_ORDER = [
-  'scheduled',
-  'claude',
-  'codex',
-  'workbuddy',
-  'workbuddy_ai',
-  'minimaxcode',
-  'codebuddy',
-  'trae',
-] as const;
+  /^codexdock_(auto|manual)_backup_(full|accounts|config)_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:_token-refresh-[a-f0-9-]{36})?(?:_mfa-pending)?\.(json|zip)$/i;
 
 function normalizeError(error: unknown): string {
   return String(error).replace(/^Error:\s*/, '');
@@ -132,10 +117,6 @@ function renderToBody(node: ReactNode) {
     return null;
   }
   return createPortal(node, document.body);
-}
-
-function hasSelection(selection: DataTransferSelection): boolean {
-  return selection.includeAccounts || selection.includeConfig;
 }
 
 function accountImportErrors(result: DataTransferImportResult, t: Parameters<typeof getPlatformLabel>[1]): string {
@@ -225,6 +206,9 @@ export function SettingsAccountTransferSection({
   const backupLoadVersionRef = useRef(0);
   const backupMigrationErrorRef = useRef<HTMLDivElement | null>(null);
 
+  const [exportSelection, setExportSelection] = useState(CODEX_ACCOUNT_SELECTION);
+  const { ask: previewRestore, modal: restoreModal } = useCodexRestorePreview();
+  const [uploadingBackup, setUploadingBackup] = useState<string | null>(null);
   const [showExportOptionsModal, setShowExportOptionsModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [showBackupManagerModal, setShowBackupManagerModal] = useState(false);
@@ -233,12 +217,6 @@ export function SettingsAccountTransferSection({
   const [feedback, setFeedback] = useState<TransferFeedback | null>(null);
   const [backupFeedback, setBackupFeedback] = useState<TransferFeedback | null>(null);
   const [importProgress, setImportProgress] = useState<AccountTransferImportProgress | null>(null);
-  const [exportSelection, setExportSelection] = useState<DataTransferSelection>({
-    ...DEFAULT_TRANSFER_SELECTION,
-  });
-  const [importSelection, setImportSelection] = useState<DataTransferSelection>({
-    ...DEFAULT_TRANSFER_SELECTION,
-  });
   const [backupSettings, setBackupSettings] = useState<AutoBackupSettings | null>(null);
   const [backupFiles, setBackupFiles] = useState<AutoBackupFileEntry[]>([]);
   const [backupUsage, setBackupUsage] = useState<BackupUsageSummary | null>(null);
@@ -250,7 +228,6 @@ export function SettingsAccountTransferSection({
   const [backupImportingFile, setBackupImportingFile] = useState<string | null>(null);
   const [backupDownloadingFile, setBackupDownloadingFile] = useState<string | null>(null);
   const [backupDownloadingPlatform, setBackupDownloadingPlatform] = useState<string | null>(null);
-  const [backupPlatformFilter, setBackupPlatformFilter] = useState<PlatformId | 'all'>('all');
   const [backupRetentionInput, setBackupRetentionInput] = useState('15');
   const [backupDirectorySaving, setBackupDirectorySaving] = useState(false);
   const [backupCleanupRunning, setBackupCleanupRunning] = useState(false);
@@ -278,24 +255,11 @@ export function SettingsAccountTransferSection({
   );
 
   const exportModal = useExportJsonModal({
-    exportFilePrefix: 'cockpit_data_backup',
+    exportFilePrefix: 'codexdock_accounts',
+    privateFile: true,
     exportJsonByIds: async () => exportDataTransferJson(exportSelection),
     onError: setExportFailed,
   });
-
-  const toggleSelection = useCallback(
-    (
-      current: DataTransferSelection,
-      setSelection: Dispatch<SetStateAction<DataTransferSelection>>,
-      key: keyof DataTransferSelection,
-    ) => {
-      setSelection({
-        ...current,
-        [key]: !current[key],
-      });
-    },
-    [],
-  );
 
   const handleExport = useCallback(() => {
     setFeedback(null);
@@ -308,17 +272,10 @@ export function SettingsAccountTransferSection({
   }, [exportModal.preparing]);
 
   const handleConfirmExport = useCallback(async () => {
-    if (!hasSelection(exportSelection)) {
-      setFeedback({
-        tone: 'error',
-        text: t('settings.transfer.errors.selectionRequired'),
-      });
-      return;
-    }
     setFeedback(null);
     setShowExportOptionsModal(false);
     await exportModal.startExport(['data'], getDataTransferFileNameBase(exportSelection));
-  }, [exportModal, exportSelection, t]);
+  }, [exportModal, exportSelection]);
 
   const closeImportModal = useCallback(() => {
     if (importing) return;
@@ -448,8 +405,11 @@ export function SettingsAccountTransferSection({
         );
       }
 
+      if (result.config_result?.skipped_deleted_provider_count) {
+        parts.push(`已跳过 ${result.config_result.skipped_deleted_provider_count} 个本机已删除的供应商`);
+      }
       if (result.config_result?.needs_restart) {
-        parts.push(t('settings.transfer.feedback.restartRequired'));
+        parts.push('唤醒已暂停，请重启 CodexDock 后核对设置');
       }
 
       if (accountError) {
@@ -475,7 +435,6 @@ export function SettingsAccountTransferSection({
   const executeImportContent = useCallback(
     async (
       content: string,
-      selection: DataTransferSelection,
       setTargetFeedback: FeedbackSetter,
       options: {
         clearJsonInput?: boolean;
@@ -491,14 +450,6 @@ export function SettingsAccountTransferSection({
         return false;
       }
 
-      if (!hasSelection(selection)) {
-        setTargetFeedback({
-          tone: 'error',
-          text: t('settings.transfer.errors.selectionRequired'),
-        });
-        return false;
-      }
-
       const showProgress = options.showProgress !== false;
 
       setImporting(true);
@@ -509,7 +460,12 @@ export function SettingsAccountTransferSection({
       });
 
       try {
-        const result = await importDataTransferJson(trimmed, {
+        const selection = await previewRestore(trimmed);
+        if (!selection) {
+          setTargetFeedback(null);
+          return false;
+        }
+        const result = await restoreCodexBackup(trimmed, {
           ...selection,
           onAccountProgress: showProgress
             ? (progress) => {
@@ -539,6 +495,8 @@ export function SettingsAccountTransferSection({
           return false;
         }
 
+        const store = useCodexAccountStore.getState();
+        await Promise.all([store.fetchAccounts(), store.fetchCurrentAccount()]);
         const feedback = buildImportFeedback(result);
         setTargetFeedback(feedback);
         if (options.clearJsonInput && feedback.tone === 'success') {
@@ -561,17 +519,17 @@ export function SettingsAccountTransferSection({
         }
       }
     },
-    [buildImportFeedback, t],
+    [buildImportFeedback, previewRestore, t],
   );
 
   const handleImportContent = useCallback(
     async (content: string) => {
-      await executeImportContent(content, importSelection, setFeedback, {
+      await executeImportContent(content, setFeedback, {
         clearJsonInput: true,
         showProgress: true,
       });
     },
-    [executeImportContent, importSelection],
+    [executeImportContent],
   );
 
   const handlePickImportFile = useCallback(() => {
@@ -587,51 +545,6 @@ export function SettingsAccountTransferSection({
       await handleImportContent(content);
     },
     [handleImportContent],
-  );
-
-  const renderSelectionControls = useCallback(
-    (
-      selection: DataTransferSelection,
-      setSelection: Dispatch<SetStateAction<DataTransferSelection>>,
-      disabled: boolean,
-    ) => (
-      <div className="settings-transfer-selection-group">
-        <div className="settings-transfer-selection-title">{t('settings.transfer.selectionTitle')}</div>
-        <label className="settings-transfer-selection-item">
-          <input
-            type="checkbox"
-            checked={selection.includeAccounts}
-            onChange={() => toggleSelection(selection, setSelection, 'includeAccounts')}
-            disabled={disabled}
-          />
-          <div className="settings-transfer-selection-copy">
-            <div className="settings-transfer-selection-name">
-              {t('settings.transfer.accountsOptionTitle')}
-            </div>
-            <div className="settings-transfer-selection-desc">
-              {t('settings.transfer.accountsOptionDesc')}
-            </div>
-          </div>
-        </label>
-        <label className="settings-transfer-selection-item">
-          <input
-            type="checkbox"
-            checked={selection.includeConfig}
-            onChange={() => toggleSelection(selection, setSelection, 'includeConfig')}
-            disabled={disabled}
-          />
-          <div className="settings-transfer-selection-copy">
-            <div className="settings-transfer-selection-name">
-              {t('settings.transfer.configOptionTitle')}
-            </div>
-            <div className="settings-transfer-selection-desc">
-              {t('settings.transfer.configOptionDesc')}
-            </div>
-          </div>
-        </label>
-      </div>
-    ),
-    [t, toggleSelection],
   );
 
   const loadAutoBackupState = useCallback(
@@ -755,18 +668,6 @@ export function SettingsAccountTransferSection({
     [backupSettings, persistAutoBackupSettings],
   );
 
-  const handleBackupModeChange = useCallback(
-    async (mode: AutoBackupMode) => {
-      if (!backupSettings) return;
-      await persistAutoBackupSettings({
-        enabled: backupSettings.enabled,
-        selection: autoBackupModeToSelection(mode),
-        retentionDays: backupSettings.retention_days,
-      });
-    },
-    [backupSettings, persistAutoBackupSettings],
-  );
-
   const commitBackupRetentionDays = useCallback(
     async (rawValue: string) => {
       if (!backupSettings) return;
@@ -823,7 +724,7 @@ export function SettingsAccountTransferSection({
         trigger: 'manual',
         selection,
         retentionDays: backupSettings.retention_days,
-        markAsLastRun: true,
+        markAsLastRun: false,
       });
       await loadAutoBackupState(true);
       const feedbackKey =
@@ -906,12 +807,27 @@ export function SettingsAccountTransferSection({
     [loadAutoBackupState, t],
   );
 
+  const uploadExistingBackup = async (fileName: string) => {
+    setUploadingBackup(fileName);
+    try {
+      const settings = await getWebdavSyncSettings();
+      if (!settings.enabled) throw new Error('请在「WebDAV 同步」中先配置并启用同步。');
+      if (!window.confirm(`将本地压缩包 ${fileName.replace(/\.json$/, '.zip')} 补传到 ${settings.url} 的 ${settings.remote_dir} 目录？文件未加密，可能包含登录凭据及密钥。`)) return;
+      await uploadAutoBackupToWebdav(fileName);
+      setBackupFeedback({ tone: 'success', text: `已补传 ${fileName}` });
+    } catch (error) {
+      setBackupFeedback({ tone: 'error', text: normalizeError(error) });
+    } finally {
+      setUploadingBackup(null);
+    }
+  };
+
   const handleImportBackup = useCallback(
     async (fileName: string) => {
       setBackupImportingFile(fileName);
       try {
         const content = await readAutoBackupFile(fileName);
-        await executeImportContent(content, DEFAULT_TRANSFER_SELECTION, setBackupFeedback, {
+        await executeImportContent(content, setBackupFeedback, {
           clearJsonInput: false,
           showProgress: false,
         });
@@ -1203,7 +1119,7 @@ export function SettingsAccountTransferSection({
 
   const handleCleanupBehaviorBackups = useCallback(async () => {
     if (backupCleanupRunning) return;
-    const confirmed = window.confirm(t('settings.transfer.backup.behaviorCleanupConfirm'));
+    const confirmed = window.confirm('清理 Codex 历史行为快照？每个实例保留最近一份，账号备份不会删除。');
     if (!confirmed) return;
     setBackupCleanupRunning(true);
     setBackupFeedback({
@@ -1232,11 +1148,8 @@ export function SettingsAccountTransferSection({
     }
   }, [backupCleanupRunning, loadAutoBackupState, t]);
 
-  const backupSelection = backupSettings
-    ? getSelectionFromAutoBackupSettings(backupSettings)
-    : DEFAULT_TRANSFER_SELECTION;
-  const backupMode = selectionToAutoBackupMode(backupSelection);
   const backupControlsDisabled =
+    uploadingBackup !== null ||
     backupSaving ||
     backupRunning ||
     backupImportingFile !== null ||
@@ -1245,53 +1158,14 @@ export function SettingsAccountTransferSection({
     backupDownloadingPlatform !== null ||
     backupDirectorySaving ||
     backupCleanupRunning;
-  const backupPlatformOptions = useMemo(() => {
-    const present = new Set<PlatformId>();
-    for (const file of backupFiles) {
-      for (const item of normalizeAutoBackupPlatforms(file.platforms)) {
-        present.add(item.platform);
-      }
-    }
-    return ALL_PLATFORM_IDS.filter((platform) => present.has(platform));
-  }, [backupFiles]);
-  const visibleBackupFiles = useMemo(() => {
-    if (backupPlatformFilter === 'all') {
-      return backupFiles;
-    }
-    return backupFiles.filter((file) =>
-      normalizeAutoBackupPlatforms(file.platforms).some(
-        (item) => item.platform === backupPlatformFilter,
-      ),
-    );
-  }, [backupFiles, backupPlatformFilter]);
   const backupUsageEntries = useMemo(() => {
     if (!backupUsage) return [];
-    const entriesBySource = new Map(backupUsage.entries.map((entry) => [entry.source, entry]));
-    const knownEntries = BACKUP_USAGE_SOURCE_ORDER.map(
-      (source): BackupUsageSummary['entries'][number] =>
-        entriesBySource.get(source) ?? {
-          source,
-          file_count: 0,
-          size_bytes: 0,
-          path: '',
-        },
-    );
-    const knownSources = new Set<string>(BACKUP_USAGE_SOURCE_ORDER);
-    return [
-      ...knownEntries,
-      ...backupUsage.entries.filter((entry) => !knownSources.has(entry.source)),
-    ];
+    return backupUsage.entries.filter(entry => entry.source === 'scheduled' || entry.source === 'codex');
   }, [backupUsage]);
   const migrationPercent = backupMigrationPercent(backupMigrationProgress);
   const migrationPhaseLabel = backupMigrationProgress
     ? t(`settings.transfer.backup.migrationProgress.phases.${backupMigrationProgress.phase}`)
     : t('settings.transfer.backup.migrationProgress.phases.scanning');
-
-  useEffect(() => {
-    if (backupPlatformFilter === 'all') return;
-    if (backupPlatformOptions.includes(backupPlatformFilter)) return;
-    setBackupPlatformFilter('all');
-  }, [backupPlatformFilter, backupPlatformOptions]);
 
   const formatBackupTime = useCallback((value: string | number | null | undefined) => {
     if (value == null) {
@@ -1368,10 +1242,11 @@ export function SettingsAccountTransferSection({
 
   return (
     <>
+      {restoreModal}
       <div className="group-title">
         {directoryEntryOnly
           ? t('settings.transfer.backup.directoryTitle')
-          : t('settings.general.accountManagement')}
+          : 'Codex 账号与配置备份'}
       </div>
       <div className="settings-group">
         <div className="settings-row settings-row--align-start">
@@ -1449,7 +1324,7 @@ export function SettingsAccountTransferSection({
             <div className="settings-row">
               <div className="row-label">
                 <div className="row-title">{t('settings.transfer.exportTitle')}</div>
-                <div className="row-desc">{t('settings.transfer.exportDesc')}</div>
+                <div className="row-desc">可选择账号、配置或两者一起导出。请妥善保管未加密的文件。</div>
               </div>
               <div className="row-control">
                 <button
@@ -1466,7 +1341,7 @@ export function SettingsAccountTransferSection({
             <div className="settings-row">
               <div className="row-label">
                 <div className="row-title">{t('settings.transfer.importTitle')}</div>
-                <div className="row-desc">{t('settings.transfer.importDesc')}</div>
+                <div className="row-desc">先预览再选择恢复范围。兼容 Cockpit Tools 备份中的 Codex 账号。</div>
               </div>
               <div className="row-control">
                 <button
@@ -1742,10 +1617,9 @@ export function SettingsAccountTransferSection({
 
               <div className="modal-body settings-transfer-modal-body">
                 <p className="settings-transfer-modal-desc">
-                  {t('settings.transfer.exportModalDesc')}
+                  请选择需要导出的数据。请仅保存到你信任的位置。
                 </p>
-
-                {renderSelectionControls(exportSelection, setExportSelection, exportModal.preparing)}
+                <CodexBackupScope selection={exportSelection} onChange={setExportSelection} disabled={exportModal.preparing} />
 
                 <div className="settings-transfer-modal-actions">
                   <button
@@ -1760,7 +1634,7 @@ export function SettingsAccountTransferSection({
                     onClick={() => {
                       void handleConfirmExport();
                     }}
-                    disabled={exportModal.preparing || !hasSelection(exportSelection)}
+                    disabled={exportModal.preparing}
                   >
                     {exportModal.preparing ? (
                       <RefreshCw size={16} className="loading-spinner" />
@@ -1791,10 +1665,8 @@ export function SettingsAccountTransferSection({
 
               <div ref={modalBodyRef} className="modal-body settings-transfer-modal-body">
                 <p className="settings-transfer-modal-desc">
-                  {t('settings.transfer.importModalDesc')}
+                  打开文件或粘贴 JSON 后先显示恢复预览，确认后才会写入。
                 </p>
-
-                {renderSelectionControls(importSelection, setImportSelection, importing)}
 
                 <div className="settings-transfer-import-block">
                   <div className="settings-transfer-import-title">
@@ -1806,7 +1678,7 @@ export function SettingsAccountTransferSection({
                   <button
                     className="btn btn-secondary"
                     onClick={handlePickImportFile}
-                    disabled={importing || !hasSelection(importSelection)}
+                    disabled={importing}
                   >
                     {importing ? <RefreshCw size={16} className="loading-spinner" /> : <FolderOpen size={16} />}
                     {t('common.shared.import.pickFile')}
@@ -1842,7 +1714,7 @@ export function SettingsAccountTransferSection({
                     onClick={() => {
                       void handleImportContent(jsonInput);
                     }}
-                    disabled={importing || !jsonInput.trim() || !hasSelection(importSelection)}
+                    disabled={importing || !jsonInput.trim()}
                   >
                     {importing ? <RefreshCw size={16} className="loading-spinner" /> : <Download size={16} />}
                     {t('modals.import.importBtn')}
@@ -1950,7 +1822,7 @@ export function SettingsAccountTransferSection({
                       <label className="switch" aria-label={t('settings.transfer.backup.autoTitle')}>
                         <input
                           type="checkbox"
-                          checked={backupSettings?.enabled ?? true}
+                          checked={Boolean(backupSettings?.enabled)}
                           onChange={(event) => {
                             void handleBackupEnabledChange(event.target.checked);
                           }}
@@ -1996,22 +1868,22 @@ export function SettingsAccountTransferSection({
                       {t('settings.transfer.backup.typeTitle')}
                     </div>
                     <div className="settings-backup-manager-desc">
-                      {t('settings.transfer.backup.typeDesc')}
+                      同时用于立即备份、每日备份和 WebDAV 上传。
                     </div>
-                    <SingleSelectDropdown
-                      className="settings-dropdown"
-                      value={backupMode}
-                      options={[
-                        { value: 'full', label: t('settings.transfer.backup.typeFull') },
-                        { value: 'accounts', label: t('settings.transfer.backup.typeAccounts') },
-                        { value: 'config', label: t('settings.transfer.backup.typeConfig') },
-                      ]}
-                      onChange={(nextValue) => {
-                        void handleBackupModeChange(nextValue as AutoBackupMode);
-                      }}
-                      disabled={backupControlsDisabled || !backupSettings}
-                      ariaLabel={t('settings.transfer.backup.typeTitle')}
-                    />
+                    <div>
+                      {backupSettings && <CodexBackupScope
+                        selection={getSelectionFromAutoBackupSettings(backupSettings)}
+                        disabled={backupControlsDisabled}
+                        onChange={selection => {
+                          if (selection.includeConfig && !backupSettings.include_config && !window.confirm(
+                            '备份将包含 Codex 配置。已启用 WebDAV 时，配置也会上传到远端，账号和配置一起备份时还包含供应商密钥。确认更改？'
+                          )) return;
+                          void persistAutoBackupSettings({
+                            enabled: backupSettings.enabled, selection, retentionDays: backupSettings.retention_days,
+                          });
+                        }}
+                      />}
+                    </div>
                   </div>
 
                   <div className="settings-backup-manager-card">
@@ -2056,7 +1928,7 @@ export function SettingsAccountTransferSection({
                         {t('settings.transfer.backup.directoryTitle')}
                       </div>
                       <div className="settings-backup-manager-desc">
-                        {t('settings.transfer.backup.directoryDesc')}
+                        定期备份和 Codex 快照保存到所选目录，可迁移到其他磁盘。
                       </div>
                     </div>
                     <button
@@ -2092,7 +1964,7 @@ export function SettingsAccountTransferSection({
                         {t('settings.transfer.backup.usageTitle')}
                       </div>
                       <div className="settings-backup-manager-desc">
-                        {t('settings.transfer.backup.usageDesc')}
+                        统计本地定期备份和 Codex 行为快照的占用。
                       </div>
                     </div>
                     <div className="settings-backup-usage-total">
@@ -2140,30 +2012,8 @@ export function SettingsAccountTransferSection({
                     {t('settings.transfer.backup.listTitle')}
                   </div>
                   <div className="settings-backup-manager-desc">
-                    {t('settings.transfer.backup.listDesc')}
+                    恢复前可预览账号和配置。也可以下载副本，或补传已有压缩包到 WebDAV。
                   </div>
-
-                  {backupPlatformOptions.length > 0 && (
-                    <div className="settings-backup-platform-filter">
-                      <span>{t('settings.transfer.backup.platformFilterLabel')}</span>
-                      <SingleSelectDropdown
-                        className="settings-dropdown"
-                        value={backupPlatformFilter}
-                        options={[
-                          { value: 'all', label: t('settings.transfer.backup.platformFilterAll') },
-                          ...backupPlatformOptions.map((platform) => ({
-                            value: platform,
-                            label: getPlatformLabel(platform, t),
-                          })),
-                        ]}
-                        onChange={(nextValue) =>
-                          setBackupPlatformFilter(nextValue as PlatformId | 'all')
-                        }
-                        disabled={backupControlsDisabled}
-                        ariaLabel={t('settings.transfer.backup.platformFilterLabel')}
-                      />
-                    </div>
-                  )}
 
                   <div className="settings-backup-list-wrap">
                     {backupLoading ? (
@@ -2180,18 +2030,9 @@ export function SettingsAccountTransferSection({
                           {t('settings.transfer.backup.emptyDesc')}
                         </div>
                       </div>
-                    ) : visibleBackupFiles.length === 0 ? (
-                      <div className="settings-backup-empty">
-                        <div className="settings-backup-empty-title">
-                          {t('settings.transfer.backup.platformEmptyTitle')}
-                        </div>
-                        <div className="settings-backup-empty-desc">
-                          {t('settings.transfer.backup.platformEmptyDesc')}
-                        </div>
-                      </div>
                     ) : (
                       <div className="settings-backup-list">
-                        {visibleBackupFiles.map((file) => {
+                        {backupFiles.map((file) => {
                           const meta = parseManagedBackupMeta(file.file_name);
                           const isDeleting = backupDeletingFile === file.file_name;
                           const isImportingBackup = backupImportingFile === file.file_name;
@@ -2276,6 +2117,11 @@ export function SettingsAccountTransferSection({
                                 </div>
                               )}
                               <div className="settings-backup-item-actions">
+                                {file.archive_file_name && <button className="btn btn-secondary btn-sm"
+                                  disabled={backupControlsDisabled} onClick={() => void uploadExistingBackup(file.file_name)}>
+                                  {uploadingBackup === file.file_name ? <RefreshCw size={14} className="loading-spinner" /> : <Upload size={14} />}
+                                  补传 WebDAV
+                                </button>}
                                 <button
                                   className="btn btn-secondary btn-sm"
                                   onClick={() => {

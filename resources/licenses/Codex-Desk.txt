@@ -1,0 +1,13 @@
+CodexDock 0.1.0
+
+Based on Cockpit Tools by jlcodes99 and contributors.
+Original source: https://github.com/jlcodes99/cockpit-tools
+Base revision: 910f22f8d51b01bfddab2d93808323745c7ff505
+Codex updates from v1.6.1: 3b8ad24d63a8f141fc6739b007a1ac663453a84b
+Adaptation: Codex-only desktop workspace, isolated profiles, manual copying and rollback,
+a separate command-line interface, application identity and local defaults.
+License for this adaptation: Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+The upstream author's disclaimer and separate commercial licensing terms are available in
+https://github.com/jlcodes99/cockpit-tools/blob/910f22f8d51b01bfddab2d93808323745c7ff505/README.md
+Third-party components retain their respective licenses.

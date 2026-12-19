@@ -14,7 +14,7 @@ export default function ProxyManagementPage() {
     <CodexProxyWorkspaceProvider key={revision} accounts={accounts}
       accountId={request.platform === 'codex' ? request.accountId : undefined}
       initialSection={request.section}>
-      <CodexProxyWorkspace platform={request.platform} accountId={request.accountId} />
+      <CodexProxyWorkspace />
     </CodexProxyWorkspaceProvider>
   );
 }

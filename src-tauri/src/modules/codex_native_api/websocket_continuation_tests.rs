@@ -1,4 +1,5 @@
 use super::*;
+use crate::modules::codex_native_api::diagnostics::{CheckpointState, ContinuationSource};
 
 fn invalid_previous() -> Value {
     json!({"type":"error","status":400,"error":{"type":"invalid_request_error","message":"Invalid `previous_response_id`."}})
@@ -156,8 +157,123 @@ async fn terminal_with_timeout(socket: &mut ClientSocket, timeout: Duration) -> 
 }
 
 #[tokio::test]
+async fn websocket_wait_ignores_heartbeats_and_invalid_json_on_new_and_reused_sockets() {
+    for reused in [false, true] {
+        let fixture = Fixture::start(Behavior::HeartbeatsThenMalformed { reused }, policy(), false).await;
+        let mut socket = connect(&fixture).await;
+        if reused {
+            socket.send(ClientMessage::Text(root().to_string().into())).await.unwrap();
+            assert_eq!(terminal(&mut socket).await.last().unwrap()["type"], "response.completed");
+        }
+        let mut turn = root();
+        turn["input"][0]["content"] = json!("wait for a response");
+        socket.send(ClientMessage::Text(turn.to_string().into())).await.unwrap();
+        let events = terminal(&mut socket).await;
+        assert_eq!(events.last().unwrap()["error"]["code"], "invalid_upstream_event", "{events:?}");
+        assert_eq!(fixture.first.attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(fixture.first.requests.lock().unwrap().len(), 1 + usize::from(reused));
+        let _ = socket.close(None).await;
+        let host = fixture.host.clone();
+        fixture.finish().await;
+        let reports = host.reports.lock().unwrap();
+        let failed = reports.iter().find(|report| !report.success).unwrap();
+        let attempts = &failed.diagnostics.as_ref().unwrap().attempts;
+        assert_eq!(attempts.len(), 1);
+        assert!(attempts[0].upload_ms.is_some());
+        assert_eq!(attempts[0].upstream_wait_ms, None);
+    }
+}
+
+#[tokio::test]
+async fn websocket_uploaded_turn_loss_only_reconnects_after_explicit_admission_rejection() {
+    for (rejection, tool) in [(false, false), (false, true), (true, false)] {
+        let fixture = Fixture::start(Behavior::DisconnectReused { rejection, tool }, policy(), false).await;
+        let mut socket = connect(&fixture).await;
+        socket.send(ClientMessage::Text(root().to_string().into())).await.unwrap();
+        assert_eq!(terminal(&mut socket).await.last().unwrap()["type"], "response.completed");
+        let mut turn = root();
+        turn["input"][0]["content"] = json!("one user turn");
+        socket.send(ClientMessage::Text(turn.to_string().into())).await.unwrap();
+        let events = terminal(&mut socket).await;
+        if rejection {
+            assert_eq!(events.last().unwrap()["type"], "response.completed", "{events:?}");
+        } else {
+            assert_eq!(events.last().unwrap()["error"]["code"], "upstream_websocket_lost", "{events:?}");
+            assert_eq!(events.iter().filter(|item| item["type"] == "response.output_item.added").count(), usize::from(tool));
+        }
+        assert_eq!(fixture.first.requests.lock().unwrap().len(), 2 + usize::from(rejection));
+        assert_eq!(fixture.first.attempts.load(Ordering::SeqCst), 1 + usize::from(rejection));
+        assert_eq!(fixture.second.attempts.load(Ordering::SeqCst), 0);
+        let _ = socket.close(None).await;
+        let host = fixture.host.clone();
+        fixture.finish().await;
+        let reports = host.reports.lock().unwrap();
+        let last = reports.last().unwrap().diagnostics.as_ref().unwrap();
+        let uploaded = &last.attempts[0];
+        assert!(uploaded.upload_ms.is_some());
+        assert_eq!(uploaded.upstream_wait_ms.is_some(), tool);
+        if !rejection {
+            assert_eq!(uploaded.switch_blocked_reason.as_deref(), Some("execution_uncertain"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn websocket_first_event_timeout_after_upload_does_not_retry_or_switch() {
+    let fixture = Fixture::start(
+        Behavior::SilentAfterUpload,
+        ExecutionPolicy {
+            websocket_initial_timeout: Duration::from_millis(150),
+            bootstrap_retries: 2,
+            ..policy()
+        },
+        false,
+    ).await;
+    let events = fixture.request(root(), 1).await;
+    assert_eq!(events[0]["error"]["code"], "websocket_initial_timeout");
+    assert_eq!(fixture.first.requests.lock().unwrap().len(), 1);
+    assert!(fixture.second.requests.lock().unwrap().is_empty());
+    let host = fixture.host.clone();
+    fixture.finish().await;
+    let reports = host.reports.lock().unwrap();
+    let attempts = &reports[0].diagnostics.as_ref().unwrap().attempts;
+    assert_eq!(attempts.len(), 1);
+    assert!(attempts[0].upload_ms.is_some() && attempts[0].upstream_wait_ms.is_none());
+    assert_eq!(attempts[0].switch_blocked_reason.as_deref(), Some("execution_uncertain"));
+}
+
+#[tokio::test]
+async fn websocket_proxy_change_reconnects_before_dispatching_one_new_turn() {
+    let fixture = Fixture::start(Behavior::Success, policy(), false).await;
+    let mut socket = connect(&fixture).await;
+    socket.send(ClientMessage::Text(root().to_string().into())).await.unwrap();
+    assert_eq!(terminal(&mut socket).await.last().unwrap()["response"]["id"], "completed");
+    // A loopback proxy terminates the next upgrade directly. It cannot forward
+    // anywhere. Reusing the original socket would bypass this endpoint.
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", proxy.local_addr().unwrap());
+    let probe = fixture.second.clone();
+    let router = Router::new().route("/a/responses", get(move |headers, ws| endpoint(probe.clone(), headers, ws)));
+    let task = tokio::spawn(async move { axum::serve(proxy, router).await.unwrap(); });
+    *fixture.host.proxy_url.lock().unwrap() = Some(url);
+    let mut turn = root();
+    turn["input"][0]["content"] = json!("after proxy change");
+    socket.send(ClientMessage::Text(turn.to_string().into())).await.unwrap();
+    assert_eq!(terminal(&mut socket).await.last().unwrap()["response"]["id"], "completed-b");
+    assert_eq!(fixture.first.requests.lock().unwrap().len(), 1);
+    assert_eq!(fixture.second.requests.lock().unwrap().len(), 1);
+    let _ = socket.close(None).await;
+    task.abort();
+    let host = fixture.host.clone();
+    fixture.finish().await;
+    let reports = host.reports.lock().unwrap();
+    assert_eq!(reports.len(), 2);
+    assert!(reports.iter().all(|r| r.success && r.account_id == "a"));
+}
+
+#[tokio::test]
 async fn invalid_continuation_recovers_complete_history_on_new_and_reused_sockets() {
-    for reconnect in [false, true] {
+    for (reconnect, socket_only) in [(false, false), (true, false), (false, true)] {
         for delayed in [false, true] {
             let fixture = Fixture::start(
                 Behavior::Continuation {
@@ -179,6 +295,9 @@ async fn invalid_continuation_recovers_complete_history_on_new_and_reused_socket
                 terminal(&mut socket).await.last().unwrap()["type"],
                 "response.completed"
             );
+            if socket_only {
+                remove_completed_checkpoint(&fixture);
+            }
             if reconnect {
                 let _ = socket.close(None).await;
                 socket = connect(&fixture).await;
@@ -222,6 +341,19 @@ async fn invalid_continuation_recovers_complete_history_on_new_and_reused_socket
                 assert!(report.success);
                 let diagnostics = report.diagnostics.as_ref().unwrap();
                 assert_eq!(diagnostics.attempts.len(), 2);
+                let rejected = &diagnostics.attempts[0];
+                assert_eq!(rejected.continuation_source, Some(if socket_only {
+                    ContinuationSource::Socket
+                } else {
+                    ContinuationSource::Durable
+                }));
+                assert!(rejected.checkpoint_state.is_none());
+                let recovered = &diagnostics.attempts[1];
+                assert_eq!(recovered.checkpoint_state, Some(CheckpointState::Durable));
+                assert!(recovered.continuation_source.is_none());
+                for attempt in &diagnostics.attempts {
+                    assert!(attempt.upload_ms.unwrap() + attempt.upstream_wait_ms.unwrap() <= attempt.latency_ms);
+                }
                 assert!(diagnostics
                     .attempts
                     .iter()
@@ -288,6 +420,50 @@ async fn prime_large_connection_with_input(
 }
 
 #[tokio::test]
+async fn websocket_quota_message_rebuilds_reused_and_idle_reconnected_turns() {
+    for (idle_close, delayed) in [(false, false), (true, false), (true, true)] {
+        let mut error = json!({"type":"error","status":429,
+            "error":{"message":"The usage limit has been reached"}});
+        let behavior = if idle_close {
+            error["error"]["code"] = json!("server_error");
+            Behavior::IdleCloseThenError { error, delayed }
+        } else {
+            Behavior::Continuation { error, delayed: false, business: None, always: false }
+        };
+        let fixture = Fixture::start(behavior, policy(), false).await;
+        let mut socket = connect(&fixture).await;
+        socket.send(ClientMessage::Text(root().to_string().into())).await.unwrap();
+        assert_eq!(terminal(&mut socket).await.last().unwrap()["response"]["id"], "completed");
+        if idle_close {
+            // The socket transcript is the only remaining complete checkpoint.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let db = rusqlite::Connection::open(fixture.path.join("identity.sqlite")).unwrap();
+            assert_eq!(db.execute("DELETE FROM native_rebuild_checkpoints_v1 WHERE response=?1", ["completed"]).unwrap(), 1);
+        }
+        socket.send(ClientMessage::Text(next().to_string().into())).await.unwrap();
+        let events = terminal(&mut socket).await;
+        assert_eq!(events.last().unwrap()["response"]["id"], "completed-b", "idle_close={idle_close}, delayed={delayed}, {events:?}");
+        assert!(!events.iter().any(|event| event["type"] == "error"));
+        assert_eq!(fixture.first.requests.lock().unwrap().len(), 2);
+        assert_eq!(fixture.first.handshakes.lock().unwrap().len(), if idle_close { 2 } else { 1 });
+        {
+            let backup = fixture.second.requests.lock().unwrap();
+            assert_eq!(backup.len(), 1);
+            let replay = &backup[0].1;
+            assert!(replay.get("previous_response_id").is_none());
+            assert_eq!(replay["input"].as_array().unwrap().len(), 3);
+            assert_eq!(replay["input"][0]["content"], "original context");
+            assert_eq!(replay["input"][1]["role"], "assistant");
+            assert_eq!(replay["input"][2]["content"], "next turn");
+            assert_eq!(replay["instructions"], "preserve instructions");
+        }
+        assert_eq!(*fixture.host.failures.lock().unwrap(), vec![("a".into(), 429, None)]);
+        let _ = socket.close(None).await;
+        fixture.finish().await;
+    }
+}
+
+#[tokio::test]
 async fn websocket_quota_failover_uses_large_connection_checkpoint() {
     let fixture = Fixture::start(
         Behavior::Continuation {
@@ -340,7 +516,11 @@ async fn websocket_quota_failover_uses_large_connection_checkpoint() {
         vec![("a".into(), 429, Some(Duration::from_secs(60)))]
     );
     let _ = socket.close(None).await;
+    let host = fixture.host.clone();
     fixture.finish().await;
+    let reports = host.reports.lock().unwrap();
+    let initial = reports.iter().find(|report| report.success && report.account_id == "a").unwrap();
+    assert_eq!(initial.diagnostics.as_ref().unwrap().attempts[0].checkpoint_state, Some(CheckpointState::SocketOnly));
 }
 
 #[tokio::test]
@@ -466,7 +646,25 @@ async fn websocket_owner_quota_after_reconnect_requests_full_context_for_backup(
         assert_ne!(headers["thread-id"], first_requests[0].0["thread-id"]);
     }
     let _ = retry.close(None).await;
+    let host = fixture.host.clone();
     fixture.finish().await;
+    let rejected = host.rejected.lock().unwrap();
+    let original = rejected.iter().find(|r| r.status == 400).unwrap();
+    assert_eq!(original.error.as_deref(), Some("owner_quota_resend_required"));
+    assert_eq!(original.requested_model, "model");
+    let reports = host.reports.lock().unwrap();
+    assert_resend_pair(original, reports.iter().find(|r| r.account_id == "b").unwrap());
+}
+
+fn assert_resend_pair(original: &RequestReport, restored: &RequestReport) {
+    let before = original.diagnostics.as_ref().unwrap().resend.as_ref().unwrap();
+    let after = restored.diagnostics.as_ref().unwrap().resend.as_ref().unwrap();
+    assert!(before.full_input_requested && before.can_retry && before.anchored);
+    assert!(!after.anchored && !after.can_retry);
+    assert_eq!(before.scope, after.scope);
+    assert!(before.last_user.is_some());
+    assert_eq!(before.last_user, after.last_user);
+    assert!(before.items == 1 && after.items > before.items);
 }
 
 fn interleaved_exec_history() -> Vec<Value> {
@@ -671,6 +869,99 @@ async fn websocket_long_quota_does_not_replay_after_tool_output() {
     fixture.finish().await;
 }
 
+fn remove_completed_checkpoint(fixture: &Fixture) {
+    let db = rusqlite::Connection::open(fixture.path.join("identity.sqlite")).unwrap();
+    let removed = db
+        .execute(
+            "DELETE FROM native_rebuild_checkpoints_v1 WHERE response='completed'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(removed, 1);
+}
+
+#[tokio::test]
+async fn invalid_continuation_requests_full_codex_input_when_both_copies_are_missing() {
+    let fixture = Fixture::start(
+        Behavior::Continuation {
+            error: invalid_previous(),
+            delayed: false,
+            business: None,
+            always: false,
+        },
+        policy(),
+        false,
+    )
+    .await;
+    let original = fixture.request(root(), 1).await;
+    remove_completed_checkpoint(&fixture);
+    let originator = Some("Codex Desktop");
+    let mut resumed = connect_with_originator(&fixture, originator).await;
+    let mut continuation = next();
+    continuation["event_id"] = json!("continue-turn");
+    resumed.send(ClientMessage::Text(continuation.to_string().into())).await.unwrap();
+    let events = terminal(&mut resumed).await;
+    let result = events.last().unwrap();
+    assert_eq!(result["event_id"], "continue-turn");
+    assert_eq!(result["status"], 400, "{events:?}");
+    assert_eq!(result["error"]["code"], "previous_response_not_found");
+    assert!(result["error"]["message"].as_str().unwrap().contains("原会话"));
+    assert_eq!(fixture.first.requests.lock().unwrap().len(), 2);
+    let mut full = root();
+    let items = full["input"].as_array_mut().unwrap();
+    items.extend(original[0]["response"]["output"].as_array().unwrap().iter().cloned());
+    items.push(next()["input"][0].clone());
+    let mut retry = connect_with_originator(&fixture, originator).await;
+    retry.send(ClientMessage::Text(full.to_string().into())).await.unwrap();
+    let events = terminal(&mut retry).await;
+    assert_eq!(events.last().unwrap()["response"]["id"], "recovered");
+    {
+        let sent = fixture.first.requests.lock().unwrap();
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[2].1["input"], full["input"]);
+        assert!(sent[2].1.get("previous_response_id").is_none());
+    }
+    assert_eq!(fixture.second.attempts.load(Ordering::SeqCst), 0);
+    let _ = retry.close(None).await;
+    let host = fixture.host.clone();
+    fixture.finish().await;
+    let reports = host.reports.lock().unwrap();
+    let failure = reports.iter().find(|report| !report.success).unwrap();
+    assert_eq!(failure.diagnostics.as_ref().unwrap().attempts[0].continuation_source, Some(ContinuationSource::FullInputRequested));
+    assert_resend_pair(failure, reports.last().unwrap());
+}
+
+#[tokio::test]
+async fn invalid_continuation_never_appends_diverged_history_to_the_socket_checkpoint() {
+    let error = invalid_previous();
+    let fixture = Fixture::start(
+        Behavior::Continuation {
+            error: error.clone(),
+            delayed: false,
+            business: None,
+            always: false,
+        },
+        policy(),
+        false,
+    )
+    .await;
+    let mut socket = connect(&fixture).await;
+    socket.send(ClientMessage::Text(root().to_string().into())).await.unwrap();
+    terminal(&mut socket).await;
+    remove_completed_checkpoint(&fixture);
+    let mut diverged = next();
+    diverged["input"] = json!([
+        {"role":"assistant","content":"unrelated history"},
+        {"role":"user","content":"next turn"}
+    ]);
+    socket.send(ClientMessage::Text(diverged.to_string().into())).await.unwrap();
+    assert_eq!(terminal(&mut socket).await, vec![error]);
+    assert_eq!(fixture.first.requests.lock().unwrap().len(), 2);
+    assert_eq!(fixture.second.attempts.load(Ordering::SeqCst), 0);
+    let _ = socket.close(None).await;
+    fixture.finish().await;
+}
+
 #[tokio::test]
 async fn invalid_continuation_with_missing_history_preserves_error() {
     let error = invalid_previous();
@@ -686,19 +977,16 @@ async fn invalid_continuation_with_missing_history_preserves_error() {
     )
     .await;
     fixture.request(root(), 1).await;
-    {
-        let db = rusqlite::Connection::open(fixture.path.join("identity.sqlite")).unwrap();
-        db.execute(
-            "DELETE FROM native_rebuild_checkpoints_v1 WHERE response='completed'",
-            [],
-        )
-        .unwrap();
-    }
+    remove_completed_checkpoint(&fixture);
     let events = fixture.request(next(), 1).await;
     assert_eq!(events[0], error);
     assert_eq!(fixture.first.requests.lock().unwrap().len(), 2);
     assert_eq!(fixture.second.attempts.load(Ordering::SeqCst), 0);
+    let host = fixture.host.clone();
     fixture.finish().await;
+    let reports = host.reports.lock().unwrap();
+    let failed = reports.iter().find(|report| !report.success).unwrap();
+    assert_eq!(failed.diagnostics.as_ref().unwrap().attempts[0].continuation_source, Some(ContinuationSource::Missing));
 }
 
 #[tokio::test]
@@ -992,4 +1280,111 @@ async fn conversation_choice_next_websocket_turn_keeps_verified_context() {
     }
     let _ = socket.close(None).await;
     fixture.finish().await;
+}
+
+#[tokio::test]
+async fn websocket_capacity_rebuilds_verified_socket_history_only_before_execution() {
+    for (published, account_limit) in [(false, 2), (false, 1), (true, 2)] {
+        let fixture = Fixture::start(
+            Behavior::Continuation {
+                error: json!({"type":"error","status":503,"error":{
+                    "code":"server_error","message":"Our servers are currently overloaded. Please try again later."
+                }}),
+                delayed: true,
+                business: published.then(|| json!({"type":"response.output_text.delta","delta":"only once"})),
+                always: false,
+            },
+            ExecutionPolicy { credential_retries: account_limit, total_timeout: Duration::from_secs(15), ..policy() },
+            false,
+        ).await;
+        let guard = fixture.host.pool.get_or_init(Default::default).clone();
+        let mut socket = connect(&fixture).await;
+        socket.send(ClientMessage::Text(root().to_string().into())).await.unwrap();
+        assert_eq!(terminal(&mut socket).await.last().unwrap()["response"]["id"], "completed");
+        // Keep a complete transcript on the socket but remove its durable copy.
+        let db = rusqlite::Connection::open(fixture.path.join("identity.sqlite")).unwrap();
+        assert_eq!(db.execute("DELETE FROM native_rebuild_checkpoints_v1 WHERE response='completed'", []).unwrap(), 1);
+        drop(db);
+        socket.send(ClientMessage::Text(next().to_string().into())).await.unwrap();
+        let events = terminal(&mut socket).await;
+        assert_eq!(guard.rejections.lock().unwrap().len(), 1);
+        assert_eq!(fixture.first.requests.lock().unwrap().len(), 2);
+        if published || account_limit == 1 {
+            assert_eq!(events.last().unwrap()["status"], 503, "{events:?}");
+            assert_eq!(events.iter().filter(|event| event["delta"] == "only once").count(), usize::from(published));
+            assert_eq!(fixture.second.attempts.load(Ordering::SeqCst), 0);
+        } else {
+            assert_eq!(events.last().unwrap()["response"]["id"], "completed-b", "{events:?}");
+            let backup = fixture.second.requests.lock().unwrap();
+            assert_eq!(backup.len(), 1);
+            let replay = &backup[0].1;
+            assert!(replay.get("previous_response_id").is_none());
+            assert_eq!(replay["input"][0]["content"], "original context");
+            assert_eq!(replay["input"][1]["role"], "assistant");
+            assert_eq!(replay["input"][2]["content"], "next turn");
+            assert_eq!(replay["instructions"], "preserve instructions");
+        }
+        let _ = socket.close(None).await;
+        fixture.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn websocket_first_quota_with_missing_checkpoint_requests_client_input_only_with_backup() {
+    for (backup, originator, status) in [
+        (false, Some("Codex Desktop"), 429),
+        (true, None, 429),
+        (true, Some("Codex Desktop"), 400),
+    ] {
+        let fixture = Fixture::start(
+            Behavior::Continuation { error: exhausted(300), delayed: false, business: None, always: false },
+            policy(), false,
+        ).await;
+        let mut first = connect(&fixture).await;
+        first.send(ClientMessage::Text(root().to_string().into())).await.unwrap();
+        let events = terminal(&mut first).await;
+        let completed = &events.last().unwrap()["response"];
+        assert_eq!(completed["id"], "completed");
+        first.close(None).await.unwrap();
+        {
+            let db = rusqlite::Connection::open(fixture.path.join("identity.sqlite")).unwrap();
+            assert_eq!(db.execute("DELETE FROM native_rebuild_checkpoints_v1 WHERE response=?1", ["completed"]).unwrap(), 1);
+        }
+        fixture.host.owner_quota_backup_available.store(backup, Ordering::Release);
+        let mut resumed = connect_with_originator(&fixture, originator).await;
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        let submitted_at = chrono::Utc::now().timestamp_millis();
+        resumed.send(ClientMessage::Text(next().to_string().into())).await.unwrap();
+        let events = terminal(&mut resumed).await;
+        let result = events.last().unwrap();
+        assert_eq!(result["status"], status, "{events:?}");
+        assert_eq!(fixture.first.requests.lock().unwrap().len(), 2);
+        assert_eq!(fixture.second.attempts.load(Ordering::SeqCst), 0);
+        if status == 400 {
+            assert_eq!(result["error"]["code"], "previous_response_not_found");
+            fixture.host.owner_quota_exhausted.store(true, Ordering::Release);
+            let mut full = root();
+            let items = full["input"].as_array_mut().unwrap();
+            items.extend(completed["output"].as_array().unwrap().iter().cloned());
+            items.push(next()["input"][0].clone());
+            let mut retry = connect_with_originator(&fixture, originator).await;
+            retry.send(ClientMessage::Text(full.to_string().into())).await.unwrap();
+            let events = terminal(&mut retry).await;
+            assert_eq!(events.last().unwrap()["response"]["id"], "completed-b");
+            let sent = fixture.second.requests.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].1["input"], full["input"]);
+            assert!(sent[0].1.get("previous_response_id").is_none());
+        }
+        let host = fixture.host.clone();
+        fixture.finish().await;
+        let reports = host.reports.lock().unwrap();
+        let failure = reports.iter().find(|r| !r.success).unwrap();
+        assert!(failure.diagnostics.as_ref().unwrap().started_at_ms >= submitted_at);
+        if status == 400 {
+            assert_resend_pair(failure, reports.iter().find(|r| r.account_id == "b").unwrap());
+        } else {
+            assert!(!failure.diagnostics.as_ref().unwrap().resend.as_ref().unwrap().full_input_requested);
+        }
+    }
 }

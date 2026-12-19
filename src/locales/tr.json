@@ -113,168 +113,6 @@
     "switchedTerminalFailed": "Hesap değiştirildi ancak terminal açılamadı. {{error}}",
     "quickSwitchSetting": "Antigravity IDE hızlı geçişi için geçerlidir. Hesap penceresinde istemciyi başlatıp başlatmamayı her seferinde seçebilirsiniz."
   },
-  "pelican": {
-    "caseKinds": {
-      "mathExact": "Matematik · kesin olasılık",
-      "codeTrace": "Kod · sınır durumları",
-      "contextLedger": "Uzun metin · olay kaydı",
-      "multiStep": "Akıl yürütme · bağımlılıklar",
-      "simpleIce": "Sağduyu · buzun erimesi",
-      "simpleBalls": "Sağduyu · hareket sırası",
-      "simpleLiars": "Mantık · yalancılar",
-      "simpleFruits": "Akıl yürütme · miktarın korunumu",
-      "json": "JSON çıktısı",
-      "bullets": "Madde sayısı",
-      "placeholders": "Yer tutucular",
-      "noComma": "Virgül yok",
-      "zebra2": "Zebra · 2 kişi",
-      "zebra5": "Zebra · 5 kişi",
-      "triangle": "Üçgen kesimleri",
-      "square": "Kare kesimleri"
-    },
-    "gradeRules": {
-      "jsonFields": "Tam JSON yanıtları",
-      "json": "Geçerli JSON",
-      "noComma": "ASCII virgül yok",
-      "bullets": "Tam {{count}} madde",
-      "placeholders": "En az {{count}} yer tutucu",
-      "choice": "Son seçenek",
-      "boldInteger": "Son kalın tam sayı",
-      "solution": "Tek tek yanıtlar"
-    },
-    "grading": {
-      "formatPassed": "Biçim uygun",
-      "formatFailed": "Biçim uygun değil",
-      "answerPassed": "Yanıt doğru",
-      "answerPartial": "Kısmen doğru",
-      "answerFailed": "Yanıt yanlış",
-      "answerUnavailable": "Yanıt değerlendirilmedi",
-      "formatOnly": "Yalnızca biçim denetlenir; içeriği elle değerlendirin.",
-      "answerScope": "Yalnızca son yanıtlar karşılaştırılır; akıl yürütme doğrulanmaz. Kod soruları, üretilen kodu çalıştırmadan yürütme sonuçlarını karşılaştırır.",
-      "checkPassed": "Uygun",
-      "checkFailed": "Uygun değil",
-      "passed": "Geçti",
-      "failed": "Kaldı",
-      "partial": "Kısmen",
-      "invalid": "Biçim hatası",
-      "tooLong": "Yanıt çok uzun; puanlanmadı",
-      "waiting": "Tam yanıt bekleniyor",
-      "manual": "Elle değerlendirme",
-      "expected": "Beklenen: {{value}}",
-      "actual": "Alınan: {{value}}"
-    },
-    "originalCase": "Özgün sabit soru",
-    "legacyCase": "Önceki soru",
-    "license": "Lisanslar ve katkılar",
-    "caseNumber": "Soru {{number}}",
-    "scoringHint": "Biçim ve yanıtlar ayrı değerlendirilir; uygun biçim, içeriğin doğru olduğunu göstermez. Sabit nesnel sorular referans yanıtlarla karşılaştırılır; bunlar resmî sıralama puanları değildir. Animasyonları, şeker çözümlerini ve özel soruları elle karşılaştırın.",
-    "candyReference": "21 şeker: önce 12 yıldız, sonra 9 daire alın. Yıldızlarda elma ve şeftali, dairelerde elma veya şeftali mutlaka bulunur. 20 şeker garanti vermez. Şekil seçilebilir, tat seçilemez.",
-    "reference": "Örnek çözüm",
-    "benchmarks": {
-      "animation": "Pelikan animasyonu",
-      "candy": "Şeker mantığı",
-      "custom": "Özel"
-    },
-    "benchmark": "Test sorusu",
-    "results": "Test sonuçları",
-    "usageTokens": "{{tokens}} token",
-    "quotaUsed": "5h kullanıldı {{percent}}%",
-    "quotaLeft": "5h kaldı {{percent}}%",
-    "openBrowser": "Tarayıcıda aç",
-    "error": {
-      "stateUnavailable": "Görev durumu kullanılamıyor. Yeniden deneyin.",
-      "accountsRequired": "En az bir hesap seçin.",
-      "invalidAccount": "Geçersiz hesap kimliği.",
-      "invalidRequest": "Geçersiz test parametreleri.",
-      "invalidConcurrency": "Paralel işler · 1–200",
-      "invalidRetention": "Saklama süresi 1 ile 3650 gün arasında olmalıdır.",
-      "alreadyRunning": "Önce etkin testi kapatın.",
-      "artifactMissing": "Üretilen sonuç bulunamadı.",
-      "cancelTimeout": "Durdurma zaman aşımına uğradı. Yeniden deneyin.",
-      "stillRunning": "Test hâlâ çalışıyor.",
-      "workerFailed": "Test görevi beklenmedik şekilde kesildi.",
-      "storageTimeout": "Kaydetme veya okuma zaman aşımına uğradı. Yeniden deneyin.",
-      "accountUnavailable": "Hesap kullanılamıyor.",
-      "storage": "Test geçmişi okunamıyor veya kaydedilemiyor.",
-      "unsafePath": "Güvenli olmayan sonuç yolu.",
-      "historyMissing": "Test kaydı bulunamadı.",
-      "invalidId": "Geçersiz kayıt kimliği.",
-      "providerUnavailable": "Sağlayıcı veya kayıtlı API anahtarı kullanılamıyor.",
-      "providerChanged": "Adres veya protokol değişti. Yeni bir test başlatın."
-    },
-    "title": "Hesap testi",
-    "description": "Hesapları aynı istemle paralel karşılaştırın. Tek soru yetenek düşüşünü kanıtlamaz.",
-    "model": "Model",
-    "effort": "Düşünme düzeyi",
-    "concurrency": "Paralel işler",
-    "prompt": "İstem",
-    "pinPrompt": "Özel soruyu sabitle",
-    "replacePinnedPrompt": "Sabitlenmiş soruyu değiştir",
-    "unpinPrompt": "Sorunun sabitlemesini kaldır",
-    "savePromptFailed": "Özel soru kaydedilemedi. Tekrar deneyin.",
-    "accounts": "Test hesapları",
-    "accountHelp": "Testler istem gönderir ve her hesabın kotasını tüketir. API anahtarlı ve yalnızca web oturumlu hesaplar dahil edilmez.",
-    "emptyAccounts": "Uygun hesap yok",
-    "start": "Testi başlat",
-    "history": "Test geçmişi",
-    "current": "Geçerli test",
-    "minimize": "Küçült",
-    "stop": "Durdur",
-    "close": "Görevi kapat",
-    "confirmStop": "Bu test durdurulsun mu?",
-    "confirmClose": "Bu test kapatılsın mı?",
-    "stopHelp": "Sıradaki işler iptal edilir ve süren istekler kesilir. Üretilen sonuçlar korunur.",
-    "closeHelp": "Süren işler durdurulur ve etkin giriş kaldırılır. Geçmiş ve sonuçlar korunur.",
-    "queued": "Sırada",
-    "running": "Üretiliyor",
-    "completed": "Tamamlandı",
-    "failed": "Başarısız",
-    "cancelled": "Durduruldu",
-    "interrupted": "Kesildi",
-    "cancelling": "Durduruluyor",
-    "progress": "İşlenen: {{done}} / {{total}}",
-    "preview": "Önizleme",
-    "rawReply": "Ham yanıt",
-    "htmlSource": "HTML kaynağı",
-    "noHtml": "Gösterilecek içerik yok",
-    "export": "HTML dışa aktar",
-    "previewHelp": "Önizlemeler, ağ erişimi kısıtlı ve ana uygulamayla iletişim arayüzü olmayan ayrı pencerelerde çalışır. Dış bağımlılıklar görüntülenmeyebilir. Üçüncü bir sonuç açıldığında en eski önizleme penceresi otomatik olarak değiştirilir.",
-    "newTest": "Yeni test",
-    "loadMore": "Daha fazla",
-    "historyEmpty": "Test geçmişi yok",
-    "confirmDelete": "Bu test kaydı silinsin mi?",
-    "deleteHelp": "Bu test kaydı ve üretilen sonuçlar kalıcı olarak silinir. Bu işlem geri alınamaz.",
-    "group": "Grup değiştir",
-    "groupHelp": "Bir hesap yalnızca bir gruba aittir. Taşınırken önceki gruptan çıkarılır.",
-    "tag": "Etiket ekle",
-    "tagPlaceholder": "Etiket girin",
-    "saved": "Kaydedildi",
-    "missingAccount": "Asıl hesap artık yok; etiketler ve gruplar değiştirilemez.",
-    "required": "Önce bu alanı doldurun",
-    "selectAccounts": "En az bir hesap seçin",
-    "exportWarning": "Dışa aktarılan HTML, modelin özgün çıktısıdır. Uygulama dışında açıldığında önizleme yalıtımıyla korunmaz.",
-    "deliveryHelp": "İstenen biçim izlenir: animasyon için bağımsız HTML, akıl yürütme için metin. Arama ve harici araç sağlanmaz.",
-    "errorTimeout": "İstek zaman aşımına uğradı. Yeni bir test başlatabilirsiniz.",
-    "errorStream": "Yanıt tamamlanmadı. Alınan içerik korundu.",
-    "errorLimit": "Yanıt boyut sınırını aştı; alım durduruldu.",
-    "errorPreviewLimit": "Önce bir önizleme penceresini kapatın.",
-    "retention": "Otomatik temizleme",
-    "retentionHelp": "Test kayıtlarını ve oluşturulan dosyaları bu gün sayısından sonra siler. Varsayılan: 7 gün.",
-    "days": "gün",
-    "clearAll": "Tümünü temizle",
-    "confirmClearAll": "Tüm hesap testleri temizlensin mi?",
-    "clearAllHelp": "Tüm test geçmişi ve oluşturulan dosyalar kalıcı olarak silinecek. Bu işlem geri alınamaz.",
-    "search": "Hesap ara",
-    "viewError": "Hatayı görüntüle",
-    "providers": "Sağlayıcılar",
-    "providerDescription": "Hesapları aynı istemle paralel karşılaştırın. Tek soru yetenek düşüşünü kanıtlamaz.",
-    "providerHelp": "Sağlayıcı, kayıtlı anahtar ve model seçin. İstekler ayrı bir geçici ağ geçidi kullanır; yeniden denemede kimlik bilgileri tekrar okunur.",
-    "providerRequired": "Geçerli sağlayıcı, API anahtarı ve model seçin.",
-    "providerModelMismatch": "Model farklı: istenen {{requested}}, dönen {{responded}}.",
-    "providerSearch": "Sağlayıcı veya anahtar adı ara",
-    "providerEmpty": "Eşleşen sağlayıcı yok",
-    "providerClear": "Seçimi temizle"
-  },
   "proxyManagement": {
     "subtitle": "Paylaşılan proxy sunucularını, varsayılan yolu ve hesap bağlantılarını yönetin.",
     "defaultProxy": "Varsayılan proxy",
@@ -291,6 +129,7 @@
     "inheritsPlatformHint": "Etkinse platformun vekil sunucusunu, aksi hâlde varsayılan vekil sunucu ayarlarını kullanır."
   },
   "common": {
+    "weeklyResetSoonFirst": "En yakın haftalık sıfırlama",
     "remainingQuota": "Kalan kota",
     "secondUnit": "sn",
     "diagnosticOriginal": "Özgün hata iletisi",
@@ -1373,7 +1212,9 @@
         "restartRollbackFailed": "Yeni rota başlatılamadı ve orijinal yapılandırma yeniden başlatılamadı: ",
         "restartRolledBack": "Yeni rota başlatılamadı. Orijinal yapılandırma geri yüklendi ve Codex yeniden başlatıldı: {{error}}"
       },
-      "copyTimeout": "Kopyalama zaman aşımı"
+      "copyTimeout": "Kopyalama zaman aşımı",
+      "wslCommand": "WSL komutu",
+      "wslCommandHint": "Codex’i WSL üzerinden çalıştıracak komutu kopyalayın."
     },
     "quota": {
       "unbound": "Hesap bağlı değil",
@@ -1512,7 +1353,8 @@
       "command": "Başlatma komutu",
       "hint": "Komutu kopyalayıp elle çalıştırın veya doğrudan terminalde yürütün.",
       "runInTerminal": "Terminalde çalıştır"
-    }
+    },
+    "codexDefaultName": "Varsayılan (resmi Codex)"
   },
   "settings": {
     "storageOverview": {
@@ -3185,6 +3027,20 @@
       "profileOutdated": "Bu profil güncel değil. Yeni bir profil oluşturmak için silip tekrar başlatın.",
       "managedKeyRotation": "Bu bağlantının anahtarını Codex yönetir. Anahtar ayrı olarak yenilenemez."
     },
+    "activeSwitch": {
+      "deferFailed": "Geçiş duraklatılamadı. Geri sayım sürüyor. Tekrar deneyin.",
+      "enable": "Görevler çalışırken otomatik hesap değişimine izin ver",
+      "hint": "Varsayılan masaüstü örneği yeniden başlatılınca yalnızca bu değişimle kesilen görevler sürdürülür. Oturum sürdürme istemi etkinse bu istem, değilse varsayılan istem kullanılır.",
+      "needsRestart": "Önce hesap değişiminde Codex uygulamasını başlatmayı etkinleştirin. Aksi takdirde CodexDock görevlerin bitmesini bekler.",
+      "prompt": "Mevcut ilerlemeyi kontrol et ve hesap değişimiyle kesilen görevi sürdür. Tamamlanmış işlemleri tekrarlama.",
+      "countdown": "Kota eşiğine ulaşıldı. Codex {{seconds}} sn sonra yeniden başlatılıp kesilen görevleri sürdürecek.",
+      "wait": "Görevlerin bitmesini bekle",
+      "results": "Oturum kurtarma sonuçları",
+      "native": "Codex görevi sürdürdü veya görev hâlâ çalışıyor",
+      "started": "CodexDock yeni bir tur başlattı",
+      "skipped": "Sürdürmeye gerek olmadığı için atlandı",
+      "pending": "Onay bekleniyor"
+    },
     "desktopResume": {
       "cancel": "Sürdürmeyi iptal et",
       "cancelled": "İstemci başlatıldı. Oturumu sürdürme işlemi iptal edildi.",
@@ -3478,6 +3334,8 @@
         "weekly": "Haftalık"
       },
       "sessionResume": {
+        "allRunning": "Durdurmadan önce çalışan tüm oturumlar",
+        "allRunningHint": "Yalnızca masaüstü örnekleri için. Codex’in görevleri sürdürmesi beklenir, ardından bu durdurma nedeniyle hâlâ kesintide olan her oturuma aşağıdaki istem bir kez gönderilir.",
         "title": "Oturumu sürdür",
         "enabled": "Bu örnek başlatıldığında devam istemi gönder",
         "cliHint": "Terminalde çalıştır seçeneği ayarlanan istemi gönderir. Önizleme, kopyalama ve özel komutlar her zamanki gibi çalışır. Geçiş bu örneği başlatacak şekilde ayarlandıysa istem arka planda gönderilir.",
@@ -3489,7 +3347,8 @@
         "threadId": "Oturum kimliği",
         "prompt": "Devam istemi",
         "invalidId": "Geçerli bir oturum UUID’si girin.",
-        "promptRequired": "Bir devam istemi girin."
+        "promptRequired": "Bir devam istemi girin.",
+        "waitSeconds": "Sürdürme hazırlık beklemesi (saniye)"
       },
       "syncAllRecords": {
         "action": "Tüm örnek kayıtlarını eşitle",
@@ -3584,7 +3443,8 @@
       "forceRefreshRunning": "Token yenileniyor…",
       "forceRefreshSuccess": "Token başarıyla yenilendi",
       "forceRefreshRetry": "Yeniden denetle",
-      "advancedMaintenanceTitle": "Bakım ve Tanılama"
+      "advancedMaintenanceTitle": "Bakım ve Tanılama",
+      "switchOnly": "Yalnızca değiştir"
     },
     "switch": "Değiştir",
     "switched": "{{email}} hesabına geçildi",
@@ -4133,7 +3993,8 @@
         "affinityChanged": "Oturum tercihi değişti veya süresi doldu. Kontrol etmek için yenileyin.",
         "invalidRequestId": "Geçersiz istek ID’si.",
         "settingsChanged": "Ayarlar başka bir işlemde değiştirildi. Yeniden deneyin."
-      }
+      },
+      "selectInstanceLaunch": "Başlatılacak örneği seçin"
     },
     "local": {
       "desc": "~/.codex/auth.json'dan mevcut hesabı içe aktar",
@@ -5981,7 +5842,10 @@
         "progress": "Hesap yapılandırması geri yükleniyor ({{attempt}}/{{total}})",
         "partialUnavailable": "Bazı hesaplar kullanılamıyor. Diğer hesaplar istekleri işlemeye devam edebilir. Hesapların Key bağlantılarını kontrol edin.",
         "unavailable": "Hesap yapılandırması kurtarılmalı. Hesapların Key bağlantılarını kontrol edip yeniden deneyin."
-      }
+      },
+      "defaultBound": "Varsayılan örnek bağlandı",
+      "defaultSwitchHint": "Varsayılan örnek resmi Codex istemcisidir. Masaüstü modunda “Yalnızca değiştir” uygulamayı kapatır, “Değiştir ve başlat” ise yeniden açar.",
+      "switchOnlyHint": "Seçili örneği API hizmetine geçir. Çalışıyorsa durdurulur ve kapalı kalır."
     },
     "apiKey": {
       "renameSuccess": "Yeniden adlandırıldı",
@@ -7163,7 +7027,12 @@
         "officialPreflight": "Resmî ön kontrol başarısız oldu; resmî hizmete istek gönderilmedi.",
         "officialSkipped": "Bu istekte resmî yol atlandı; duraklatmanın ilk nedeni aşağıda gösterilmektedir.",
         "localPreflight": "Yerel ön kontrol başarısız (gönderilmedi)"
-      }
+      },
+      "clientStream": "İstemci protokolü",
+      "initialLocalPrepare": "İlk hazırlık",
+      "firstUpstreamResponse": "İletilebilen ilk olay",
+      "firstText": "İlk metin",
+      "firstTextHint": "İlk metin, turun işlenmesinden ağ geçidinin ilettiği ilk boş olmayan metin deltaya kadar sürer. Araç çağrıları, akıl yürütme ve istemci oluşturması dahil değildir. Olay süresi proxy ve el sıkışma tamponlamasını içerir. Başlangıç noktaları farklıdır ve süreler toplanamaz."
     },
     "experimentalModels": {
       "defaultReasoning": "Varsayılan düzey",
@@ -11062,7 +10931,8 @@
       "sync": "Eşitle",
       "warningsTitle": "Uyarılar",
       "resetFilters": "Filtreleri sıfırla",
-      "noMatchingTitle": "Eşleşme yok"
+      "noMatchingTitle": "Eşleşme yok",
+      "scope": "Resmi Codex istemcisini ve ek örnekleri yönet"
     },
     "mcp": {
       "addServer": "Sunucu ekle",
@@ -11091,7 +10961,8 @@
       "syncTargets": "Eşitleme hedefleri",
       "serversTab": "Sunucular",
       "configSectionTitle": "Bağlantı yapılandırması",
-      "builtinUnavailableHint": "Yerleşik MCP için önce Cockpit CLI kurun."
+      "builtinUnavailableHint": "Yerleşik MCP için önce Cockpit CLI kurun.",
+      "unsupportedSse": "Codex SSE desteklemez. STDIO veya HTTP kullanın."
     },
     "skills": {
       "detailFilesLabel": "Dosyalar",

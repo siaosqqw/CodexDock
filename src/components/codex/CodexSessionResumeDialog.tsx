@@ -14,6 +14,7 @@ import { ModalErrorMessage } from "../ModalErrorMessage";
 import { SingleSelectDropdown } from "../SingleSelectDropdown";
 
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const waitOptions = [25, 60, 120] as const;
 
 function ResumeForm({ instanceId, cli, onSaving }: {
   instanceId: string;
@@ -93,14 +94,17 @@ function ResumeForm({ instanceId, cli, onSaving }: {
                 <SingleSelectDropdown
                   value={settings.target}
                   options={([
-                    "recentActivity", "lastCreated", "previousDesktopSession", "specific",
-                  ] as CodexSessionResumeTarget[]).map((value) => ({
+                    "recentActivity", "lastCreated", "previousDesktopSession", "specific", "allRunning",
+                  ] as CodexSessionResumeTarget[]).filter(value =>
+                    !cli || value !== "allRunning" || settings.target === value
+                  ).map((value) => ({
                     value, label: t(`codex.instances.sessionResume.${value}`),
                   }))}
                   onChange={(target) => edit({ ...settings, target: target as CodexSessionResumeTarget })}
                   disabled={saving}
                   ariaLabel={t("codex.instances.sessionResume.target")}
                 />
+                {settings.target === "allRunning" && <p>{t("codex.instances.sessionResume.allRunningHint")}</p>}
               </div>
               {settings.target === "specific" && (
                 <div className="form-group">
@@ -116,6 +120,21 @@ function ResumeForm({ instanceId, cli, onSaving }: {
                   value={settings.prompt}
                   onChange={(event) => edit({ ...settings, prompt: event.target.value })} />
               </div>
+              {!cli && (
+                <div className="form-group">
+                  <label>{t("codex.instances.sessionResume.waitSeconds", "续跑准备等待时间（秒）")}</label>
+                  <SingleSelectDropdown
+                    value={String(settings.waitSeconds ?? 25)}
+                    options={waitOptions.map((seconds) => ({ value: String(seconds), label: String(seconds) }))}
+                    onChange={(value) => {
+                      const waitSeconds = waitOptions.find((seconds) => String(seconds) === value);
+                      if (waitSeconds !== undefined) edit({ ...settings, waitSeconds });
+                    }}
+                    disabled={saving}
+                    ariaLabel={t("codex.instances.sessionResume.waitSeconds", "续跑准备等待时间（秒）")}
+                  />
+                </div>
+              )}
             </>
           )}
           <div className="form-group">

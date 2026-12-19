@@ -233,6 +233,7 @@ async fn refresh_api_service_quota_pool(
             targets.codex_ids,
             Some(true),
             Some(false),
+            Some(true),
         )
         .await
         {

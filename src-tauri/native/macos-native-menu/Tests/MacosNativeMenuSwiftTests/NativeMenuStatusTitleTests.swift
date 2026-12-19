@@ -3,10 +3,28 @@ import XCTest
 @testable import MacosNativeMenuSwift
 
 // The production symbol is provided by Rust when linking the Tauri app.
+private var lastAction: String?
 @_cdecl("macos_native_menu_dispatch_action")
-func testDispatchAction(_ action: UnsafePointer<CChar>?, _ platform: UnsafePointer<CChar>?, _ account: UnsafePointer<CChar>?) {}
+func testDispatchAction(_ action: UnsafePointer<CChar>?, _ platform: UnsafePointer<CChar>?, _ account: UnsafePointer<CChar>?) {
+    lastAction = action.map { String(cString: $0) }
+}
 
 final class NativeMenuStatusTitleTests: XCTestCase {
+    @MainActor
+    func testAPIServiceOpensWithoutASelectedAccount() {
+        lastAction = nil
+        NativeMenuPopoverController().dispatch(action: .apiService)
+        XCTAssertEqual(lastAction, "api_service")
+    }
+
+    func testServiceStatusKeepsCountersOnOneLineWithoutQuotaFormatting() {
+        for value in ["未运行", "运行 · 可用 12 · 满载 4", "运行 · 可用 0 · 满载 3 · 待验 1"] {
+            let status = menuBarQuotaTitle(accountPrefix: "API", valueText: value, remainingPercent: -1, stacked: false)
+            XCTAssertEqual(status.string, "API " + value)
+            XCTAssertLessThanOrEqual(status.size().height, 22)
+        }
+    }
+
     func testTwoWindowsFitInTwoRowsAndUseLessWidth() {
         for value in ["5h 36% · Week 64%", "5h 36% · 周 64%"] {
             let horizontal = title(value, stacked: false)
@@ -190,6 +208,8 @@ final class NativeMenuStatusTitleTests: XCTestCase {
             ("minimaxcode", "minimax-code", "png"),
         ]
 
+        // CodexDock ships only the Codex icon. The shared registry still resolves all providers.
+        XCTAssertEqual(sourceByTarget.keys.filter { $0.hasPrefix("native-menu-icons/") }, ["native-menu-icons/codex.svg"])
         for (platformId, expectedName, expectedExt) in expectedByPlatformId {
             let resolved = try XCTUnwrap(
                 ProviderIconRegistry.resource(for: platformId),
@@ -198,6 +218,7 @@ final class NativeMenuStatusTitleTests: XCTestCase {
             XCTAssertEqual(resolved.name, expectedName, "platformId=\(platformId)")
             XCTAssertEqual(resolved.ext, expectedExt, "platformId=\(platformId)")
 
+            guard platformId == "codex" else { continue }
             let bundleTarget = "native-menu-icons/\(resolved.name).\(resolved.ext)"
             let relativeSource = try XCTUnwrap(
                 sourceByTarget[bundleTarget],

@@ -47,7 +47,6 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
   | "cockpitApiPanelAccountId"
   | "fetchAccounts"
   | "fetchCurrentAccount"
-  | "fetchSponsorState"
   | "localAccessCollection"
   | "openPendingOAuthNoteModal"
   | "page"
@@ -86,7 +85,6 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
     cockpitApiPanelAccountId,
     fetchAccounts,
     fetchCurrentAccount,
-    fetchSponsorState,
     localAccessCollection,
     openPendingOAuthNoteModal,
     page,
@@ -672,11 +670,6 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
     }, [showAddModal, addTab, addStatus]);
   
     useEffect(() => {
-      fetchAccounts();
-      fetchCurrentAccount();
-    }, [fetchAccounts, fetchCurrentAccount]);
-  
-    useEffect(() => {
       const accountIds = new Set(accounts.map((account) => account.id));
       setVisibleApiKeyAccountIds((prev) => {
         let changed = false;
@@ -733,10 +726,6 @@ export function useCodexAccountsOAuthController(context: Pick<ReturnType<typeof 
     useEffect(() => {
       void reloadManagedProviders();
     }, [reloadManagedProviders]);
-  
-    useEffect(() => {
-      void fetchSponsorState();
-    }, [fetchSponsorState]);
   
     useEffect(() => {
       if (!showAddModal) {

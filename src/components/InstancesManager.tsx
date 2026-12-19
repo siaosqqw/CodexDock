@@ -97,7 +97,12 @@ import {
   saveCodexInstanceConfiguration,
   saveCodexInstanceModelCatalog,
 } from "../services/codexInstanceService";
+import {
+  CodexBindingHint, CodexInstanceFilterBar, CodexInstanceLastActivity, CodexInstanceProject, type CodexInstanceStatus,
+} from "./codex/CodexInstanceStatus";
+import { type InstanceFilter, matchesInstanceFilter } from "./codex/codexInstanceActivity";
 import { CodexSpeedSelect } from "./codex/CodexSpeedSelect";
+import { CodexWslCommand } from "./codex/CodexWslCommand";
 import { SingleSelectDropdown } from "./SingleSelectDropdown";
 import { SingleSelectFilterDropdown } from "./SingleSelectFilterDropdown";
 import type { CodexAppSpeed } from "../types/codex";
@@ -194,6 +199,7 @@ type InlineAccountSelectProps<TAccount extends AccountLike> =
 
 interface InstancesManagerProps<TAccount extends AccountLike> {
   instanceStore: InstanceStoreState;
+  codexStatus?: CodexInstanceStatus;
   accounts: TAccount[];
   serviceModelScope?: CodexServiceModelScope;
   fetchAccounts: () => Promise<void>;
@@ -631,6 +637,7 @@ const resolveFloatingCardPlatformId = (
 
 export function InstancesManager<TAccount extends AccountLike>({
   instanceStore,
+  codexStatus,
   accounts,
   serviceModelScope,
   fetchAccounts,
@@ -743,6 +750,9 @@ export function InstancesManager<TAccount extends AccountLike>({
   const [startingInstanceIds, setStartingInstanceIds] = useState<string[]>([]);
   const [stoppingInstanceIds, setStoppingInstanceIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [instanceFilter, setInstanceFilter] = useState<InstanceFilter>("all");
+  const active = codexStatus?.active ?? true;
+  const activity = codexStatus?.snapshot;
   const sortKeys = resolveInstanceSortStorageKeys(appType);
   const sortField: InstanceSortField = useDurableUiSetting(sortKeys.sortField) === "lastLaunchedAt"
     ? "lastLaunchedAt" : "createdAt";
@@ -762,6 +772,9 @@ export function InstancesManager<TAccount extends AccountLike>({
   const isGrokApp = appType === "grok";
   const supportsInstanceInitialization = !isGrokApp;
   const isCodexApp = appType === "codex";
+  const defaultInstanceName = isCodexApp
+    ? t("instances.codexDefaultName", "默认实例（官方 Codex）")
+    : t("instances.defaultName", "默认实例");
   const isClaudeApp = appType === "claude";
   const isCliOnlyApp = isGrokApp;
   const supportsLaunchModeSelect = isCodexApp || isClaudeApp;
@@ -971,13 +984,14 @@ export function InstancesManager<TAccount extends AccountLike>({
   );
 
   useEffect(() => {
+    if (!active) return;
     fetchDefaults();
     fetchInstances();
     fetchAccounts();
-  }, [fetchDefaults, fetchInstances, fetchAccounts]);
+  }, [active, fetchDefaults, fetchInstances, fetchAccounts]);
 
   useEffect(() => {
-    if (openInlineMenuId || showModal) return;
+    if (!active || openInlineMenuId || showModal) return;
 
     let timer: number | undefined;
     const refresh = () => {
@@ -1005,7 +1019,7 @@ export function InstancesManager<TAccount extends AccountLike>({
       clearTimer();
       unsubscribe();
     };
-  }, [fetchAccounts, openInlineMenuId, refreshInstances, showModal]);
+  }, [active, fetchAccounts, openInlineMenuId, refreshInstances, showModal]);
 
   useEffect(() => {
     if (!error) return;
@@ -1054,14 +1068,12 @@ export function InstancesManager<TAccount extends AccountLike>({
 
   const filteredInstances = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return sortedInstances;
+    if (!query && instanceFilter === "all") return sortedInstances;
     return sortedInstances.filter((instance) => {
-      const displayName = instance.isDefault
-        ? t("instances.defaultName", "默认实例")
-        : instance.name || "";
-      const { account, isApiService } = resolveBoundAccount(
-        instance.bindAccountId,
-      );
+      const { account, isApiService, missing } = resolveBoundAccount(instance.bindAccountId);
+      if (!matchesInstanceFilter(instance, instanceFilter, missing)) return false;
+      if (!query) return true;
+      const displayName = instance.isDefault ? defaultInstanceName : instance.name;
       const accountText = isApiService
         ? resolveApiServiceLabel()
         : account
@@ -1069,7 +1081,9 @@ export function InstancesManager<TAccount extends AccountLike>({
             ? getAccountSearchText(account)
             : resolveAccountDisplayText(account)
           : "";
-      const haystack = [displayName, accountText, instance.userDataDir || ""]
+      const project = activity?.sessions.get(instance.id);
+      const haystack = [displayName, accountText, instance.userDataDir,
+        ...(isCodexApp ? [instance.workingDir, project?.cwd, project?.projectName, instance.running ? instance.lastPid : null] : [])]
         .join(" ")
         .toLowerCase();
       return haystack.includes(query);
@@ -1081,7 +1095,10 @@ export function InstancesManager<TAccount extends AccountLike>({
     resolveAccountDisplayText,
     searchQuery,
     sortedInstances,
-    t,
+    instanceFilter,
+    activity,
+    isCodexApp,
+    defaultInstanceName,
   ]);
 
   const defaultRoot = defaults?.rootDir ?? "";
@@ -1181,7 +1198,7 @@ export function InstancesManager<TAccount extends AccountLike>({
     setEditing(instance);
     setFormName(
       instance.isDefault
-        ? t("instances.defaultName", "默认实例")
+        ? defaultInstanceName
         : instance.name || "",
     );
     setFormPath(instance.userDataDir || "");
@@ -1993,8 +2010,8 @@ export function InstancesManager<TAccount extends AccountLike>({
         platformId: floatingCardPlatformId,
         instanceId: instance.id,
         instanceName: instance.isDefault
-          ? t("instances.defaultName", "默认实例")
-          : instance.name || t("instances.defaultName", "默认实例"),
+          ? defaultInstanceName
+          : instance.name || instance.id,
         boundAccountId: accountId,
       });
     } catch (e) {
@@ -2033,7 +2050,7 @@ export function InstancesManager<TAccount extends AccountLike>({
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await Promise.all([refreshInstances(), fetchAccounts()]);
+      await Promise.all([refreshInstances(), fetchAccounts(), codexStatus?.refresh()]);
     } catch (e) {
       setMessage({ text: String(e), tone: "error" });
     } finally {
@@ -2511,10 +2528,10 @@ export function InstancesManager<TAccount extends AccountLike>({
       availableCopySourceInstances.map((instance) => ({
         value: instance.id,
         label: instance.isDefault
-          ? t("instances.defaultName", "默认实例")
+          ? defaultInstanceName
           : instance.name || instance.id,
       })),
-    [availableCopySourceInstances, t],
+    [availableCopySourceInstances, defaultInstanceName],
   );
 
   const handleFormAccountChange = (nextId: string | null) => {
@@ -2594,7 +2611,7 @@ export function InstancesManager<TAccount extends AccountLike>({
             <Search size={16} className="search-icon" />
             <input
               type="text"
-              placeholder={t("instances.search", "搜索实例")}
+              placeholder={isCodexApp ? "搜索实例、账号或目录" : t("instances.search", "搜索实例")}
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
             />
@@ -2703,6 +2720,11 @@ export function InstancesManager<TAccount extends AccountLike>({
         </div>
       )}
 
+      {codexStatus && instances.length > 0 && (
+        <CodexInstanceFilterBar activity={codexStatus} instances={instances}
+          isMissing={(instance) => resolveAccount(instance).missing}
+          filter={instanceFilter} onFilter={setInstanceFilter} />
+      )}
       {loading && instances.length === 0 ? (
         <div className="loading-state">{t("common.loading", "加载中...")}</div>
       ) : sortedInstances.length === 0 ? (
@@ -2728,16 +2750,23 @@ export function InstancesManager<TAccount extends AccountLike>({
           <div className="instances-list-header">
             <div></div>
             <div>{t("instances.columns.instance", "实例")}</div>
-            <div></div>
-            <div>{t("instances.columns.email", "账号")}</div>
+            <div>{isCodexApp && "状态"}</div>
+            <div>{isCodexApp ? "绑定账号" : t("instances.columns.email", "账号")}</div>
             {isCodexApp && <div>{t("instances.columns.speed", "速度")}</div>}
-            <div>PID</div>
+            <div>{isCodexApp ? "最近活动" : "PID"}</div>
             <div>{t("instances.columns.actions", "操作")}</div>
           </div>
+          {isCodexApp && filteredInstances.length === 0 && (
+            <div className="codex-instance-empty">
+              没有符合条件的实例
+              <button type="button" onClick={() => { setSearchQuery(""); setInstanceFilter("all"); }}>清除筛选</button>
+            </div>
+          )}
           {filteredInstances.map((instance) => {
             const {
               missing: accountMissing,
               isApiService: accountIsApiService,
+              isProviderGateway,
             } = resolveAccount(instance);
             const isInstanceStarting = startingInstanceIdSet.has(instance.id);
             const isInstanceStopping = stoppingInstanceIdSet.has(instance.id);
@@ -2794,12 +2823,12 @@ export function InstancesManager<TAccount extends AccountLike>({
                       className="instance-name"
                       title={
                         instance.isDefault
-                          ? t("instances.defaultName", "默认实例")
+                          ? defaultInstanceName
                           : instance.name
                       }
                     >
                       {instance.isDefault
-                        ? t("instances.defaultName", "默认实例")
+                        ? defaultInstanceName
                         : instance.name}
                     </span>
                     {(isCodexApp || isClaudeApp) && (
@@ -2817,6 +2846,8 @@ export function InstancesManager<TAccount extends AccountLike>({
                       </span>
                     )}
                   </div>
+                  {isCodexApp && <CodexInstanceProject instance={instance}
+                    session={activity?.sessions.get(instance.id)} masked={privacyModeEnabled} />}
                   {instance.extraArgs?.trim() && (
                     <div className="instance-sub-info">
                       <span className="info-item" title={instance.extraArgs}>
@@ -2829,13 +2860,17 @@ export function InstancesManager<TAccount extends AccountLike>({
 
                 <div className="instance-status-cell">
                   <span className={`instance-status ${statusClass}`}>
-                    {statusLabel}
+                    {isCodexApp && isInstanceStopping ? "停止中" : statusLabel}
                   </span>
+                  {isCodexApp && instance.running && instance.lastPid != null &&
+                    <span className="codex-instance-hint">PID {instance.lastPid}</span>}
                 </div>
 
                 <div className="instance-account">
+                    {codexStatus && <CodexBindingHint instance={instance} gateway={isProviderGateway} status={codexStatus} />}
                     <InlineAccountSelect
                       value={instance.bindAccountId || null}
+                      isFollowingCurrent={isCodexApp && instance.followLocalAccount}
                       onChange={(nextId) =>
                         handleInlineBindChange(instance, nextId)
                       }
@@ -2891,9 +2926,8 @@ export function InstancesManager<TAccount extends AccountLike>({
                 )}
 
                 <div className="instance-pid">
-                  {instance.running ? (
-                    <span className="pid-value">{instance.lastPid ?? "-"}</span>
-                  ) : null}
+                  {isCodexApp ? <CodexInstanceLastActivity instance={instance} snapshot={activity} /> :
+                    instance.running ? <span className="pid-value">{instance.lastPid ?? "-"}</span> : null}
                 </div>
 
                 <div className="instance-actions">
@@ -3336,7 +3370,7 @@ export function InstancesManager<TAccount extends AccountLike>({
                           : [
                               {
                                 value: "__default__",
-                                label: t("instances.defaultName", "默认实例"),
+                                label: defaultInstanceName,
                               },
                             ]
                       }
@@ -3468,6 +3502,10 @@ export function InstancesManager<TAccount extends AccountLike>({
                     }
                   />
                 )}
+
+              {isCodexApp && editing && !editing.isDefault && (
+                <CodexWslCommand key={editing.id} instanceId={editing.id} />
+              )}
 
               <div className="form-group">
                 <label>{t("instances.form.extraArgs", "自定义启动参数")}</label>

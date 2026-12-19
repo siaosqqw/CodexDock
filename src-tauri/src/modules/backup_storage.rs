@@ -1,7 +1,4 @@
-//! 统一管理 Cockpit 生成的备份目录、行为快照保留策略和空间统计。
-//!
-//! 定时 JSON/ZIP 与行为快照共用一个可配置根目录。历史版本散落在平台目录
-//! 旁边的备份仍会被统计和清理，但新生成的行为备份应通过本模块获取路径。
+//! 只管理 CodexDock 的账号备份、Codex 行为快照以及受管实例的会话修复备份。
 
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -134,7 +131,59 @@ pub fn default_backup_root_dir() -> Result<PathBuf, String> {
     Ok(account::get_data_dir()?.join(DEFAULT_BACKUP_DIR_NAME))
 }
 
+pub(crate) fn is_account_backup_name(name: &str) -> bool {
+    static NAME: OnceLock<regex::Regex> = OnceLock::new();
+    NAME.get_or_init(|| {
+        regex::Regex::new(r"^codexdock_(auto|manual)_backup_(accounts|config|full)_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}(_token-refresh-[a-f0-9-]{36})?\.(json|zip)$")
+            .expect("valid Codex account backup file pattern")
+    })
+    .is_match(name)
+}
+
+fn is_codex_snapshot(name: &str) -> bool {
+    static SNAPSHOT: OnceLock<regex::Regex> = OnceLock::new();
+    SNAPSHOT.get_or_init(|| {
+        regex::Regex::new(concat!(
+            r"^(?:backup-[0-9]{8}-[0-9]{6}-[0-9a-f-]{36}-session-visibility-repair|",
+            r"[0-9]{8}-[0-9]{6}-instance-thread-sync|history-index-[0-9]{8}-[0-9]{6}-[0-9a-f-]{36}|",
+            r"local-projects-[0-9a-f-]{36})$",
+        )).expect("valid Codex snapshot pattern")
+    }).is_match(name)
+}
+
+fn codex_scope(name: &str) -> bool {
+    name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn reject_linked_backup_path(root: &Path, path: &Path) -> Result<(), String> {
+    for directory in path.ancestors() {
+        if directory.is_symlink() {
+            return Err(format!("备份路径不能使用符号链接: {}", directory.display()));
+        }
+        if directory == root {
+            return Ok(());
+        }
+    }
+    Err("备份路径必须位于选定的目录内".into())
+}
+
+fn validate_backup_root(root: &Path) -> Result<(), String> {
+    crate::modules::data_paths::validate_desk_path(root)?;
+    if root.is_symlink() || root.join(BEHAVIOR_DIR_NAME).is_symlink()
+        || root.join(BEHAVIOR_DIR_NAME).join("codex").is_symlink()
+    {
+        return Err("备份目录不能使用符号链接".into());
+    }
+    Ok(())
+}
+
 pub fn get_backup_root_dir() -> Result<PathBuf, String> {
+    let root = configured_backup_root()?;
+    validate_backup_root(&root)?;
+    Ok(root)
+}
+
+fn configured_backup_root() -> Result<PathBuf, String> {
     if let Some(path) = backup_directory_recovery::read_override()? {
         return Ok(path);
     }
@@ -182,6 +231,7 @@ pub fn behavior_backup_dir(
         .join(safe_component(source))
         .join(safe_component(scope))
         .join(safe_component(operation_id));
+    reject_linked_backup_path(&root, &path)?;
     fs::create_dir_all(&path)
         .map_err(|error| format!("创建行为备份目录失败({}): {}", path.display(), error))?;
     Ok(path)
@@ -237,6 +287,7 @@ fn validate_backup_target(target_directory: &str) -> Result<(PathBuf, PathBuf), 
     if target.as_os_str().is_empty() || !target.is_absolute() {
         return Err("备份目录必须是非空绝对路径".to_string());
     }
+    validate_backup_root(&target)?;
     // This path is only for comparison/display when the source cannot be read.
     // Migration still requires successful source resolution; switching does not.
     let current = get_backup_root_dir().unwrap_or_else(|_| {
@@ -290,6 +341,37 @@ fn collect_migration_tree(
         .map_err(|error| format!("读取备份迁移源失败({}): {}", current.display(), error))?;
     if metadata.file_type().is_symlink() {
         return Ok(());
+    }
+    if default_source == "managed" && current != root {
+        let relative = current.strip_prefix(root).map_err(|error| error.to_string())?;
+        let backup_file = relative.parent() == Some(Path::new(""))
+            && metadata.is_file()
+            && relative.to_str().is_some_and(is_account_backup_name);
+        if !backup_file {
+            let codex = Path::new(BEHAVIOR_DIR_NAME).join("codex");
+            if let Ok(nested) = relative.strip_prefix(codex) {
+                let mut parts = nested.iter();
+                if let Some(scope) = parts.next() {
+                    let scope = scope.to_string_lossy();
+                    if !codex_scope(&scope) && scope != "local-access" {
+                        return Ok(());
+                    }
+                    if let Some(operation) = parts.next() {
+                        let name = operation.to_string_lossy();
+                        let owned = if scope == "local-access" {
+                            name == "state"
+                        } else {
+                            name == "provider-model" || is_codex_snapshot(&name)
+                        };
+                        if !owned {
+                            return Ok(());
+                        }
+                    }
+                }
+            } else if !metadata.is_dir() || relative != Path::new(BEHAVIOR_DIR_NAME) {
+                return Ok(());
+            }
+        }
     }
     if metadata.is_dir() {
         if current != root
@@ -400,23 +482,17 @@ fn build_migration_manifest(
             &mut files,
             &mut destinations,
         )?;
-        push_cleanup_path(&mut cleanup_paths, &mut cleanup_seen, root);
+        // A user-selected parent may also hold unrelated documents and directories.
+        let cleanup_root = if source == "managed" {
+            root.join(BEHAVIOR_DIR_NAME).join("codex")
+        } else {
+            root
+        };
+        push_cleanup_path(&mut cleanup_paths, &mut cleanup_seen, cleanup_root);
         Ok(())
     };
 
     collect_root(current_root.clone(), PathBuf::new(), "managed")?;
-    for (source, root) in legacy_backup_roots() {
-        if normalize_comparison_path(&root) == normalize_comparison_path(&current_root) {
-            continue;
-        }
-        collect_root(
-            root,
-            PathBuf::from(BEHAVIOR_DIR_NAME)
-                .join(safe_component(&source))
-                .join("legacy"),
-            &source,
-        )?;
-    }
     for (scope, root) in legacy_codex_instance_backup_dirs() {
         let name = root
             .file_name()
@@ -436,6 +512,7 @@ fn build_migration_manifest(
     files.sort_by(|left, right| left.relative_target.cmp(&right.relative_target));
     for file in &files {
         let destination = target_root.join(&file.relative_target);
+        reject_linked_backup_path(&target_root, &destination)?;
         if destination.exists() {
             return Err(format!(
                 "新备份目录存在同名文件，请选择空目录或其他目录: {}",
@@ -819,8 +896,7 @@ where
         MIGRATION_STAGING_PREFIX,
         safe_component(&migration_id)
     ));
-    remove_path_if_exists(&stage_root)?;
-    fs::create_dir_all(&stage_root)
+    fs::create_dir(&stage_root)
         .map_err(|error| format!("创建迁移临时目录失败({}): {}", stage_root.display(), error))?;
     let _stage_guard = MigrationStageGuard {
         path: stage_root.clone(),
@@ -978,6 +1054,10 @@ where
     for file in &manifest.files {
         let staged = stage_root.join(&file.relative_target);
         let destination = manifest.target_root.join(&file.relative_target);
+        if let Err(error) = reject_linked_backup_path(&manifest.target_root, &destination) {
+            rollback_finalized_files(&manifest.target_root, &finalized);
+            return Err(error);
+        }
         if destination.exists() {
             rollback_finalized_files(&manifest.target_root, &finalized);
             let _ = remove_path_if_exists(&stage_root);
@@ -1069,64 +1149,6 @@ where
     })
 }
 
-fn legacy_backup_roots() -> Vec<(String, PathBuf)> {
-    let mut roots = Vec::new();
-    if let Ok(data_dir) = account::get_data_dir() {
-        roots.push((
-            "claude".to_string(),
-            data_dir.join("claude_desktop_backups"),
-        ));
-    }
-    if let Some(home) = dirs::home_dir() {
-        #[cfg(target_os = "macos")]
-        {
-            roots.push((
-                "codebuddy".to_string(),
-                home.join("Library/Application Support/CodeBuddyExtension/Backups/CockpitTools"),
-            ));
-            roots.push((
-                "workbuddy".to_string(),
-                home.join(".workbuddy/Backups/CockpitTools"),
-            ));
-            roots.push((
-                "minimaxcode".to_string(),
-                home.join(".minimax/Backups/CockpitTools"),
-            ));
-        }
-        #[cfg(target_os = "windows")]
-        {
-            roots.push((
-                "codebuddy".to_string(),
-                home.join("AppData/Local/CodeBuddyExtension/Backups/CockpitTools"),
-            ));
-            roots.push((
-                "workbuddy".to_string(),
-                home.join(".workbuddy/Backups/CockpitTools"),
-            ));
-            roots.push((
-                "minimaxcode".to_string(),
-                home.join(".minimax/Backups/CockpitTools"),
-            ));
-        }
-        #[cfg(target_os = "linux")]
-        {
-            roots.push((
-                "codebuddy".to_string(),
-                home.join(".local/share/CodeBuddyExtension/Backups/CockpitTools"),
-            ));
-            roots.push((
-                "workbuddy".to_string(),
-                home.join(".workbuddy/Backups/CockpitTools"),
-            ));
-            roots.push((
-                "minimaxcode".to_string(),
-                home.join(".minimax/Backups/CockpitTools"),
-            ));
-        }
-    }
-    roots
-}
-
 fn legacy_codex_instance_backup_dirs() -> Vec<(String, PathBuf)> {
     let mut instance_dirs = Vec::new();
     if let Ok(store) = codex_instance::load_instance_store() {
@@ -1155,7 +1177,8 @@ fn legacy_codex_instance_backup_dirs() -> Vec<(String, PathBuf)> {
             let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
                 continue;
             };
-            if name.starts_with("backup-") && path.is_dir() {
+            if is_codex_snapshot(name) && !path.is_symlink() && path.is_dir()
+            {
                 backups.push((scope.clone(), path));
             }
         }
@@ -1247,22 +1270,8 @@ fn scan_managed_root(root: &Path, map: &mut HashMap<String, UsageAccumulator>) {
         let path = entry.path();
         let name = path.file_name().and_then(|value| value.to_str());
         if name == Some(BEHAVIOR_DIR_NAME) {
-            let Ok(categories) = fs::read_dir(&path) else {
-                continue;
-            };
-            for category in categories.flatten() {
-                let source = category.file_name().to_string_lossy().to_string();
-                scan_tree(&category.path(), &source, map, 0);
-            }
-        } else if name == Some("legacy") {
-            let Ok(categories) = fs::read_dir(&path) else {
-                continue;
-            };
-            for category in categories.flatten() {
-                let source = category.file_name().to_string_lossy().to_string();
-                scan_tree(&category.path(), &source, map, 0);
-            }
-        } else {
+            scan_tree(&path.join("codex"), "codex", map, 0);
+        } else if name.is_some_and(is_account_backup_name) && path.is_file() {
             scan_tree(&path, "scheduled", map, 0);
         }
     }
@@ -1272,14 +1281,6 @@ pub fn get_backup_usage() -> Result<BackupUsageSummary, String> {
     let root = get_backup_root_dir()?;
     let mut map = HashMap::new();
     scan_managed_root(&root, &mut map);
-    let mut seen = HashSet::new();
-    seen.insert(root.to_string_lossy().to_lowercase());
-    for (source, path) in legacy_backup_roots() {
-        let key = path.to_string_lossy().to_lowercase();
-        if seen.insert(key) {
-            scan_tree(&path, &source, &mut map, 0);
-        }
-    }
     for (_, path) in legacy_codex_instance_backup_dirs() {
         scan_tree(&path, "codex", &mut map, 0);
     }
@@ -1315,14 +1316,20 @@ fn prune_operation_children(
         deleted_size_bytes: 0,
         sources: Vec::new(),
     };
-    if !root.is_dir() {
+    if root.is_symlink() {
+        return Err("不能清理符号链接指向的目录".into());
+    }
+    if !root.is_dir() || (source == "codex" && !root.file_name()
+        .and_then(|name| name.to_str()).is_some_and(codex_scope))
+    {
         return Ok(result);
     }
     let mut children = fs::read_dir(root)
         .map_err(|error| format!("读取行为备份目录失败({}): {}", root.display(), error))?
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
+        .filter(|path| !path.is_symlink() && path.is_dir())
+        .filter(|path| source != "codex" || path.file_name().and_then(|name| name.to_str()).is_some_and(is_codex_snapshot))
         .collect::<Vec<_>>();
     if children.len() <= 1 {
         return Ok(result);
@@ -1403,7 +1410,8 @@ fn cleanup_managed_behavior_backups_at_root(
             .map_err(|error| format!("读取行为备份目录失败({}): {}", root.display(), error))?
             .flatten()
             .map(|entry| entry.path())
-            .filter(|path| path.is_dir())
+            .filter(|path| path.file_name().is_some_and(|name| name == "codex")
+                && !path.is_symlink() && path.is_dir())
         {
             let Ok(scope_entries) = fs::read_dir(&source_dir) else {
                 continue;
@@ -1411,7 +1419,7 @@ fn cleanup_managed_behavior_backups_at_root(
             for scope_dir in scope_entries
                 .flatten()
                 .map(|entry| entry.path())
-                .filter(|path| path.is_dir())
+                .filter(|path| !path.is_symlink() && path.is_dir())
             {
                 let source = source_dir
                     .file_name()
@@ -1438,19 +1446,6 @@ fn cleanup_managed_behavior_backups_at_root(
 pub fn cleanup_behavior_backups() -> Result<BackupCleanupResult, String> {
     let backup_root = get_backup_root_dir()?;
     let mut result = cleanup_managed_behavior_backups_at_root(&backup_root, false)?;
-    for (source, path) in legacy_backup_roots() {
-        let cleaned = prune_operation_children(&path, &source, false)?;
-        result.deleted_directory_count += cleaned.deleted_directory_count;
-        result.deleted_file_count = result
-            .deleted_file_count
-            .saturating_add(cleaned.deleted_file_count);
-        result.deleted_size_bytes = result
-            .deleted_size_bytes
-            .saturating_add(cleaned.deleted_size_bytes);
-        if cleaned.deleted_directory_count > 0 && !result.sources.contains(&source) {
-            result.sources.push(source);
-        }
-    }
     let legacy_codex = cleanup_legacy_codex_instance_backups()?;
     result.deleted_directory_count += legacy_codex.deleted_directory_count;
     result.deleted_file_count = result
@@ -1463,4 +1458,54 @@ pub fn cleanup_behavior_backups() -> Result<BackupCleanupResult, String> {
         result.sources.push("codex".to_string());
     }
     Ok(result)
+}
+
+#[test]
+fn desk_backup_migration_excludes_unrelated_files_and_platforms() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    let archive = "codexdock_manual_backup_accounts_2026-12-14_10-00-00.zip";
+    let snapshot = "behavior/codex/0123456789abcdef0123456789abcdef/20261214-100000-instance-thread-sync/config.toml";
+    for name in [
+        archive,
+        snapshot,
+        "cockpit_manual_backup_accounts_2026-12-14_10-00-00.zip",
+        "personal.json",
+        "other/personal.zip",
+        "behavior/claude/main/backup-1/config.toml",
+        "behavior/codex/main/backup-1/config.toml",
+    ] {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "fixture").unwrap();
+    }
+    let mut files = Vec::new();
+    let mut destinations = HashSet::new();
+    collect_migration_tree(root, root, Path::new(""), "managed", false, &mut files, &mut destinations).unwrap();
+    assert_eq!(destinations, HashSet::from([PathBuf::from(archive), PathBuf::from(snapshot)]));
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn desk_backup_pruning_rejects_linked_scopes_and_keeps_live_provider_state() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    let scope = root.join("0123456789abcdef0123456789abcdef");
+    for name in [
+        "20261214-100000-instance-thread-sync",
+        "20261214-100001-instance-thread-sync",
+        "provider-model",
+        "personal",
+    ] {
+        fs::create_dir_all(scope.join(name)).unwrap();
+    }
+    let link = root.join("abcdef0123456789abcdef0123456789");
+    std::os::unix::fs::symlink(&scope, &link).unwrap();
+    assert!(reject_linked_backup_path(root, &link.join("nested/file")).is_err());
+    assert!(prune_operation_children(&link, "codex", false).is_err());
+    assert_eq!(fs::read_dir(&scope).unwrap().count(), 4);
+    let result = prune_operation_children(&scope, "codex", false).unwrap();
+    assert_eq!(result.deleted_directory_count, 1);
+    assert!(scope.join("provider-model").is_dir());
+    assert!(scope.join("personal").is_dir());
 }

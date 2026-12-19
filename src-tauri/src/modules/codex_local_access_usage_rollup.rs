@@ -209,6 +209,34 @@ fn read_rollup_window(
             });
         add_rollup_usage(&mut point.usage, &usage);
     }
+    // The v1 minute buckets already count client_canceled. Read just the three
+    // native codes through the (error_category, timestamp) index in the same
+    // snapshot, including history created by builds with the original triggers.
+    let mut native = conn
+        .prepare_cached(
+            "SELECT timestamp, trim(account_id), trim(model_id), trim(api_key_id)
+             FROM request_logs
+             WHERE error_category IN ('client_cancelled', 'client_disconnected', 'client_interrupted')
+               AND timestamp BETWEEN ?1 AND ?2",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut canceled = native.query(params![start, end]).map_err(|e| e.to_string())?;
+    while let Some(row) = canceled.next().map_err(|e| e.to_string())? {
+        let timestamp: i64 = row.get(0).map_err(|e| e.to_string())?;
+        let account: String = row.get(1).map_err(|e| e.to_string())?;
+        let model: String = row.get(2).map_err(|e| e.to_string())?;
+        let key: String = row.get(3).map_err(|e| e.to_string())?;
+        window.totals.client_canceled_count += 1;
+        let bucket = usage_trend_bucket_start(timestamp, window.trend_hourly);
+        for usage in [
+            accounts.get_mut(&account).map(|item| &mut item.usage),
+            models.get_mut(&model).map(|item| &mut item.usage),
+            keys.get_mut(&key).map(|item| &mut item.usage),
+            trend.get_mut(&bucket).map(|item| &mut item.usage),
+        ].into_iter().flatten() {
+            usage.client_canceled_count += 1;
+        }
+    }
     window.accounts = accounts.into_values().collect();
     sort_usage_accounts(&mut window.accounts);
     window.models = models.into_values().collect();
@@ -266,4 +294,119 @@ fn attach_input_text_stats(
         key.usage.input_text = keys.remove(&key.api_key_id);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod client_outcome_tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_counts_match_live_minute_and_key_reports_after_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open_local_access_logs_db_once(&dir.path().join("stats.sqlite"), true).unwrap();
+        let mut live = CodexLocalAccessUsageStats::default();
+        for (index, code) in [
+            "client_canceled",
+            "client_cancelled",
+            "client_disconnected",
+            "client_interrupted",
+            "upstream_websocket_error",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            apply_usage_stats(
+                &mut live, CodexLocalAccessRequestKind::Text, false, Some(code), 10, None, 0.0,
+            );
+            conn.execute(
+                "INSERT INTO request_logs(event_key,timestamp,account_id,model_id,api_key_id,error_category)
+                 VALUES (?1,?2,'account','model','key',?1)",
+                params![code, 60_001 + index as i64],
+            )
+            .unwrap();
+        }
+        assert_eq!((live.failure_count, live.client_canceled_count), (5, 4));
+        ensure_remote_analytics_schema(&conn).unwrap();
+        assert!(remote_analytics_schema_current(&conn).unwrap());
+        let stats = || query_remote_key_stats(&conn, "key", 0, REMOTE_HOUR).unwrap();
+        assert_eq!(stats()["summary"]["canceledCount"], 0);
+        assert_eq!(query_rollup_window(&conn, 0, 119_999).unwrap().totals.client_canceled_count, 4);
+        assert!(remote_analytics_backfill_batch(&conn).unwrap());
+        while !REQUEST_USAGE_ROLLUP.batch(&conn).unwrap() {}
+        for (start, end) in [(0, 119_999), (60_001, 60_005)] {
+            let window = query_rollup_window(&conn, start, end).unwrap();
+            for usage in [
+                &window.totals, &window.accounts[0].usage, &window.models[0].usage,
+                &window.api_keys[0].usage, &window.trend[0].usage,
+            ] {
+                assert_eq!(usage.request_count, 5);
+                assert_eq!(usage.failure_count, 5);
+                assert_eq!(usage.client_canceled_count, 4);
+            }
+        }
+        assert_eq!(stats()["summary"]["canceledCount"], 4);
+        assert_eq!(stats()["trend"][0]["usage"]["canceledCount"], 4);
+        let log = query_remote_key_requests(&conn, "key", 0, REMOTE_HOUR, &Default::default()).unwrap();
+        assert_eq!(log["items"][0]["outcome"], "failed");
+        assert_eq!(log["items"][1]["outcome"], "canceled");
+        assert_eq!(log["items"][2]["outcome"], "canceled");
+        assert_eq!(log["items"][3]["outcome"], "canceled");
+        conn.execute_batch(
+            "UPDATE request_logs SET error_category='upstream_idle_timeout' WHERE event_key='client_cancelled';
+             DELETE FROM request_logs WHERE event_key='client_disconnected';
+             INSERT INTO request_logs(event_key,timestamp,api_key_id,error_category)
+             VALUES ('new',120001,'key','client_disconnected');",
+        )
+        .unwrap();
+        assert_eq!(stats()["summary"]["canceledCount"], 3);
+        assert_eq!(query_rollup_window(&conn, 0, 119_999).unwrap().totals.client_canceled_count, 2);
+        assert_eq!(query_rollup_window(&conn, 0, 179_999).unwrap().totals.client_canceled_count, 3);
+    }
+
+    #[test]
+    fn key_cancellations_remain_read_only_across_partial_backfill_and_rollback() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollback.sqlite");
+        let conn = open_local_access_logs_db_once(&path, true).unwrap();
+        conn.execute_batch(
+            "WITH RECURSIVE ids(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM ids WHERE n<40)
+             INSERT INTO request_logs(event_key,timestamp,api_key_id,error_category)
+             SELECT 'history-' || n, n, 'key', 'client_disconnected' FROM ids;",
+        )
+        .unwrap();
+        ensure_remote_analytics_schema(&conn).unwrap();
+        assert!(!remote_analytics_backfill_batch(&conn).unwrap());
+        let before = query_remote_key_stats(&conn, "key", 0, REMOTE_HOUR).unwrap();
+        assert_eq!(before["summary"]["requestCount"], 32);
+        assert_eq!(before["summary"]["canceledCount"], 32);
+        drop(conn);
+
+        // Reopen with the 0.5.2 schema, finish its pending batches and write
+        // new rows. The persistent v2 counter must still contain only the
+        // legacy client_canceled code, regardless of which build reads it.
+        let conn = open_local_access_logs_db_once(&path, true).unwrap();
+        ensure_remote_analytics_schema(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO request_logs(event_key,timestamp,api_key_id,error_category) VALUES
+             ('legacy',60,'key','client_canceled'), ('native',61,'key','client_interrupted'),
+             ('other-key',62,'other','client_disconnected'), ('later',3600000,'key','client_cancelled');",
+        )
+        .unwrap();
+        assert!(remote_analytics_backfill_batch(&conn).unwrap());
+        let stats = query_remote_key_stats(&conn, "key", 0, REMOTE_HOUR).unwrap();
+        assert_eq!(stats["summary"]["requestCount"], 42);
+        assert_eq!(stats["summary"]["canceledCount"], 42);
+        assert_eq!(stats["trend"][0]["usage"]["canceledCount"], 42);
+        let stored: i64 = conn
+            .query_row("SELECT SUM(canceled) FROM cockpit_key_hourly_v2", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored, 1);
+        conn.execute_batch(
+            "UPDATE cockpit_key_analytics_state SET previous_generation=generation,
+             generation=generation+1, previous_complete=1, complete=0 WHERE id=1;",
+        )
+        .unwrap();
+        let previous = query_remote_key_stats_projection(&conn, "key", 0, REMOTE_HOUR, true).unwrap();
+        assert_eq!(previous["summary"]["canceledCount"], 1);
+    }
 }

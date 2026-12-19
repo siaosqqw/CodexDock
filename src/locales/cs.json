@@ -113,168 +113,6 @@
     "switchedTerminalFailed": "Účet byl přepnut, ale terminál se nepodařilo otevřít. {{error}}",
     "quickSwitchSetting": "Platí pro rychlé přepínání v Antigravity IDE. V dialogu účtu lze pokaždé zvolit, zda se má klient spustit."
   },
-  "pelican": {
-    "caseKinds": {
-      "mathExact": "Matematika · přesná pravděpodobnost",
-      "codeTrace": "Kód · mezní případy",
-      "contextLedger": "Dlouhý text · deník událostí",
-      "multiStep": "Logika · závislosti",
-      "simpleIce": "Selský rozum · tání ledu",
-      "simpleBalls": "Selský rozum · časování pohybu",
-      "simpleLiars": "Logika · lháři",
-      "simpleFruits": "Logika · zachování množství",
-      "json": "Výstup JSON",
-      "bullets": "Počet odrážek",
-      "placeholders": "Zástupná pole",
-      "noComma": "Bez čárek",
-      "zebra2": "Zebra · 2 osoby",
-      "zebra5": "Zebra · 5 osob",
-      "triangle": "Řezy trojúhelníku",
-      "square": "Řezy čtverce"
-    },
-    "gradeRules": {
-      "jsonFields": "Přesné odpovědi JSON",
-      "json": "Platný JSON",
-      "noComma": "Bez čárek ASCII",
-      "bullets": "Přesně {{count}} odrážek",
-      "placeholders": "Alespoň {{count}} zástupných polí",
-      "choice": "Konečná možnost",
-      "boldInteger": "Konečné tučné celé číslo",
-      "solution": "Jednotlivé odpovědi"
-    },
-    "grading": {
-      "formatPassed": "Formát splněn",
-      "formatFailed": "Formát nesplněn",
-      "answerPassed": "Správná odpověď",
-      "answerPartial": "Částečně správná",
-      "answerFailed": "Chybná odpověď",
-      "answerUnavailable": "Odpověď nehodnocena",
-      "formatOnly": "Kontroluje se pouze formát; obsah posuďte ručně.",
-      "answerScope": "Porovnávají se pouze konečné odpovědi, nikoli postup uvažování. Úlohy s kódem porovnávají výsledky bez spuštění vygenerovaného kódu.",
-      "checkPassed": "Splněno",
-      "checkFailed": "Nesplněno",
-      "passed": "Splněno",
-      "failed": "Nesplněno",
-      "partial": "Částečně",
-      "invalid": "Chybný formát",
-      "tooLong": "Odpověď je příliš dlouhá; bez hodnocení",
-      "waiting": "Čekání na úplnou odpověď",
-      "manual": "Ruční hodnocení",
-      "expected": "Očekáváno: {{value}}",
-      "actual": "Obdrženo: {{value}}"
-    },
-    "originalCase": "Vlastní pevná úloha",
-    "legacyCase": "Dřívější úloha",
-    "license": "Licence a autoři",
-    "caseNumber": "Úloha {{number}}",
-    "scoringHint": "Formát a odpovědi se hodnotí zvlášť. Správný formát neznamená správný obsah. Pevné objektivní úlohy se porovnávají se vzorovými odpověďmi; nejde o oficiální skóre žebříčku. Animace, řešení bonbonové úlohy a vlastní zadání porovnávejte ručně.",
-    "candyReference": "21 bonbonů: nejprve vezměte 12 hvězd, pak 9 kruhů. Hvězdy obsahují jablko i broskev, kruhy jablko nebo broskev. 20 nestačí k záruce. Lze volit tvar, ne příchuť.",
-    "reference": "Vzorové řešení",
-    "benchmarks": {
-      "animation": "Animace pelikána",
-      "candy": "Úloha s bonbony",
-      "custom": "Vlastní"
-    },
-    "benchmark": "Úloha",
-    "results": "Výsledky testu",
-    "usageTokens": "{{tokens}} tokenů",
-    "quotaUsed": "5h vyčerpáno {{percent}}%",
-    "quotaLeft": "5h zbývá {{percent}}%",
-    "openBrowser": "Otevřít v prohlížeči",
-    "error": {
-      "stateUnavailable": "Stav úlohy není dostupný. Zkuste to znovu.",
-      "accountsRequired": "Vyberte alespoň jeden účet.",
-      "invalidAccount": "Neplatný identifikátor účtu.",
-      "invalidRequest": "Neplatné parametry testu.",
-      "invalidConcurrency": "Souběžné úlohy · 1–200",
-      "invalidRetention": "Doba uchování musí být 1 až 3650 dnů.",
-      "alreadyRunning": "Nejprve zavřete aktivní test.",
-      "artifactMissing": "Vygenerovaný výsledek nebyl nalezen.",
-      "cancelTimeout": "Časový limit zastavení vypršel. Zkuste to znovu.",
-      "stillRunning": "Test stále běží.",
-      "workerFailed": "Testovací úloha byla neočekávaně přerušena.",
-      "storageTimeout": "Časový limit ukládání nebo čtení vypršel. Zkuste to znovu.",
-      "accountUnavailable": "Účet není dostupný.",
-      "storage": "Nelze načíst nebo uložit historii testů.",
-      "unsafePath": "Nebezpečná cesta k výsledku.",
-      "historyMissing": "Záznam testu nebyl nalezen.",
-      "invalidId": "Neplatný identifikátor záznamu.",
-      "providerUnavailable": "Poskytovatel nebo uložený klíč API není dostupný.",
-      "providerChanged": "Adresa nebo protokol se změnil. Spusťte nový test."
-    },
-    "title": "Test účtu",
-    "description": "Porovnávejte účty souběžně se stejným zadáním. Jedna otázka neprokazuje zhoršení schopností.",
-    "model": "Model",
-    "effort": "Hloubka úvah",
-    "concurrency": "Souběžné úlohy",
-    "prompt": "Zadání",
-    "pinPrompt": "Připnout vlastní otázku",
-    "replacePinnedPrompt": "Nahradit připnutou otázku",
-    "unpinPrompt": "Odepnout otázku",
-    "savePromptFailed": "Vlastní otázku se nepodařilo uložit. Zkuste to znovu.",
-    "accounts": "Testované účty",
-    "accountHelp": "Testy odesílají zadání a čerpají kvótu jednotlivých účtů. Účty s klíčem API nebo pouze webovou relací jsou vyloučeny.",
-    "emptyAccounts": "Žádné vhodné účty",
-    "start": "Spustit test",
-    "history": "Historie testů",
-    "current": "Aktuální test",
-    "minimize": "Minimalizovat",
-    "stop": "Zastavit",
-    "close": "Zavřít úlohu",
-    "confirmStop": "Zastavit tento test?",
-    "confirmClose": "Zavřít tento test?",
-    "stopHelp": "Úlohy ve frontě budou zrušeny a probíhající požadavky přerušeny. Vygenerované výsledky zůstanou zachovány.",
-    "closeHelp": "Probíhající úlohy budou zastaveny a aktivní položka odebrána. Historie i výsledky zůstanou zachovány.",
-    "queued": "Ve frontě",
-    "running": "Generování",
-    "completed": "Dokončeno",
-    "failed": "Selhalo",
-    "cancelled": "Zastaveno",
-    "interrupted": "Přerušeno",
-    "cancelling": "Zastavování",
-    "progress": "Zpracováno: {{done}} / {{total}}",
-    "preview": "Náhled",
-    "rawReply": "Původní odpověď",
-    "htmlSource": "Zdroj HTML",
-    "noHtml": "Žádný obsah k zobrazení",
-    "export": "Exportovat HTML",
-    "previewHelp": "Náhledy běží v samostatných oknech s omezeným přístupem k síti a bez rozhraní pro komunikaci s hostitelem. Externí závislosti se nemusí zobrazit. Otevření třetího výsledku automaticky nahradí nejstarší okno náhledu.",
-    "newTest": "Nový test",
-    "loadMore": "Načíst další",
-    "historyEmpty": "Žádná historie testů",
-    "confirmDelete": "Smazat tento záznam testu?",
-    "deleteHelp": "Záznam testu a vygenerované výsledky budou trvale smazány. Tuto akci nelze vrátit.",
-    "group": "Změnit skupinu",
-    "groupHelp": "Účet patří pouze do jedné skupiny. Přesunem opustí původní skupinu.",
-    "tag": "Přidat štítek",
-    "tagPlaceholder": "Zadejte štítek",
-    "saved": "Uloženo",
-    "missingAccount": "Původní účet již neexistuje; štítky ani skupinu nelze měnit.",
-    "required": "Nejprve vyplňte toto pole",
-    "selectAccounts": "Vyberte alespoň jeden účet",
-    "exportWarning": "Exportované HTML je původní výstup modelu. Při otevření mimo aplikaci není chráněno izolací náhledu.",
-    "deliveryHelp": "Podle požadovaného formátu: samostatný HTML pro animace, text pro uvažování. Bez vyhledávání a externích nástrojů.",
-    "errorTimeout": "Časový limit požadavku vypršel. Můžete spustit nový test.",
-    "errorStream": "Odpověď nebyla dokončena. Přijatý obsah je zachován.",
-    "errorLimit": "Odpověď překročila limit velikosti; příjem byl zastaven.",
-    "errorPreviewLimit": "Nejprve zavřete jedno okno náhledu.",
-    "retention": "Automatické čištění",
-    "retentionHelp": "Po tomto počtu dnů smaže záznamy testů a vygenerované soubory. Výchozí: 7 dnů.",
-    "days": "dnů",
-    "clearAll": "Vymazat vše",
-    "confirmClearAll": "Smazat všechny testy účtů?",
-    "clearAllHelp": "Veškerá historie testů a vygenerované soubory budou trvale smazány. Tuto akci nelze vrátit.",
-    "search": "Hledat účty",
-    "viewError": "Zobrazit chybu",
-    "providers": "Poskytovatelé",
-    "providerDescription": "Porovnávejte účty souběžně se stejným zadáním. Jedna otázka neprokazuje zhoršení schopností.",
-    "providerHelp": "Vyberte poskytovatele, uložený klíč a model. Požadavky používají oddělenou dočasnou bránu; při opakování se přihlašovací údaje načtou znovu.",
-    "providerRequired": "Vyberte platného poskytovatele, klíč API a model.",
-    "providerModelMismatch": "Jiný model: požadován {{requested}}, obdržen {{responded}}.",
-    "providerSearch": "Hledat poskytovatele nebo název klíče",
-    "providerEmpty": "Žádní odpovídající poskytovatelé",
-    "providerClear": "Zrušit výběr"
-  },
   "proxyManagement": {
     "subtitle": "Spravujte sdílené proxy servery, výchozí trasu a vazby účtů.",
     "defaultProxy": "Výchozí proxy",
@@ -291,6 +129,7 @@
     "inheritsPlatformHint": "Použije se proxy platformy, pokud je zapnutá, jinak výchozí nastavení proxy."
   },
   "common": {
+    "weeklyResetSoonFirst": "Nejbližší týdenní obnova",
     "remainingQuota": "Zbývající kvóta",
     "secondUnit": "s",
     "diagnosticOriginal": "Původní znění chyby",
@@ -1373,7 +1212,9 @@
         "restartRollbackFailed": "Nová trasa se nepodařila spustit a původní konfiguraci nebylo možné restartovat: ",
         "restartRolledBack": "Nová trasa se nepodařila spustit. Byla obnovena původní konfigurace a Codex byl restartován: {{error}}"
       },
-      "copyTimeout": "Časový limit kopírování"
+      "copyTimeout": "Časový limit kopírování",
+      "wslCommand": "Příkaz WSL",
+      "wslCommandHint": "Zkopírujte příkaz ke spuštění Codexu přes WSL."
     },
     "quota": {
       "unbound": "Účet není propojen",
@@ -1512,7 +1353,8 @@
       "command": "Příkaz ke spuštění",
       "hint": "Zkopírujte příkaz a spusťte ho ručně, nebo ho spusťte přímo v terminálu.",
       "runInTerminal": "Spustit v terminálu"
-    }
+    },
+    "codexDefaultName": "Výchozí (oficiální Codex)"
   },
   "settings": {
     "storageOverview": {
@@ -3185,6 +3027,20 @@
       "profileOutdated": "Tento profil je zastaralý. Smažte jej a dalším spuštěním vytvořte nový.",
       "managedKeyRotation": "Tento klíč spravuje připojení ke Codexu. Nelze jej měnit samostatně."
     },
+    "activeSwitch": {
+      "deferFailed": "Přepnutí se nepodařilo pozastavit. Odpočet pokračuje. Zkuste to znovu.",
+      "enable": "Povolit automatické přepnutí účtu při běžících úlohách",
+      "hint": "Po restartu výchozí desktopové instance se obnoví jen úlohy přerušené tímto přepnutím. Použije se pokyn k obnovení relace, pokud je zapnutý, jinak výchozí pokyn.",
+      "needsRestart": "Nejprve zapněte spuštění aplikace Codex při přepnutí účtu. Jinak CodexDock počká na dokončení úloh.",
+      "prompt": "Zkontroluj dosavadní postup a pokračuj v úloze přerušené přepnutím účtu. Neopakuj dokončené kroky.",
+      "countdown": "Bylo dosaženo prahu kvóty. Za {{seconds}} s se Codex restartuje a obnoví přerušené úlohy.",
+      "wait": "Počkat na dokončení úloh",
+      "results": "Výsledky obnovení relací",
+      "native": "Codex úlohu obnovil nebo stále běží",
+      "started": "CodexDock zahájil nové kolo",
+      "skipped": "Přeskočeno, obnovení není potřeba",
+      "pending": "Čeká na potvrzení"
+    },
     "desktopResume": {
       "cancel": "Zrušit obnovení",
       "cancelled": "Klient se spustil. Obnovení relace bylo zrušeno.",
@@ -3478,6 +3334,8 @@
         "weekly": "Týdně"
       },
       "sessionResume": {
+        "allRunning": "Všechny relace běžící před zastavením",
+        "allRunningHint": "Pouze pro desktopové instance. Po vyčkání na automatické obnovení v Codexu se následující pokyn odešle jednou do každé relace, která po tomto zastavení zůstala přerušená.",
         "title": "Obnovení relace",
         "enabled": "Při spuštění této instance odeslat pokyn k pokračování",
         "cliHint": "Spuštění v terminálu odešle nastavený pokyn. Náhled, kopírování a vlastní příkazy se chovají jako obvykle. Pokud má přepnutí spustit tuto instanci, pokyn se odešle na pozadí.",
@@ -3489,7 +3347,8 @@
         "threadId": "ID relace",
         "prompt": "Pokyn k pokračování",
         "invalidId": "Zadejte platné UUID relace.",
-        "promptRequired": "Zadejte pokyn k pokračování."
+        "promptRequired": "Zadejte pokyn k pokračování.",
+        "waitSeconds": "Čekání na přípravu obnovení (sekundy)"
       },
       "syncAllRecords": {
         "action": "Synchronizovat záznamy všech instancí",
@@ -3584,7 +3443,8 @@
       "forceRefreshRunning": "Obnovování Token…",
       "forceRefreshSuccess": "Token byl úspěšně obnoven",
       "forceRefreshRetry": "Zkontrolovat znovu",
-      "advancedMaintenanceTitle": "Údržba a diagnostika"
+      "advancedMaintenanceTitle": "Údržba a diagnostika",
+      "switchOnly": "Pouze přepnout"
     },
     "switch": "Přepnout",
     "switched": "Přepnuto na {{email}}",
@@ -4133,7 +3993,8 @@
         "affinityChanged": "Předvolba relace se změnila nebo vypršela. Obnovte údaje.",
         "invalidRequestId": "Neplatné ID požadavku.",
         "settingsChanged": "Jiná operace změnila nastavení. Zkuste to znovu."
-      }
+      },
+      "selectInstanceLaunch": "Vyberte instanci ke spuštění"
     },
     "local": {
       "desc": "Importovat aktuální účet z ~/.codex/auth.json",
@@ -5981,7 +5842,10 @@
         "progress": "Obnovování nastavení účtů ({{attempt}}/{{total}})",
         "partialUnavailable": "Některé účty nejsou dostupné. Ostatní mohou dál zpracovávat požadavky. Zkontrolujte propojení účtů s Key.",
         "unavailable": "Je třeba obnovit nastavení účtů. Zkontrolujte propojení účtů s Key a zkuste to znovu."
-      }
+      },
+      "defaultBound": "Výchozí instance je připojena",
+      "defaultSwitchHint": "Výchozí instance je oficiální klient Codex. V režimu plochy „Pouze přepnout“ aplikaci zavře, zatímco „Přepnout a spustit“ ji znovu otevře.",
+      "switchOnlyHint": "Přepnout vybranou instanci na službu API. Pokud běží, zastaví se a zůstane zavřená."
     },
     "apiKey": {
       "renameSuccess": "Přejmenováno",
@@ -7163,7 +7027,12 @@
         "officialPreflight": "Oficiální předběžná kontrola selhala; oficiální službě nebyl odeslán žádný požadavek.",
         "officialSkipped": "Oficiální trasa byla pro tento požadavek přeskočena; původní důvod pozastavení je uveden níže.",
         "localPreflight": "Místní kontrola selhala (neodesláno)"
-      }
+      },
+      "clientStream": "Protokol klienta",
+      "initialLocalPrepare": "Počáteční příprava",
+      "firstUpstreamResponse": "První předatelná událost",
+      "firstText": "První text",
+      "firstTextHint": "První text se měří od zpracování tahu po první neprázdnou textovou deltu předanou bránou. Nezahrnuje volání nástrojů, uvažování ani vykreslování klienta. Čas události zahrnuje vyrovnávací paměť proxy a handshake. Časy mají různé začátky a nesčítají se."
     },
     "experimentalModels": {
       "defaultReasoning": "Výchozí úroveň",
@@ -11062,7 +10931,8 @@
       "sync": "Synchronizovat",
       "warningsTitle": "Upozornění",
       "resetFilters": "Obnovit filtry",
-      "noMatchingTitle": "Žádné shody"
+      "noMatchingTitle": "Žádné shody",
+      "scope": "Spravovat oficiálního klienta Codex a další instance"
     },
     "mcp": {
       "addServer": "Přidat server",
@@ -11091,7 +10961,8 @@
       "syncTargets": "Cíle synchronizace",
       "serversTab": "Servery",
       "configSectionTitle": "Nastavení připojení",
-      "builtinUnavailableHint": "Nejprve nainstalujte Cockpit CLI pro aktivaci vestavěného MCP."
+      "builtinUnavailableHint": "Nejprve nainstalujte Cockpit CLI pro aktivaci vestavěného MCP.",
+      "unsupportedSse": "Codex nepodporuje SSE. Použijte STDIO nebo HTTP."
     },
     "skills": {
       "detailFilesLabel": "Soubory",

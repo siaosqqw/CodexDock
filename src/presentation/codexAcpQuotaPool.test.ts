@@ -71,3 +71,15 @@ test('zero AI credits do not hide Antigravity model limits in service and panel 
     assert.doesNotMatch(text, /0 credits/);
   }
 });
+
+test('quota totals count a duplicate identity once and never use a catalog link in place of the service index', () => {
+  const sourceAccounts: CodexAccount[] = ['a', 'b'].map((id, index) => ({
+    id, email: id + '@example.test', desk_identity_id: 'a', tokens: { id_token: 'fixture', access_token: 'fixture' },
+    created_at: 1, last_used: 1, usage_updated_at: 100 + index, quota: { hourly_percentage: 20 + index, weekly_percentage: 40 },
+  }));
+  const collection = { accountIds: ['a', 'b'] };
+  const context = { sourceAccounts, grants: [] };
+  assert.deepEqual(serviceQuotaPools(collection, context, [], []).codexMembers.map(item => item.id), ['b']);
+  assert.equal(serviceQuotaPools(collection, context, [], [], {}).all.count, 2);
+  assert.equal(serviceQuotaPools({ ...collection, officialAccountBindings: { a: 'grant' } }, context, [], []).all.count, 2);
+});

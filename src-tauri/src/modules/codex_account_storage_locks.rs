@@ -10,77 +10,12 @@ pub(crate) fn client_instance_id_for_profile_dir(base_dir: &Path) -> String {
         .to_string()
 }
 
-/// 旧版数据目录（~/Library/Application Support/com.antigravity.cockpit-tools/）
-fn get_old_codex_data_dir() -> PathBuf {
-    dirs::data_local_dir()
-        .unwrap_or_else(|| dirs::home_dir().expect("无法获取用户目录"))
-        .join("com.antigravity.cockpit-tools")
-}
-
-/// 将旧目录中的 codex 数据迁移到新目录（一次性，迁移成功后删除旧文件）
-fn migrate_codex_data_if_needed(new_data_dir: &PathBuf) {
-    use crate::modules::data_paths;
-    if data_paths::environment_data_dir().is_none()
-        && !matches!(data_paths::active_custom_data_dir(), Ok(None))
-    {
-        return;
-    }
-    let old_dir = get_old_codex_data_dir();
-    if !old_dir.exists() {
-        return;
-    }
-
-    // 迁移 codex_accounts/ 目录
-    let old_accounts_dir = old_dir.join("codex_accounts");
-    let new_accounts_dir = new_data_dir.join("codex_accounts");
-    if old_accounts_dir.exists() && old_accounts_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&old_accounts_dir) {
-            for entry in entries.flatten() {
-                let old_path = entry.path();
-                if !old_path.is_file() {
-                    continue;
-                }
-                if let Some(fname) = old_path.file_name() {
-                    let new_path = new_accounts_dir.join(fname);
-                    if new_path.exists() {
-                        // 新目录已有同名文件，跳过（不覆盖）
-                        continue;
-                    }
-                    match fs::copy(&old_path, &new_path) {
-                        Ok(_) => {
-                            logger::log_info(&format!(
-                                "[Codex Migration] 账号文件迁移成功: {:?}",
-                                fname
-                            ));
-                            let _ = fs::remove_file(&old_path);
-                        }
-                        Err(e) => {
-                            logger::log_warn(&format!(
-                                "[Codex Migration] 账号文件迁移失败: {:?}, error={}",
-                                fname, e
-                            ));
-                        }
-                    }
-                }
-            }
-            // 如果旧目录已空，尝试删除它
-            if fs::read_dir(&old_accounts_dir)
-                .map(|mut d| d.next().is_none())
-                .unwrap_or(false)
-            {
-                let _ = fs::remove_dir(&old_accounts_dir);
-            }
-        }
-    }
-}
-
-/// 获取我们的多账号存储路径（使用公共数据目录入口 ~/.cockpit_tools/，兼容旧目录）
+/// 获取我们的多账号存储路径（Codex Desk 数据目录）
 fn get_accounts_storage_path() -> PathBuf {
     let data_dir = account::get_data_dir().unwrap_or_else(|_| {
         crate::modules::data_paths::fallback_data_dir()
     });
     fs::create_dir_all(&data_dir).ok();
-    migrate_codex_data_if_needed(&data_dir);
     data_dir.join("codex_accounts.json")
 }
 
@@ -94,7 +29,7 @@ fn codex_accounts_dir_in(data_dir: &Path) -> PathBuf {
     accounts_dir
 }
 
-/// 获取账号详情存储目录（使用公共数据目录入口 ~/.cockpit_tools/，兼容旧目录；账号文件位于 codex_accounts/）
+/// 获取账号详情存储目录（Codex Desk 数据目录；账号文件位于 codex_accounts/）
 fn get_accounts_dir() -> PathBuf {
     codex_accounts_dir_in(&resolve_codex_account_data_dir())
 }
@@ -118,27 +53,11 @@ pub(crate) fn account_storage_status(
     account_id: &str,
 ) -> Result<CodexAccountStorageStatus, String> {
     validate_recycle_account_id(account_id)?;
-    // Match the account store's override order without creating storage directories.
-    let override_dir = [
-        "COCKPIT_TOOLS_TEST_DATA_DIR",
-        "COCKPIT_TEST_DATA_DIR",
-        "COCKPIT_TOOLS_DATA_DIR",
-    ]
-    .into_iter()
-    .filter_map(|key| std::env::var(key).ok())
-    .map(|value| value.trim().to_string())
-    .find(|value| !value.is_empty());
-    let data_dir = match override_dir {
-        Some(path) => PathBuf::from(path),
-        None => {
-            let path = account::resolve_data_dir()?;
-            path
-        }
-    };
+    let data_dir = account::resolve_data_dir()?;
     account_storage_status_in_dir(&data_dir, account_id)
 }
 
-fn account_storage_status_in_dir(
+pub(super) fn account_storage_status_in_dir(
     data_dir: &Path,
     account_id: &str,
 ) -> Result<CodexAccountStorageStatus, String> {
@@ -403,20 +322,8 @@ fn codex_profile_mutation_lock_path(profile_dir: &Path) -> PathBuf {
         .trim_end_matches('/')
         .to_ascii_lowercase();
     let lock_name = sha256_hex_bytes(normalized.as_bytes());
-    let shared_root = codex_profile_mutation_lock_root().join(CODEX_PROFILE_MUTATION_LOCK_DIR);
+    let shared_root = get_codex_home().join(CODEX_PROFILE_MUTATION_LOCK_DIR);
     shared_root.join(format!("profile-{}.lock", lock_name))
-}
-
-fn codex_profile_mutation_lock_root() -> PathBuf {
-    // Unit tests intentionally change HOME to isolate account stores and run in parallel.
-    // Keep the cross-process profile lease on one stable test root; production continues to
-    // share ~/.codex between dev and installed Cockpit environments.
-
-    {
-        dirs::home_dir()
-            .map(|home| home.join(".codex"))
-            .unwrap_or_else(get_codex_home)
-    }
 }
 
 #[cfg(target_os = "windows")]
@@ -478,7 +385,7 @@ pub(crate) fn try_acquire_profile_mutation_lease(
                     "pid={}\nprofile_dir={}\nprofile={}\nreason={}\ncreated_at={}\n",
                     std::process::id(),
                     profile_dir.display(),
-                    std::env::var("COCKPIT_TOOLS_PROFILE").unwrap_or_else(|_| "prod".to_string()),
+                    std::env::var("CODEX_DESK_PROFILE").unwrap_or_else(|_| "prod".to_string()),
                     reason,
                     now_timestamp()
                 );

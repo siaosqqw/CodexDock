@@ -224,7 +224,7 @@ async fn native_http_client(
     collection: &CodexLocalAccessCollection,
     account: &CodexAccount,
     context: &NativeTransportContext<'_>,
-) -> Result<(Client, Option<String>, Option<Value>, String), native_contract::ServiceError> {
+) -> Result<(Client, Option<String>, Option<Value>, native_contract::TransportIdentity), native_contract::ServiceError> {
     let api_proxy_account;
     let proxy_account = if account.is_api_key_auth() && !account.egress_proxy_disabled {
         api_proxy_account = crate::modules::codex_client_proxy::upstream_route(account)
@@ -325,6 +325,11 @@ async fn native_http_client(
         proxy.as_deref(),
         &no_proxy,
     );
+    let transport = |pool, fallback| native_contract::TransportIdentity {
+        // A real policy change must still reconnect, including HTTP/1 fallback.
+        policy: format!("{cache_key}:{fallback}"),
+        pool,
+    };
     loop {
         let (cached, fallback) = host.clients.lock().map(|mut cache| {
             let fallback = cache.http1_fallback(&cache_key, Instant::now());
@@ -337,7 +342,7 @@ async fn native_http_client(
             }
         }
         if let Some((client, identity)) = cached {
-            return Ok((client, proxy, proxy_route, identity));
+            return Ok((client, proxy, proxy_route, transport(identity, fallback)));
         }
         let http1_only = context.http1_only || fallback;
         let mut builder = if native_codex_responses_alpn(account, context) {
@@ -387,13 +392,13 @@ async fn native_http_client(
             }
             // Another preparation may have built the same client outside the lock.
             if let Some((client, identity)) = clients.get(&cache_key) {
-                return Ok((client, proxy, proxy_route, identity));
+                return Ok((client, proxy, proxy_route, transport(identity, fallback)));
             }
             let identity = clients.insert_with_policy(cache_key.clone(), account.id.clone(), client.clone(), fallback);
-            return Ok((client, proxy, proxy_route, identity));
+            return Ok((client, proxy, proxy_route, transport(identity, fallback)));
         }
         // This uncached client has no shared pool to retire.
-        return Ok((client, proxy, proxy_route, cache_key));
+        return Ok((client, proxy, proxy_route, transport(cache_key.clone(), fallback)));
     }
 }
 

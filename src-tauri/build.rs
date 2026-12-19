@@ -37,7 +37,7 @@ fn main() {
     // Scope the flag to the application binary, not the library or sidecars.
     let target = std::env::var("TARGET").expect("TARGET is required");
     if target.ends_with("-windows-msvc") {
-        println!("cargo:rustc-link-arg-bin=cockpit-tools=/STACK:8388608");
+        println!("cargo:rustc-link-arg-bin=codex-desk=/STACK:8388608");
     }
     build_frontend::verify_production_frontend(&target);
     println!("cargo:rustc-env=COCKPIT_RUST_TARGET={target}");

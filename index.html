@@ -2,32 +2,24 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" type="image/svg+xml" href="/desk.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Cockpit Tools</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap"
-      media="print"
-      onload="this.media='all'"
-    />
+    <title>CodexDock</title>
     <style>
       html,
       body {
         margin: 0;
         width: 100%;
         height: 100%;
-        background: #0b1220;
-        color: #e2e8f0;
+        background: #1b1916;
+        color: #f5ecdc;
       }
 
       @media (prefers-color-scheme: light) {
         html,
         body {
-          background: #f4f7fb;
-          color: #0f172a;
+          background: #faf7f0;
+          color: #30271d;
         }
       }
 
@@ -77,14 +69,14 @@
         height: 4px;
         overflow: hidden;
         border-radius: 999px;
-        background: rgba(148, 163, 184, 0.28);
+        background: rgba(173, 139, 90, 0.28);
       }
 
       .app-boot-bar {
         height: 100%;
         width: 28%;
         border-radius: inherit;
-        background: #38bdf8;
+        background: #d58a21;
       }
 
       .app-boot-progress[data-mode="indeterminate"] .app-boot-bar {
@@ -135,7 +127,7 @@
         if (!splash || !failure || !failure.hidden) return;
         var retry = failure.querySelector('button');
         if (/^zh\b/i.test(navigator.language)) {
-          failure.querySelector('p').textContent = 'Cockpit Tools 启动失败。';
+          failure.querySelector('p').textContent = 'CodexDock 启动失败。';
           retry.textContent = '重新加载';
         }
         splash.querySelector('.app-boot-progress').hidden = true;
@@ -158,12 +150,12 @@
 
   <body>
     <div id="app-boot-splash" aria-hidden="true">
-      <div class="app-boot-mark">Cockpit Tools</div>
+      <div class="app-boot-mark">CodexDock</div>
       <div class="app-boot-progress" data-mode="indeterminate">
         <div class="app-boot-bar" id="app-boot-bar"></div>
       </div>
       <div id="app-boot-failure" hidden>
-        <p role="alert">Cockpit Tools failed to start.</p>
+        <p role="alert">CodexDock failed to start.</p>
         <button type="button">Reload</button>
       </div>
     </div>

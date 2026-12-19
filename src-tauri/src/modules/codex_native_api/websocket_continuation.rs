@@ -1,5 +1,6 @@
 //! One same-account replay for an explicitly rejected, unexecuted continuation.
 use super::*;
+use super::super::diagnostics::ContinuationSource;
 use sha2::{Digest, Sha256};
 
 pub(super) fn rejection(event: &Value) -> bool {
@@ -58,6 +59,7 @@ pub(super) async fn recover(
     deadline: Deadline,
     reason: &'static str,
     full_replay_parent: Option<&str>,
+    history: &history::History,
 ) -> Result<bool, ServiceError> {
     if prepared.continuation_recovered
         || !rejection(event)
@@ -79,6 +81,7 @@ pub(super) async fn recover(
         // same-account retry; never reduce that recovery request again.
         let digest = format!("{:x}", Sha256::digest(previous.as_bytes()));
         tracker.attempt_error(&super::super::output_error::event_failure(event, 400));
+        tracker.continuation_source(ContinuationSource::Original);
         prepared.continuation_recovered = true;
         prepared.reasoning_ceiling_proof = None;
         prepared.execution = prepared.execution.renew_open();
@@ -95,19 +98,58 @@ pub(super) async fn recover(
         return Ok(false);
     };
     let digest = format!("{:x}", Sha256::digest(previous.as_bytes()));
-    let result = deadline::timeout_at(deadline, mapping::recover_previous(state, prepared)).await;
+    let can_restore_source = !prepared.rebuild_applied
+        && prepared.bridge_body.is_none()
+        && !prepared.transport_pinned;
+    let mut source = ContinuationSource::Durable;
+    let result = deadline::timeout_at(deadline, async {
+        let result = mapping::recover_previous(state, prepared).await;
+        if result.as_ref().is_err_and(|error| error.code == "continuation_history_incomplete")
+            && can_restore_source
+        {
+            // A complete turn can exceed the durable cache's compressed byte
+            // budget. Only this connection's matching, finished parent can fill
+            // that gap. Revalidate the full transcript before touching the wire.
+            if let Some(full) = history.completed_rejection_replay(prepared)? {
+                source = ContinuationSource::Socket;
+                return mapping::recover_socket_previous(state, prepared, full).await;
+            }
+        }
+        result
+    }).await;
     match result {
         Ok(Ok(())) => {
             let error = super::super::output_error::event_failure(event, 400);
+            tracker.continuation_source(source);
             tracker.attempt_error(&error);
             tracker.routed(&prepared.caller, &prepared.route, &prepared.request.model);
             tracker.track_rebuild(prepared.binding.rebuild_abort_handle());
             tracker.prepared_metadata(prepared);
-            tracing::info!(target: "codex_api", "[NativeAPI][continuation] request_id={} reason={} previous_digest={} history=complete recovery=retry_same_account",
-                tracker.diagnostic_request_id(), reason, &digest[..16]);
+            tracing::info!(target: "codex_api", "[NativeAPI][continuation] request_id={} reason={} previous_digest={} history=complete recovery=retry_same_account source={}",
+                tracker.diagnostic_request_id(), reason, &digest[..16], if source == ContinuationSource::Socket { "socket" } else { "durable" });
             Ok(true)
         }
         Ok(Err(error)) if !state.stop.stopped() && tokio::time::Instant::now() < deadline => {
+            if error.code == "continuation_history_incomplete"
+                && can_restore_source
+                && mapping::accepts_full_input_resend(&prepared.source_headers, &prepared.source_body)
+            {
+                // Keep the rejected attempt in diagnostics. Only the client can
+                // supply the missing history; never dispatch a delta by itself.
+                tracker.attempt_error(&super::super::output_error::event_failure(event, 400));
+                tracker.continuation_source(ContinuationSource::FullInputRequested);
+                tracker.switch_blocked("full_input_requested");
+                tracing::info!(target: "codex_api", "[NativeAPI][continuation] request_id={} reason={} previous_digest={} recovery=request_full_input code={}",
+                    tracker.diagnostic_request_id(), reason, &digest[..16], error.code);
+                return Err(ServiceError::new(
+                    400,
+                    "previous_response_not_found",
+                    "上一轮回复已无法续接，网关缺少完整记录。请在原会话发送「继续」，让客户端重新提交上下文。",
+                ));
+            }
+            if error.code == "continuation_history_incomplete" {
+                tracker.continuation_source(ContinuationSource::Missing);
+            }
             tracing::info!(target: "codex_api", "[NativeAPI][continuation] request_id={} reason={} previous_digest={} recovery=skipped code={}",
                 tracker.diagnostic_request_id(), reason, &digest[..16], error.code);
             Ok(false)

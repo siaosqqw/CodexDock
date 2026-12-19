@@ -1,5 +1,24 @@
 // The explicit image source pool is independent of text/provider routes, as in
 // the saved host configuration. Credentials and per-account limits are shared.
+fn native_scoped_image_account_ids(
+    host: &NativeHostBridge,
+    collection: &CodexLocalAccessCollection,
+    key: Option<&CodexLocalAccessApiKey>,
+) -> Vec<String> {
+    if collection.image_generation_account_ids.is_empty() {
+        return native_scoped_account_ids(collection, key);
+    }
+    let mut ids = collection.image_generation_account_ids.clone();
+    // The main service's explicit key scope also limits failover among
+    // separately configured image sources. ACP profile grants stay independent.
+    if host.desk_pool.is_some() {
+        if let Some(key) = key.filter(|key| !key.inherit_account_pool.unwrap_or(key.account_ids.is_empty())) {
+            ids.retain(|id| key.account_ids.contains(id));
+        }
+    }
+    ids
+}
+
 async fn native_image_route(
     host: &NativeHostBridge,
     caller: &native_contract::Caller,
@@ -9,6 +28,9 @@ async fn native_image_route(
     let Err(error) = &first else {
         return first;
     };
+    if matches!(error.code, "overload_pool_full" | "account_pool_blocked") {
+        return first;
+    }
     let max_wait = Duration::from_millis(host.collection().await?.max_retry_interval_ms);
     if let Some(wait) = error
         .retry_after
@@ -20,13 +42,24 @@ async fn native_image_route(
     first
 }
 
-async fn native_image_route_once(
+struct NativeImageCandidates<'a> {
+    key: Option<&'a CodexLocalAccessApiKey>,
+    availability: native_contract::RouteAvailability,
+    model: String,
+    ids: Vec<String>,
+    accounts: Vec<CodexAccount>,
+    responses_model: Option<String>,
+    use_configured_main: bool,
+    selection: String,
+}
+
+async fn native_image_candidates<'a>(
     host: &NativeHostBridge,
     caller: &native_contract::Caller,
-    request: native_contract::ImageRouteRequest,
-) -> Result<native_contract::ImageRoute, native_contract::ServiceError> {
-    let collection = host.collection().await?;
-    let key = native_caller_key(&collection, caller)?;
+    collection: &'a CodexLocalAccessCollection,
+    request: &native_contract::ImageRouteRequest,
+) -> Result<NativeImageCandidates<'a>, native_contract::ServiceError> {
+    let key = native_caller_key(collection, caller)?;
     if let Some(key) = key { check_key_budget(key, now_ms(), true)?; }
     if collection.image_generation_mode == CodexLocalAccessImageGenerationMode::Disabled {
         return Err(native_error(
@@ -38,7 +71,7 @@ async fn native_image_route_once(
     let responses_model = request
         .responses_model
         .as_deref()
-        .map(|model| native_model_for_key(&collection, key, model))
+        .map(|model| native_model_for_key(collection, key, model))
         .transpose()?;
     if request.responses_model.is_some()
         && collection.image_generation_mode == CodexLocalAccessImageGenerationMode::ImagesOnly
@@ -53,10 +86,10 @@ async fn native_image_route_once(
     // comes from that profile's separate, explicit image source list.
     let acp_image = host.profile_dir.is_some() && key.is_some_and(|k| k.workbuddy_delegate.is_some())
         && !collection.image_generation_account_ids.is_empty();
-    let image_key = key.filter(|_| !acp_image);
-    let key = image_key;
-    let model = native_image_requested_model(&collection, key, &request)?;
-    let client_image_model = native_image_public_requested_model(&collection, key, &request);
+    let budget_key = key;
+    let key = key.filter(|_| !acp_image);
+    let model = native_image_requested_model(collection, key, request)?;
+    let client_image_model = native_image_public_requested_model(collection, key, request);
     let ids = if caller.id == NATIVE_INTERNAL_CALLER {
         let id = request.target_account_id.as_ref().ok_or_else(|| {
             native_error(
@@ -81,20 +114,18 @@ async fn native_image_route_once(
                 "Target account header is reserved for internal callers",
             ));
         }
-        if collection.image_generation_account_ids.is_empty() {
-            native_scoped_account_ids(&collection, key)
-        } else {
-            collection.image_generation_account_ids.clone()
-        }
+        native_scoped_image_account_ids(host, collection, key)
     };
     // The conversation catalog only identifies a declared fallback model. It
     // never adds an account to the independently selected image source pool.
     let mut catalog_ids = ids.clone();
-    for id in native_scoped_account_ids(&collection, key) {
+    for id in native_scoped_account_ids(collection, key) {
         if !catalog_ids.contains(&id) {
             catalog_ids.push(id);
         }
     }
+    let mut seen = HashSet::new();
+    catalog_ids.retain(|id| seen.insert(id.clone()));
     let mut accounts = host.load_routing_accounts(catalog_ids, false).await?;
     let use_configured_main = acp_image || request.responses_model.is_none()
         || !matches!(
@@ -108,23 +139,19 @@ async fn native_image_route_once(
                 .is_none_or(CodexAccount::is_api_key_auth)
         });
     let selection = if !collection.image_generation_account_ids.is_empty()
-        && native_image_known_conversation_model(&collection, key, &model, &accounts)
+        && native_image_known_conversation_model(collection, key, &model, &accounts)
     {
         collection.image_generation_model.trim()
     } else {
-        native_image_selection_model(&collection, &model)
+        native_image_selection_model(collection, &model)
     };
     accounts.retain(|account| {
         ids.contains(&account.id)
-            && (caller.id == NATIVE_INTERNAL_CALLER || !service_account_paused(&collection, &account.id))
             && !account.is_web_session_auth()
-            && !request.excluded_account_ids.contains(&account.id)
             && !account.is_agent_identity_auth()
-            && codex_account::api_account_auth_allows_routing(account)
-            && native_quota_allows(&collection, account)
-            && native_image_source_allowed(&collection, account, selection)
+            && native_image_source_allowed(collection, account, selection)
             && native_image_model_allowed_for_selection(
-                &collection,
+                collection,
                 key,
                 account,
                 &model,
@@ -136,27 +163,70 @@ async fn native_image_route_once(
             })
             && (account.is_api_key_auth()
                 || (request.responses_model.is_none()
-                    && native_image_source_model(&collection, account, selection).is_some_and(
+                    && native_image_source_model(collection, account, selection).is_some_and(
                         |model| crate::models::codex_local_access::is_codex_oauth_image_model(&model),
                     ))
                 || native_image_main_model_allowed(
-                    &collection,
+                    collection,
                     key,
                     account,
                     &native_image_main_model(
-                        &collection,
+                        collection,
                         responses_model.as_deref(),
                         use_configured_main,
                     ),
                 ))
     });
+    let availability = native_filter_member_access(&mut accounts, collection, caller, Some(&model));
+    native_filter_budget_pricing(
+        collection, budget_key, &mut accounts, request.preferred_account_id.as_deref(),
+        |account| native_image_source_model(collection, account, selection),
+    )?;
+    Ok(NativeImageCandidates {
+        key, availability,
+        selection: selection.to_owned(),
+        model,
+        ids,
+        accounts,
+        responses_model,
+        use_configured_main,
+    })
+}
+
+async fn native_image_route_once(
+    host: &NativeHostBridge,
+    caller: &native_contract::Caller,
+    request: native_contract::ImageRouteRequest,
+) -> Result<native_contract::ImageRoute, native_contract::ServiceError> {
+    let collection = host.collection().await?;
+    let NativeImageCandidates {
+        key, mut availability, model, ids, mut accounts, responses_model, use_configured_main, selection,
+    } = native_image_candidates(host, caller, &collection, &request).await?;
+    let mut overload = NativeOverloadSelection::new(
+        host,
+        caller,
+        request.preferred_account_id.is_some() || request.target_account_id.is_some() || request.force_refresh,
+    );
+    let pinned = request.preferred_account_id.is_some() || request.target_account_id.is_some();
+    let pool = overload.pool;
+    if let Some(pool) = pool {
+        pool.deduplicate_candidates(&mut accounts, &collection, key, request.preferred_account_id.as_deref());
+    }
+    overload.filter(&mut accounts, request.preferred_account_id.as_deref(), |account| {
+        request.excluded_account_ids.contains(&account.id)
+            || pool.is_some_and(|p| p.duplicate_excluded(&account.id, &request.excluded_account_ids))
+    }, |account, status| {
+        let upstream = native_image_source_model(&collection, account, &selection)
+            .unwrap_or_else(|| model.clone());
+        native_note_filtered_account(&mut availability, host, &collection, account, &upstream, status);
+    }).map_err(|error| native_availability_error(error, availability, pinned))?;
     let mut closest_cooldown = None;
     {
         let cooldowns = host.cooldowns.lock().map_err(|_| {
             native_error(503, "service_unavailable", "Account state is unavailable")
         })?;
         accounts.retain(|account| {
-            let upstream = native_image_source_model(&collection, account, selection)
+            let upstream = native_image_source_model(&collection, account, &selection)
                 .unwrap_or_else(|| model.clone());
             let wait = native_cooldown_wait(
                 &cooldowns,
@@ -173,6 +243,12 @@ async fn native_image_route_once(
                 if let Some(wait) = wait {
                     closest_cooldown =
                         Some(closest_cooldown.map_or(wait, |current: Duration| current.min(wait)));
+                    if native_confirmed_quota(&cooldowns, &account.id, &upstream, Instant::now()).is_some() {
+                        availability.quota += 1;
+                    } else {
+                        availability.cooling += 1;
+                    }
+                    native_note_retry(&mut availability, Some(DeskOverloadState::deadline(now_ms(), wait)));
                 }
             }
             wait.is_none()
@@ -185,25 +261,37 @@ async fn native_image_route_once(
         accounts.retain(|account| &account.id == preferred);
     }
     if accounts.is_empty() {
-        return Err(native_error(
+        return Err(native_availability_error(native_error(
             404,
             "image_source_unavailable",
             "No selected image source supports this model",
         )
-        .with_retry_after(closest_cooldown));
+        .with_retry_after(closest_cooldown), availability, pinned));
     }
-    let (position, account_permit, image_permit) =
-        native_acquire_image_source_permits(host, &collection, &accounts).await?;
-    let account = accounts.swap_remove(position);
+    overload.prioritize(&mut accounts);
+    let (account, account_permit, image_permit, overload_guard) = loop {
+        let (position, account_permit, image_permit) =
+            native_acquire_image_source_permits(host, &collection, &accounts, &overload).await?;
+        match overload.admit(&accounts[position].id) {
+            Ok(guard) => break (accounts.swap_remove(position), account_permit, image_permit, guard),
+            Err(error) => {
+                accounts.remove(position);
+                availability.overloaded += 1;
+                native_note_retry(&mut availability, overload.retry_at);
+                if accounts.is_empty() {
+                    return Err(native_availability_error(error, availability, pinned));
+                }
+            }
+        }
+    };
     let image_model =
-        native_image_source_model(&collection, &account, selection).ok_or_else(|| {
+        native_image_source_model(&collection, &account, &selection).ok_or_else(|| {
             native_error(
                 404,
                 "image_model_unavailable",
                 "The selected image model is unavailable",
             )
         })?;
-    check_budget_pricing(&collection, key, &image_model)?;
     let direct = request.responses_model.is_none()
         && crate::models::codex_local_access::is_codex_oauth_image_model(&image_model);
     let main_model = (!account.is_api_key_auth() && !direct).then(|| {
@@ -224,6 +312,7 @@ async fn native_image_route_once(
         Some(id) if error.oauth_preparation_failed() => error.with_local_rejected_account(id),
         _ => error,
     })?;
+    attach_overload_trial(&mut route, overload_guard);
     native_commit_routing_cursor(host, &routing_namespace, &route.account_id);
     if let Some(permit) = image_permit {
         route.permit = Some(Arc::new((route.permit.take(), permit)));
@@ -292,19 +381,21 @@ fn native_image_model_for_public_name(
 
 fn native_image_slot_gate(
     host: &NativeHostBridge,
-    account: &str,
+    account: &CodexAccount,
     limit: u16,
 ) -> Result<Option<Arc<Semaphore>>, native_contract::ServiceError> {
     if limit == 0 {
         return Ok(None);
     }
+    let identity = native_gate_identity(host.desk_pool.as_ref().map(DeskOverloadPool::state).as_deref(), account);
     let mut gates = host
         .gates
         .lock()
         .map_err(|_| native_error(503, "service_unavailable", "Image limiter is unavailable"))?;
+    gates.retain(|_, gate| Arc::strong_count(gate) > 1);
     Ok(Some(
         gates
-            .entry(format!("image:account:{account}:{limit}"))
+            .entry(format!("image:account:{identity}:{limit}"))
             .or_insert_with(|| Arc::new(Semaphore::new(limit as usize)))
             .clone(),
     ))
@@ -314,6 +405,7 @@ async fn native_acquire_image_source_permits(
     host: &NativeHostBridge,
     collection: &CodexLocalAccessCollection,
     accounts: &[CodexAccount],
+    overload: &NativeOverloadSelection<'_>,
 ) -> Result<
     (
         usize,
@@ -335,11 +427,15 @@ async fn native_acquire_image_source_permits(
             .iter()
             .enumerate()
             .map(|(index, account)| {
-                native_image_slot_gate(host, &account.id, limit).map(|gate| (index, gate.unwrap()))
+                native_image_slot_gate(host, account, limit).map(|gate| (index, gate.unwrap()))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        candidates
-            .sort_by_key(|(_, gate)| usize::from(limit).saturating_sub(gate.available_permits()));
+        candidates.sort_by_key(|(index, gate)| {
+            (
+                overload.ready.get(&accounts[*index].id).copied().unwrap_or(i64::MAX),
+                usize::from(limit).saturating_sub(gate.available_permits()),
+            )
+        });
         let mut image_busy = Vec::new();
         for (index, gate) in candidates {
             let account_permit = match native_acquire_account_permit(
@@ -389,7 +485,7 @@ async fn native_wait_image_source_permit(
         .iter()
         .enumerate()
         .map(|(index, account)| {
-            native_image_slot_gate(host, &account.id, limit).map(|gate| (index, gate.unwrap()))
+            native_image_slot_gate(host, account, limit).map(|gate| (index, gate.unwrap()))
         })
         .collect::<Result<Vec<_>, _>>()?;
     // Go spreads image work by the number already running on each account.

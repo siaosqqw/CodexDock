@@ -6,6 +6,7 @@ use futures_util::StreamExt;
 
 struct SingleHost {
     inner: FixtureHost,
+    pool: Option<[Arc<capacity::TestAdmission>; 3]>,
     revoke_on_refresh: bool,
     first_refresh_error: Option<&'static str>,
     allow_alternates: bool,
@@ -34,6 +35,12 @@ impl Host for SingleHost {
         Box::pin(async move {
             let alternatives_allowed = self.allow_alternates || self.alternates_after_refresh && self.refreshes.load(Ordering::SeqCst) > 0;
             if !alternatives_allowed && request.excluded_account_ids.iter().any(|id| id == "0") {
+                if let Some(guards) = &self.pool {
+                    if let Some((_, wait)) = guards[0].rejections.lock().unwrap().first() {
+                        return Err(ServiceError::new(503, "overload_pool_full", "All fixture accounts are full")
+                            .with_retry_after(*wait));
+                    }
+                }
                 return Err(ServiceError::new(
                     503,
                     "no_available_account",
@@ -71,6 +78,13 @@ impl Host for SingleHost {
             } else if self.chatgpt {
                 route.chatgpt = true;
             }
+            if let Some(guards) = &self.pool {
+                let guard = &guards[route.account_id.parse::<usize>().unwrap()];
+                if guard.trial {
+                    assert!(crate::modules::codex_native_api::execution::overload_trial_allowed());
+                }
+                route.overload = Some(guard.clone());
+            }
             route.wire_api = self.wire_api;
             Ok(route)
         })
@@ -99,6 +113,17 @@ impl Host for SingleHost {
     ) -> BoxFuture<'a, ()> {
         self.inner.route_failed(id, status, retry)
     }
+    fn overload_pool_exhausted<'a>(
+        &'a self, _caller: &'a Caller, _request: &'a RouteRequest,
+    ) -> BoxFuture<'a, Option<ServiceError>> {
+        Box::pin(async move {
+            let guards = self.pool.as_ref()?;
+            let scope = if self.allow_alternates { 3 } else { 1 };
+            guards[..scope].iter().all(|guard| !guard.rejections.lock().unwrap().is_empty())
+                .then(|| ServiceError::new(503, "overload_pool_full", "All fixture accounts are full")
+                    .with_retry_after(Some(Duration::from_secs(300))))
+        })
+    }
     fn overload_attempt(&self, _request_id: &str, attempt: &super::super::super::diagnostics::DiagnosticAttempt) {
         self.overload_attempts.lock().unwrap().push((attempt.account_id.clone(), attempt.sequence));
     }
@@ -111,6 +136,10 @@ impl Host for SingleHost {
 }
 
 struct Scenario {
+    pool: bool,
+    credential_limit: u16,
+    second_429: bool,
+    trial: bool,
     error: Value,
     prefix: Vec<Value>,
     retry_prefix: Option<Vec<Value>>,
@@ -134,6 +163,10 @@ impl Default for Scenario {
     fn default() -> Self {
         Self {
             error: overload(),
+            pool: false,
+            credential_limit: 0,
+            second_429: false,
+            trial: false,
             prefix: vec![created()],
             retry_prefix: None,
             failures: 1,
@@ -169,7 +202,7 @@ async fn fixture(
             policy: ExecutionPolicy {
                 status_retries: case.status_retries,
                 continuous_overload_retry: case.continuous,
-                credential_retries: 0,
+                credential_retries: case.credential_limit,
                 total_timeout: case.total_timeout,
                 retry_max_delay: case.retry_max_delay.unwrap_or_else(|| ExecutionPolicy::default().retry_max_delay),
                 ..Default::default()
@@ -184,6 +217,9 @@ async fn fixture(
             failures: Mutex::new(vec![]),
             reports: Mutex::new(vec![]),
         },
+        pool: case.pool.then(|| std::array::from_fn(|index| Arc::new(capacity::TestAdmission {
+            trial: case.trial && index == 0, ..Default::default()
+        }))),
         revoke_on_refresh: case.revoke,
         first_refresh_error: case.first_refresh_error,
         allow_alternates: case.allow_alternates,
@@ -213,6 +249,11 @@ async fn fixture(
                 let attempt = h.inner.calls[index].fetch_add(1, Ordering::SeqCst);
                 let prefix = if attempt > 0 { retry_prefix.unwrap_or(prefix) } else { prefix };
                 h.inner.requests.lock().unwrap().push((index, headers, body));
+                if index == 1 && case.second_429 {
+                    return Response::builder().status(429).header("content-type", "application/json")
+                        .header("retry-after", "720")
+                        .body(Body::from(json!({"error":{"code":"rate_limit_exceeded"}}).to_string())).unwrap();
+                }
                 if index == 0 && attempt < case.failures && case.http_status != 200 {
                     let (content_type, body) = match &failure {
                         Value::String(text) => ("text/html", text.clone()),
@@ -223,6 +264,9 @@ async fn fixture(
                         .body(Body::from(body)).unwrap();
                 }
                 if case.wire_api != WireApi::Responses {
+                    if case.pool && index == 0 && attempt < case.failures {
+                        return axum::Json(failure).into_response();
+                    }
                     let body = match case.wire_api {
                         WireApi::Chat => json!({"id":"chat_fixture","object":"chat.completion","model":"model",
                             "choices":[{"index":0,"message":{"role":"assistant","content":"recovered"},"finish_reason":"stop"}]}),
@@ -787,5 +831,263 @@ async fn continuous_capacity_recovers_after_responsesapi_and_subscription_usage_
         task.abort();
         assert_eq!(host.inner.calls[0].load(Ordering::SeqCst), 3);
         assert_eq!(*host.overload_outcomes.lock().unwrap(), ["recovered"]);
+    }
+}
+
+#[tokio::test]
+async fn overload_pool_rotates_twice_without_status_backoff_or_duplicate_output() {
+    for (http_status, delayed) in [(503, false), (200, false), (200, true)] {
+        let (host, mut handle, task, _temp) = fixture(Scenario {
+            pool: true, second_429: true, http_status, delayed, allow_alternates: true,
+            status_retries: 3, continuous: true, ..Default::default()
+        }).await;
+        let response = client().post(format!("http://{}/v1/responses", handle.addr))
+            .bearer_auth("fixture").json(&input(true)).send().await.unwrap();
+        let text = response.text().await.unwrap();
+        assert_eq!(text.matches(r#""type":"response.completed""#).count(), 1, "{text}");
+        handle.shutdown(Duration::from_secs(2)).await.unwrap();
+        task.abort();
+        let guards = host.pool.as_ref().unwrap();
+        let order: Vec<_> = host.inner.requests.lock().unwrap().iter().map(|r| r.0).collect();
+        assert_eq!(order, [0, 1, 2]);
+        assert_eq!(*guards[0].rejections.lock().unwrap(), [("overload", None)]);
+        assert_eq!(*guards[1].rejections.lock().unwrap(), [("rateLimit", Some(Duration::from_secs(720)))]);
+        assert_eq!(*guards[2].outcomes.lock().unwrap(), [(200, true)]);
+        assert!(host.inner.failures.lock().unwrap().is_empty());
+        let reports = host.inner.reports.lock().unwrap();
+        let attempts = &reports[0].diagnostics.as_ref().unwrap().attempts;
+        assert_eq!(attempts.len(), 3);
+        assert!(attempts[1..].iter().all(|a| a.overload_retry.as_ref().is_some_and(|r| r.wait_ms == 0)));
+        assert!(attempts[0].overload_detected && attempts[1].overload_detected);
+        assert!(!attempts[2].overload_detected);
+        assert!(attempts.iter().all(|a| a.switch_blocked_reason.is_none()));
+    }
+}
+
+#[tokio::test]
+async fn overload_pool_replays_verified_inline_history_without_owner_tokens() {
+    for (http_status, delayed) in [(503, false), (200, true)] {
+        let (host, mut handle, task, _temp) = fixture(Scenario {
+            pool: true, trial: true, allow_alternates: true, second_429: true, http_status,
+            delayed, status_retries: 3, ..Default::default()
+        }).await;
+        let mut body = input(true);
+        body["input"] = json!([
+            {"role":"user","content":"read"},
+            {"type":"reasoning","id":"rs_1","encrypted_content":"opaque","summary":[]},
+            {"type":"function_call","name":"read","call_id":"c1","arguments":"{}",
+                "encrypted_function_args":["arg"]},
+            {"type":"function_call_output","call_id":"c1","output":[
+                {"type":"encrypted_content","encrypted_content":"result"}]},
+            {"role":"user","content":"continue"}
+        ]);
+        let response = client().post(format!("http://{}/v1/responses", handle.addr))
+            .bearer_auth("fixture").header("x-codex-turn-state", "old-route")
+            .json(&body).send().await.unwrap();
+        let text = response.text().await.unwrap();
+        assert_eq!(text.matches(r#""type":"response.completed""#).count(), 1, "{text}");
+        assert!(!text.contains("overloaded") && !text.contains("rate_limit_exceeded"), "{text}");
+        handle.shutdown(Duration::from_secs(2)).await.unwrap();
+        task.abort();
+        let sent = host.inner.requests.lock().unwrap();
+        assert_eq!(sent.iter().map(|request| request.0).collect::<Vec<_>>(), [0, 1, 2]);
+        for (_, headers, retry) in &sent[1..] {
+            assert!(!headers.contains_key("x-codex-turn-state"));
+            assert_eq!(retry["input"], sent[0].2["input"]);
+            assert_eq!(retry["input"][1]["encrypted_content"], "opaque");
+            assert_eq!(retry["input"][3]["output"][0]["encrypted_content"], "result");
+        }
+    }
+}
+
+#[tokio::test]
+async fn overload_pool_fails_fast_when_only_one_account_is_allowed() {
+    let (host, mut handle, task, _temp) = fixture(Scenario {
+        pool: true, http_status: 503, delayed: false, status_retries: 3,
+        error: json!({"error":{"code":"queue_full"},"retry_after":800}),
+        ..Default::default()
+    }).await;
+    let response = client().post(format!("http://{}/v1/responses", handle.addr))
+        .bearer_auth("fixture").json(&input(false)).send().await.unwrap();
+    assert_eq!(response.status(), 503);
+    assert_eq!(response.headers()["retry-after"], "800");
+    let text = response.text().await.unwrap();
+    assert!(text.contains("overload_pool_full"), "{text}");
+    handle.shutdown(Duration::from_secs(2)).await.unwrap();
+    task.abort();
+    assert_eq!(host.inner.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn overload_pool_trial_failure_does_not_wait_or_reuse_the_same_account() {
+    let (host, mut handle, task, _temp) = fixture(Scenario {
+        pool: true, trial: true, http_status: 502, delayed: false, allow_alternates: true,
+        error: json!({"error":{"code":"bad_gateway"},"retry_after":900}), status_retries: 3, ..Default::default()
+    }).await;
+    let response = client().post(format!("http://{}/v1/responses", handle.addr))
+        .bearer_auth("fixture").json(&input(false)).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert!(response.text().await.unwrap().contains("completed"));
+    handle.shutdown(Duration::from_secs(2)).await.unwrap();
+    task.abort();
+    let guards = host.pool.as_ref().unwrap();
+    assert_eq!(*guards[0].outcomes.lock().unwrap(), [(502, false)]);
+    assert_eq!(*guards[0].rejections.lock().unwrap(), [("trialFailed", Some(Duration::from_secs(900)))]);
+    assert_eq!(*guards[1].outcomes.lock().unwrap(), [(200, true)]);
+}
+
+#[tokio::test]
+async fn overload_pool_isolates_after_execution_without_replaying_tools_or_text() {
+    for kind in ["response.output_text.delta", "response.function_call_arguments.delta"] {
+        let (host, mut handle, task, _temp) = fixture(Scenario {
+            pool: true, prefix: vec![created(), json!({"type":kind,"delta":"already-executed"})],
+            delayed: false, allow_alternates: true, status_retries: 3, ..Default::default()
+        }).await;
+        let _ = client().post(format!("http://{}/v1/responses", handle.addr))
+            .bearer_auth("fixture").json(&input(true)).send().await.unwrap().bytes().await.unwrap();
+        handle.shutdown(Duration::from_secs(2)).await.unwrap();
+        task.abort();
+        assert_eq!(host.inner.requests.lock().unwrap().len(), 1);
+        assert_eq!(host.pool.as_ref().unwrap()[0].rejections.lock().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn overload_pool_trial_waits_for_the_terminal_frame_and_does_not_recover_on_cancel() {
+    let (host, mut handle, task, _temp) = fixture(Scenario {
+        pool: true, trial: true, failures: 0, delayed: true, ..Default::default()
+    }).await;
+    let mut response = client().post(format!("http://{}/v1/responses", handle.addr))
+        .bearer_auth("fixture").json(&input(true)).send().await.unwrap();
+    let first = response.chunk().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("response.created"));
+    let guard = &host.pool.as_ref().unwrap()[0];
+    assert!(guard.outcomes.lock().unwrap().is_empty());
+    drop(response);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while guard.outcomes.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+    handle.shutdown(Duration::from_secs(2)).await.unwrap();
+    task.abort();
+    assert_eq!(*guard.outcomes.lock().unwrap(), [(499, false)]);
+}
+
+#[tokio::test]
+async fn overload_pool_rejects_unsafe_replay_without_hiding_the_original_failure() {
+    for fragment in [
+        json!({"input":[{"type":"function_call_output","call_id":"orphan","output":"ok"}]}),
+        json!({"input":[{"role":"user","content":"hello","signature":"owner-bound"}]}),
+        json!({"input":[{"role":"user","content":"hello","encrypted_function_args":["opaque"]}]}),
+        json!({"input":[{"role":"user","content":"hello","encrypted_content":"unknown"}]}),
+        json!({"input":[{"type":"reasoning","encrypted_content":"opaque","summary":[],"signature":"owner"}]}),
+        json!({"input":[{"type":"reasoning","encrypted_content":"opaque","summary":[],"extra":{"encrypted_content":"unknown"}}]}),
+        json!({"input":[{"type":"reasoning","encrypted_content":"opaque","summary":[]},
+            {"type":"function_call_output","call_id":"orphan","output":"ok"}]}),
+        json!({"conversation_id":"owner-bound"}),
+    ] {
+        let (host, mut handle, task, _temp) = fixture(Scenario {
+            pool: true, http_status: 503, delayed: false, allow_alternates: true,
+            status_retries: 3, ..Default::default()
+        }).await;
+        let mut body = input(false);
+        body.as_object_mut().unwrap().extend(fragment.as_object().unwrap().clone());
+        let response = client().post(format!("http://{}/v1/responses", handle.addr))
+            .bearer_auth("fixture").json(&body).send().await.unwrap();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        handle.shutdown(Duration::from_secs(2)).await.unwrap();
+        task.abort();
+        let sent = host.inner.requests.lock().unwrap();
+        if sent.is_empty() {
+            assert!(status.is_client_error(), "{fragment} {status} {text}");
+        } else {
+            assert_eq!(sent.len(), 1, "{fragment} {status} {text}");
+            assert_eq!(status, 503, "{fragment} {text}");
+            assert!(text.contains("server_is_overloaded"), "{fragment} {text}");
+            assert_eq!(host.pool.as_ref().unwrap()[0].rejections.lock().unwrap().len(), 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn overload_pool_credential_limit_distinguishes_full_from_budget_exhaustion() {
+    for (allow_alternates, limit) in [(false, 1), (true, 1), (true, 2)] {
+        let (host, mut handle, task, _temp) = fixture(Scenario {
+            pool: true, credential_limit: limit, second_429: true, http_status: 503,
+            delayed: false, allow_alternates, status_retries: 3, ..Default::default()
+        }).await;
+        let response = client().post(format!("http://{}/v1/responses", handle.addr))
+            .bearer_auth("fixture").json(&input(false)).send().await.unwrap();
+        let text = response.text().await.unwrap();
+        assert_eq!(text.contains("overload_pool_full"), !allow_alternates, "{text}");
+        if allow_alternates {
+            let code = if limit == 1 { "server_is_overloaded" } else { "rate_limit_exceeded" };
+            assert!(text.contains(code), "{text}");
+        }
+        handle.shutdown(Duration::from_secs(2)).await.unwrap();
+        task.abort();
+        assert_eq!(host.inner.requests.lock().unwrap().len(), usize::from(limit));
+        let reports = host.inner.reports.lock().unwrap();
+        let last = reports[0].diagnostics.as_ref().unwrap().attempts.last().unwrap();
+        assert_eq!(last.switch_blocked_reason.as_deref(), Some(if allow_alternates {
+            "retry_limit"
+        } else {
+            "pool_full"
+        }));
+    }
+}
+
+#[tokio::test]
+async fn overload_pool_handles_plaintext_and_converted_json_before_output() {
+    for (wire_api, http_status, error) in [
+        (WireApi::Responses, 503, json!("The server is overloaded. Please retry later.")),
+        (WireApi::Chat, 200, json!({"error":{"code":"queue_full"}})),
+        (WireApi::Anthropic, 200, json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}})),
+    ] {
+        let (host, mut handle, task, _temp) = fixture(Scenario {
+            pool: true, wire_api, http_status, error, delayed: false,
+            allow_alternates: true, status_retries: 3, ..Default::default()
+        }).await;
+        let response = client().post(format!("http://{}/v1/responses", handle.addr))
+            .bearer_auth("fixture").json(&input(false)).send().await.unwrap();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        assert_eq!(status, 200, "{wire_api:?} {text}");
+        assert!(text.contains("completed"), "{wire_api:?} {text}");
+        handle.shutdown(Duration::from_secs(2)).await.unwrap();
+        task.abort();
+        let order: Vec<_> = host.inner.requests.lock().unwrap().iter().map(|r| r.0).collect();
+        assert_eq!(order, [0, 1], "{wire_api:?}");
+        assert_eq!(*host.pool.as_ref().unwrap()[0].rejections.lock().unwrap(), [("overload", None)]);
+    }
+}
+
+#[tokio::test]
+async fn overload_pool_does_not_replay_converted_output_or_match_assistant_text() {
+    for (wire_api, pool, http_status, value) in [
+        (WireApi::Chat, true, 200, json!({"choices":[{"message":{"role":"assistant","content":"The server is overloaded"},"finish_reason":"stop"}]})),
+        (WireApi::Chat, true, 200, json!({"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"executed"}]}}],"error":{"code":"queue_full"}})),
+        (WireApi::Chat, false, 503, json!({"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"executed"}]}}],"error":{"code":"queue_full"}})),
+        (WireApi::Anthropic, true, 200, json!({"type":"message","content":[{"type":"tool_use","id":"executed"}],"error":{"type":"overloaded_error"}})),
+    ] {
+        let success = value.get("error").is_none();
+        let (host, mut handle, task, _temp) = fixture(Scenario {
+            pool, http_status, wire_api, error: value, delayed: false, allow_alternates: true,
+            status_retries: 3, ..Default::default()
+        }).await;
+        let response = client().post(format!("http://{}/v1/responses", handle.addr))
+            .bearer_auth("fixture").json(&input(false)).send().await.unwrap();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        handle.shutdown(Duration::from_secs(2)).await.unwrap();
+        task.abort();
+        assert_eq!(host.inner.requests.lock().unwrap().len(), 1, "{wire_api:?} {text}");
+        if success {
+            assert_eq!(status, 200, "{text}");
+            assert!(text.contains("The server is overloaded"), "{text}");
+            assert!(host.pool.as_ref().unwrap()[0].rejections.lock().unwrap().is_empty());
+        }
     }
 }

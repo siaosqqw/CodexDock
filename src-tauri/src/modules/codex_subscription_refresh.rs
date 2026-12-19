@@ -120,6 +120,12 @@ pub(crate) async fn run() {
 
     loop {
         let now = chrono::Utc::now().timestamp();
+        if super::config::get_user_config().codex_auto_refresh_minutes <= 0 {
+            schedule.clear();
+            reload_at = now;
+            tokio::time::sleep(Duration::from_secs(INDEX_INTERVAL as u64)).await;
+            continue;
+        }
         if now >= reload_at {
             // After a long suspension, skip missed slots instead of starting a batch.
             if now - reload_at >= HOUR {

@@ -117,7 +117,7 @@ fn run(output: PathBuf) -> Result<(), String> {
     }));
     state.lock().unwrap().save();
     let mut context = crate::create_app_context();
-    context.config_mut().identifier = "com.jlcodes.cockpit-tools.frontend-smoke".into();
+    context.config_mut().identifier = "local.abiao.codex-desk.frontend-smoke".into();
     context.config_mut().app.windows.clear();
     let handler_state = state.clone();
     let setup_state = state.clone();
@@ -184,7 +184,7 @@ fn run(output: PathBuf) -> Result<(), String> {
         })
         .setup(move |app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("Cockpit Tools — isolated frontend verification")
+                .title("CodexDock — isolated frontend verification")
                 .inner_size(1280.0, 800.0)
                 .visible(false)
                 .data_directory(output.join("webview"))
@@ -234,6 +234,8 @@ fn run(output: PathBuf) -> Result<(), String> {
 
 const SCRIPT: &str = r#"(() => {
   const resourceErrors=[], fatalErrors=[], expectedRejections=[];
+  // WKWebView may omit tauri:// resources from PerformanceResourceTiming.
+  // Compare the executing ES module's URL with the entry script in the packaged HTML.
   const short=x=>String(x ?? '').slice(0,600);
   const expected=x=>short(x).includes('FRONTEND_SMOKE_');
   window.addEventListener('error', e=>{
@@ -258,7 +260,7 @@ const SCRIPT: &str = r#"(() => {
     const snapshot={href:location.href,readyState:document.readyState,rootChildren:root?.childElementCount||0,
       appVisible:visible(app),mainVisible:visible(main),rootText:short(root?.innerText),
       hasIndexScript:[...document.scripts].some(s=>/\/assets\/index-/.test(s.src)),
-      indexScriptLoaded:resources.some(r=>/\/assets\/index-/.test(r.name)&&r.responseEnd>0),
+      indexScriptLoaded:[...document.scripts].some(s=>/\/assets\/index-/.test(s.src)&&s.src===root?.dataset.entryModule),
       scriptSources:[...document.scripts].map(s=>s.src).filter(Boolean),styleSheets:document.styleSheets.length,
       resourceErrors:[...resourceErrors],fatalErrors:[...fatalErrors],expectedRejections:[...expectedRejections],
       viewport:{width:innerWidth,height:innerHeight},resources:resources.map(r=>({name:r.name,initiatorType:r.initiatorType,duration:r.duration,responseEnd:r.responseEnd,decodedBodySize:r.decodedBodySize})).slice(0,100)};

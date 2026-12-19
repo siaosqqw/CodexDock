@@ -41,7 +41,7 @@ pub(crate) fn desktop_cli_mcp_config(format: McpConfigFormat) -> Result<String, 
     #[cfg(any(target_os = "macos", windows))]
     {
         let executable = CliPaths::resolve()?.installed;
-        let environment = ["COCKPIT_TOOLS_PROFILE", "COCKPIT_TOOLS_DATA_DIR"]
+        let environment = ["CODEX_DESK_PROFILE", "CODEX_DESK_DATA_DIR"]
             .into_iter()
             .filter_map(|key| {
                 std::env::var(key)
@@ -68,11 +68,11 @@ fn format_mcp_config(
     match format {
         McpConfigFormat::Codex => {
             let mut config = format!(
-                "[mcp_servers.cockpit-tools]\ncommand = {}\nargs = [\"mcp\"]\n",
+                "[mcp_servers.codex-desk]\ncommand = {}\nargs = [\"mcp\"]\n",
                 toml_edit::Value::from(command)
             );
             if !environment.is_empty() {
-                config.push_str("\n[mcp_servers.cockpit-tools.env]\n");
+                config.push_str("\n[mcp_servers.codex-desk.env]\n");
                 for (key, value) in environment {
                     config.push_str(&format!("{key} = {}\n", toml_edit::Value::from(value)));
                 }
@@ -85,7 +85,7 @@ fn format_mcp_config(
                 server["env"] = serde_json::json!(environment);
             }
             serde_json::to_string_pretty(
-                &serde_json::json!({ "mcpServers": { "cockpit-tools": server } }),
+                &serde_json::json!({ "mcpServers": { "codex-desk": server } }),
             )
             .map_err(|error| error.to_string())
         }
@@ -116,9 +116,9 @@ pub(crate) async fn desktop_cli_export_skill(app: tauri::AppHandle) -> Result<bo
 
 #[cfg(any(target_os = "macos", windows))]
 const CLI_NAME: &str = if cfg!(windows) {
-    "cockpit-cli.exe"
+    "codex-desk-cli.exe"
 } else {
-    "cockpit-cli"
+    "codex-desk-cli"
 };
 
 #[cfg(any(target_os = "macos", windows))]
@@ -165,7 +165,7 @@ pub(crate) async fn desktop_cli_add_to_path() -> Result<CliStatus, String> {
         let shell = platform::read_shell_path().await;
         tauri::async_runtime::spawn_blocking(move || {
             if !platform::is_executable(&paths.installed) {
-                return Err(io::Error::new(io::ErrorKind::NotFound, "cockpit-cli"));
+                return Err(io::Error::new(io::ErrorKind::NotFound, "codex-desk-cli"));
             }
             shell.add_to_path(paths.directory())
         })
@@ -229,7 +229,7 @@ impl CliPaths {
         };
         let verification_command = installed.then(|| {
             let command = if on_path == Some(true) {
-                "cockpit-cli".into()
+                "codex-desk-cli".into()
             } else {
                 platform::quote_command(&self.installed)
             };
@@ -257,7 +257,7 @@ impl CliPaths {
             .bundled
             .as_deref()
             .filter(|path| platform::is_executable(path))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "bundled cockpit-cli"))?;
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "bundled codex-desk-cli"))?;
         fs::create_dir_all(self.directory())?;
         let lock = fs::OpenOptions::new()
             .write(true)
@@ -334,34 +334,34 @@ mod tests {
 
     #[test]
     fn mcp_config_preserves_paths_and_the_desktop_profile_in_both_formats() {
-        let command = r"C:\Users\Example User\Cockpit Tools\bin\cockpit-cli.exe";
+        let command = r"C:\Users\Example User\Codex Desk\bin\codex-desk-cli.exe";
         let directory = r"D:\Cockpit Data\Work";
         let environment = std::collections::BTreeMap::from([
-            ("COCKPIT_TOOLS_PROFILE", "dev".to_owned()),
-            ("COCKPIT_TOOLS_DATA_DIR", directory.to_owned()),
+            ("CODEX_DESK_PROFILE", "dev".to_owned()),
+            ("CODEX_DESK_DATA_DIR", directory.to_owned()),
         ]);
 
         let codex =
             format_mcp_config(command, McpConfigFormat::Codex, environment.clone()).unwrap();
         let codex: toml_edit::Document = codex.parse().unwrap();
-        let server = &codex["mcp_servers"]["cockpit-tools"];
+        let server = &codex["mcp_servers"]["codex-desk"];
         assert_eq!(server["command"].as_str(), Some(command));
         assert_eq!(
             server["args"].as_array().unwrap().get(0).unwrap().as_str(),
             Some("mcp")
         );
         assert_eq!(
-            server["env"]["COCKPIT_TOOLS_DATA_DIR"].as_str(),
+            server["env"]["CODEX_DESK_DATA_DIR"].as_str(),
             Some(directory)
         );
 
         let json = format_mcp_config(command, McpConfigFormat::Json, environment).unwrap();
         let json: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let server = &json["mcpServers"]["cockpit-tools"];
+        let server = &json["mcpServers"]["codex-desk"];
         assert_eq!(server["command"], command);
         assert_eq!(server["args"][0], "mcp");
-        assert_eq!(server["env"]["COCKPIT_TOOLS_PROFILE"], "dev");
-        assert_eq!(server["env"]["COCKPIT_TOOLS_DATA_DIR"], directory);
+        assert_eq!(server["env"]["CODEX_DESK_PROFILE"], "dev");
+        assert_eq!(server["env"]["CODEX_DESK_DATA_DIR"], directory);
     }
 
     fn write_binary(path: &Path, content: &[u8]) {

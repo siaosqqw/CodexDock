@@ -2,7 +2,7 @@ use crate::models::codex_local_access::CodexLocalAccessAccountPool;
 
 /// Materialize pool membership into the ordinary per-key routing scope.
 /// The gateway and downgrade paths can use account_ids without resolving a name.
-fn apply_named_account_pool_scopes(collection: &mut CodexLocalAccessCollection) -> bool {
+pub(super) fn apply_named_account_pool_scopes(collection: &mut CodexLocalAccessCollection) -> bool {
     let pools = &collection.account_pools;
     let mut changed = false;
     for key in &mut collection.api_keys {

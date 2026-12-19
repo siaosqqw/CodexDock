@@ -4,8 +4,8 @@
 //! 留下带可见思考文本的 reasoning 项（`content` 非空），同一会话切到官方账号后整段请求会被拒：
 //! `[ArrayParam] [input[i].content] [array_above_max_length]`，普通回合与自动压缩都无法继续。
 //!
-//! 新的脏数据已由网关响应出口统一改写（见 sidecar `responses_reasoning_sanitize.go`），
-//! 所以这里只在应用启动后做一次性后台迁移：把客户端历史库 `thread_history_*.sqlite` 里
+//! CodexDock 由用户在会话管理里选中会话后检查兼容性。确认修复后，
+//! 才对相应的客户端历史库 `thread_history_*.sqlite` 里
 //! `thread_items` 的这类项清空 `content`，使旧会话在官方账号下也能继续使用。
 //!
 //! 成本控制：查询先按官方客户端写入的 `item_type` 过滤，避免对历史库里的大字段（文件改动、
@@ -13,6 +13,7 @@
 //! 不随命中行数增长；备份只记录被改动行的原始内容，不做整库快照——客户端历史库可能有数 GB，
 //! 整库备份会占用同量级磁盘与 IO。操作幂等、可重复执行。
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -170,11 +171,20 @@ fn save_one_time_sanitize_state(path: &Path, state: &OneTimeSanitizeState) -> Re
 pub fn sanitize_official_incompatible_reasoning_history(
     data_dir: &Path,
 ) -> Result<CodexSessionHistorySanitizeSummary, String> {
+    process_history(data_dir, None, true)
+}
+
+/// A preview opens only existing databases read-only and creates no backup or marker.
+pub(super) fn process_history(
+    data_dir: &Path,
+    selection: Option<&HashSet<String>>,
+    apply: bool,
+) -> Result<CodexSessionHistorySanitizeSummary, String> {
     let _guard = HISTORY_SANITIZE_LOCK
         .lock()
         .map_err(|_| "会话历史清洗锁已中毒".to_string())?;
 
-    let databases = history_database_paths(data_dir);
+    let databases = history_database_paths(data_dir)?;
     let mut summary = CodexSessionHistorySanitizeSummary {
         database_count: databases.len(),
         ..Default::default()
@@ -183,43 +193,35 @@ pub fn sanitize_official_incompatible_reasoning_history(
         return Ok(summary);
     }
 
-    // 备份边扫描边落盘：任何时刻内存里只保留当前批次，不再随命中行数增长。
-    let mut backup = HistoryBackupWriter::create(data_dir);
     for database in databases {
-        let (updated_items, changed_threads) = sanitize_history_database(&database, &mut backup)?;
-        summary.updated_item_count += updated_items;
-        summary.changed_thread_count += changed_threads;
-    }
-    if let Some((backup_file, rows, bytes)) = backup.finish()? {
-        modules::logger::log_info(&format!(
-            "[Codex History Sanitize] 已记录可回滚备份: file={}, rows={}, bytes={}",
-            backup_file.display(),
-            rows,
-            bytes
-        ));
+        let (items, threads) = sanitize_history_database(&database, data_dir, selection, apply)?;
+        summary.updated_item_count += items;
+        summary.changed_thread_count += threads;
     }
     Ok(summary)
 }
 
 /// 历史库候选：实例根目录与 `sqlite/` 子目录下的 `thread_history_*.sqlite`。
-fn history_database_paths(data_dir: &Path) -> Vec<PathBuf> {
+fn history_database_paths(data_dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut paths = Vec::new();
-    collect_history_databases(data_dir, &mut paths);
-    collect_history_databases(&data_dir.join(SQLITE_DIR_NAME), &mut paths);
+    collect_history_databases(data_dir, &mut paths)?;
+    collect_history_databases(&data_dir.join(SQLITE_DIR_NAME), &mut paths)?;
     paths.sort();
     paths.dedup();
-    paths
+    Ok(paths)
 }
 
-fn collect_history_databases(dir: &Path, paths: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
+fn collect_history_databases(dir: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
+    if dir.is_symlink() {
+        return Err(format!("历史库目录不能是链接：{}", dir.display()));
+    }
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("无法扫描历史库 {}：{error}", dir.display())),
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
+    for entry in entries {
+        let path = entry.map_err(|error| error.to_string())?.path();
         let matches_stem = path
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -229,16 +231,24 @@ fn collect_history_databases(dir: &Path, paths: &mut Vec<PathBuf>) {
             .and_then(|extension| extension.to_str())
             == Some(HISTORY_DB_EXTENSION);
         if matches_stem && matches_extension {
+            if path.is_symlink() || !path.is_file() {
+                return Err(format!("历史库必须是普通文件：{}", path.display()));
+            }
             paths.push(path);
         }
     }
+    Ok(())
 }
 
 fn sanitize_history_database(
     database: &Path,
-    backup: &mut HistoryBackupWriter,
+    data_dir: &Path,
+    selection: Option<&HashSet<String>>,
+    apply: bool,
 ) -> Result<(usize, usize), String> {
-    let connection = Connection::open(database)
+    use rusqlite::OpenFlags;
+    let flags = if apply { OpenFlags::SQLITE_OPEN_READ_WRITE } else { OpenFlags::SQLITE_OPEN_READ_ONLY };
+    let connection = Connection::open_with_flags(database, flags | OpenFlags::SQLITE_OPEN_NOFOLLOW)
         .map_err(|error| format!("打开会话历史库失败 ({}): {}", database.display(), error))?;
     connection
         .busy_timeout(Duration::from_secs(BUSY_TIMEOUT_SECONDS))
@@ -317,10 +327,19 @@ fn sanitize_history_database(
 
         // 备份逐行落盘，内存里只保留这一批的改写结果。
         let mut updates = Vec::new();
+        let mut backup = HistoryBackupWriter::create(data_dir);
         for (rowid, thread_id, turn_id, item_id, original_item_json) in batch {
+            if selection.is_some_and(|ids| !ids.contains(&thread_id)) {
+                continue;
+            }
             let Some(sanitized) = sanitize_history_item_json(&original_item_json) else {
                 continue;
             };
+            if !apply {
+                updated_items += 1;
+                changed_threads.insert(thread_id);
+                continue;
+            }
             backup.write_row(
                 database,
                 rowid,
@@ -335,6 +354,9 @@ fn sanitize_history_database(
             continue;
         }
 
+        // Finalize each bounded backup before changing SQLite. A later failed batch
+        // must not invalidate the backups of already committed batches.
+        backup.finish()?;
         let transaction = connection.unchecked_transaction().map_err(|error| {
             format!("开启会话历史库事务失败 ({}): {}", database.display(), error)
         })?;
@@ -353,10 +375,7 @@ fn sanitize_history_database(
         updated_items += applied;
     }
 
-    // 收尾：关闭当前库在备份文件里的 rows 数组，下一个库会另起一项。
-    backup.close_database()?;
-
-    if updated_items > 0 {
+    if apply && updated_items > 0 {
         modules::logger::log_info(&format!(
             "[Codex History Sanitize] 已清理第三方推理历史: database={}, updated_items={}, changed_threads={}",
             database.display(),
@@ -439,7 +458,17 @@ impl HistoryBackupWriter {
                     error
                 )
             })?;
-            let file = fs::File::create(&self.temp_path).map_err(|error| {
+            if self.backup_root.is_symlink() {
+                return Err("会话历史备份目录不能是链接".into());
+            }
+            let mut options = fs::OpenOptions::new();
+            options.create_new(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let file = options.open(&self.temp_path).map_err(|error| {
                 format!(
                     "创建会话历史备份文件失败 ({}): {}",
                     self.temp_path.display(),
@@ -538,6 +567,7 @@ impl HistoryBackupWriter {
             writer
                 .flush()
                 .map_err(|error| format!("刷新会话历史备份失败: {}", error))?;
+            writer.get_ref().sync_all().map_err(|error| format!("保存会话历史备份失败: {error}"))?;
         }
         self.writer = None;
         fs::rename(&self.temp_path, &self.backup_file).map_err(|error| {
@@ -680,6 +710,32 @@ mod tests {
             .query_row("SELECT item_json FROM thread_items", [], |row| row.get(0))
             .unwrap();
         serde_json::from_str::<Value>(&item).unwrap()["content"].clone()
+    }
+
+    #[test]
+    fn selected_history_preview_is_read_only_and_backup_precedes_repair() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile = temp.path();
+        let db = history_fixture(profile);
+        let original = history_content(&db);
+        db.execute("INSERT INTO thread_items SELECT 'other', turn_id, item_id, item_type, item_json FROM thread_items", []).unwrap();
+        let ids = HashSet::from(["thread".to_string()]);
+        let run = |apply| process_history(profile, Some(&ids), apply);
+        let root = profile.join(BACKUP_DIR_NAME);
+        assert_eq!(run(false).unwrap().updated_item_count, 1);
+        assert_eq!(history_content(&db), original);
+        assert!(!root.exists());
+        fs::write(&root, "blocked").unwrap();
+        assert!(run(true).is_err());
+        assert_eq!(history_content(&db), original);
+        fs::remove_file(&root).unwrap();
+        assert_eq!(run(true).unwrap().updated_item_count, 1);
+        let path = fs::read_dir(root).unwrap().next().unwrap().unwrap().path();
+        let backup: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(backup["databases"][0]["rows"][0]["thread_id"], "thread");
+        assert_eq!(history_content(&db), json!([]));
+        assert_eq!(run(true).unwrap().updated_item_count, 0);
+        assert_eq!(process_history(profile, None, false).unwrap().updated_item_count, 1);
     }
 
     #[test]

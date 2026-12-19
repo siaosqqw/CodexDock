@@ -2,6 +2,7 @@ import { isPlatformAvailable } from './platform';
 
 export type Page =
   | 'dashboard'
+  | 'desk-tools'
   | 'manual'
   | 'api-relay'
   | 'overview'

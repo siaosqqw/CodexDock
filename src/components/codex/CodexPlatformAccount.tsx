@@ -1,3 +1,4 @@
+import type { AccountColumn } from '../../pages/codexAccountViewSettings';
 import { AccountCard } from '../platform/AccountAppearance';
 import { useEffect, useMemo } from 'react';
 import { Clock, Play, Trash2 } from 'lucide-react';
@@ -93,9 +94,11 @@ type Props = {
   account: CodexAccount; view: 'grid' | 'table' | 'compact'; current: boolean; selected: boolean;
   mask: (v: string) => string; onToggle: () => void; onLaunch: () => void; onDelete: () => void;
   drag?: React.HTMLAttributes<HTMLDivElement>;
+  serviceStatus?: React.ReactNode;
+  columns?: AccountColumn[];
 };
 
-export function CodexPlatformAccount({ account, view, current, selected, mask, onToggle, onLaunch, onDelete, drag }: Props) {
+export function CodexPlatformAccount({ account, view, current, selected, mask, onToggle, onLaunch, onDelete, drag, serviceStatus, columns = ['plan', 'expiry', 'quota'] }: Props) {
   const { t } = useTranslation();
   const data = usePlatformSummary(acpSource(account), account.plan_type);
   if (!data) return null;
@@ -114,17 +117,19 @@ export function CodexPlatformAccount({ account, view, current, selected, mask, o
     <button type="button" className={styles.button + ' danger'} title={t('codex.acpLaunch.removeTitle')} aria-label={t('codex.acpLaunch.removeTitle')} onClick={onDelete}><Trash2 size={14} /></button>
   </div>;
   if (view === 'table') return <tr className={state}>
-    <td>{checkbox}</td><td><div className="account-cell"><div className="account-main-line codex-platform-identity">{name}</div></div></td>
-    <td>{data.badge}</td><td>{data.name}</td><td>{data.quota}</td>
+    <td>{checkbox}</td><td><div className="account-cell"><div className="account-main-line codex-platform-identity">{name}</div>{serviceStatus}</div></td>
+    {columns.map(column => <td key={column} data-column={column}>
+      {{ plan: data.badge, expiry: data.name, quota: data.quota }[column]}
+    </td>)}
     <td className="sticky-action-cell table-action-cell">{actions}</td>
   </tr>;
   if (view === 'compact') return <div className={`codex-compact-row ${state}`}>
-    <div className="codex-compact-header"><div className="codex-compact-select">{checkbox}</div>{name}{data.badge}</div>
+    <div className="codex-compact-header"><div className="codex-compact-select">{checkbox}</div>{name}{data.badge}{serviceStatus}</div>
     {data.quota}{actions}
   </div>;
   return <AccountCard className={`codex-account-card codex-platform-card ${state}`} {...drag}>
     <div className="card-top"><div className="card-select">{checkbox}</div>{name}{data.badge}</div>
-    <div className="codex-platform-meta">{data.name}</div>
+    <div className="codex-platform-meta">{data.name} {serviceStatus}</div>
     {account.tags?.length ? <div className="card-tags">{account.tags.map(tag => <span key={tag} className="tag-pill">{tag}</span>)}</div> : null}
     {data.quota}
     <div className="card-footer">

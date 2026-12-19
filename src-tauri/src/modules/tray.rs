@@ -31,7 +31,7 @@ mod tray_t3code;
 pub const TRAY_ID: &str = "main-tray";
 
 #[cfg(target_os = "macos")]
-const MACOS_STATUS_ITEM_AUTOSAVE_NAME: &str = "com.jlcodes.cockpit-tools.main-tray";
+const MACOS_STATUS_ITEM_AUTOSAVE_NAME: &str = "local.abiao.codex-desk.main-tray";
 
 #[cfg(target_os = "macos")]
 static MACOS_TRAY_SKIP_LOGGED: AtomicBool = AtomicBool::new(false);
@@ -256,65 +256,11 @@ pub(crate) enum PlatformId {
 
 impl PlatformId {
     pub(crate) fn default_order() -> impl Iterator<Item = Self> {
-        [
-            Self::Claude,
-            Self::Codex,
-            Self::Antigravity,
-            #[cfg(target_os = "macos")]
-            Self::GeminiDesktop,
-            Self::T3Code,
-            Self::Orca,
-            Self::Zed,
-            Self::GitHubCopilot,
-            Self::Windsurf,
-            Self::Kiro,
-            Self::Cursor,
-            Self::Grok,
-            Self::Codebuddy,
-            Self::CodebuddyCn,
-            Self::Qoder,
-            Self::QoderCn,
-            Self::Zcode,
-            Self::Trae,
-            Self::TraeSolo,
-            Self::TraeCn,
-            Self::TraeSoloCn,
-            Self::Workbuddy,
-            Self::MinimaxCode,
-        ]
-        .into_iter()
+        [Self::Codex].into_iter()
     }
 
     pub(crate) fn from_str(value: &str) -> Option<Self> {
-        match value {
-            crate::modules::tray_layout::PLATFORM_ANTIGRAVITY => Some(Self::Antigravity),
-            #[cfg(target_os = "macos")]
-            crate::modules::tray_layout::PLATFORM_GEMINI_DESKTOP | "gemini-desktop" => {
-                Some(Self::GeminiDesktop)
-            }
-            crate::modules::tray_layout::PLATFORM_T3CODE => Some(Self::T3Code),
-            crate::modules::tray_layout::PLATFORM_ORCA => Some(Self::Orca),
-            crate::modules::tray_layout::PLATFORM_CODEX => Some(Self::Codex),
-            crate::modules::tray_layout::PLATFORM_CLAUDE_MANAGER => Some(Self::Claude),
-            crate::modules::tray_layout::PLATFORM_ZED => Some(Self::Zed),
-            crate::modules::tray_layout::PLATFORM_GITHUB_COPILOT => Some(Self::GitHubCopilot),
-            crate::modules::tray_layout::PLATFORM_WINDSURF => Some(Self::Windsurf),
-            crate::modules::tray_layout::PLATFORM_KIRO => Some(Self::Kiro),
-            crate::modules::tray_layout::PLATFORM_CURSOR => Some(Self::Cursor),
-            crate::modules::tray_layout::PLATFORM_GROK => Some(Self::Grok),
-            crate::modules::tray_layout::PLATFORM_CODEBUDDY => Some(Self::Codebuddy),
-            crate::modules::tray_layout::PLATFORM_CODEBUDDY_CN => Some(Self::CodebuddyCn),
-            crate::modules::tray_layout::PLATFORM_QODER => Some(Self::Qoder),
-            crate::modules::tray_layout::PLATFORM_QODER_CN => Some(Self::QoderCn),
-            crate::modules::tray_layout::PLATFORM_ZCODE => Some(Self::Zcode),
-            crate::modules::tray_layout::PLATFORM_TRAE => Some(Self::Trae),
-            crate::modules::tray_layout::PLATFORM_TRAE_SOLO => Some(Self::TraeSolo),
-            crate::modules::tray_layout::PLATFORM_TRAE_CN => Some(Self::TraeCn),
-            crate::modules::tray_layout::PLATFORM_TRAE_SOLO_CN => Some(Self::TraeSoloCn),
-            crate::modules::tray_layout::PLATFORM_WORKBUDDY => Some(Self::Workbuddy),
-            crate::modules::tray_layout::PLATFORM_MINIMAX_CODE => Some(Self::MinimaxCode),
-            _ => None,
-        }
+        (value == crate::modules::tray_layout::PLATFORM_CODEX).then_some(Self::Codex)
     }
 
     pub(crate) fn as_str(self) -> &'static str {
@@ -582,7 +528,7 @@ pub fn create_tray_skeleton<R: Runtime>(
     let builder = TrayIconBuilder::with_id(TRAY_ID)
         .icon(tray_icon)
         .show_menu_on_left_click(false)
-        .tooltip("Cockpit Tools")
+        .tooltip("CodexDock")
         .on_menu_event(handle_menu_event)
         .on_tray_icon_event(handle_tray_event);
 
@@ -3889,14 +3835,6 @@ fn handle_menu_event<R: Runtime>(app: &tauri::AppHandle<R>, event: tauri::menu::
                         platform.as_str(),
                         err
                     ));
-                }
-            } else if id.starts_with("ag_") {
-                if let Err(err) =
-                    crate::modules::floating_card_window::show_main_window_and_navigate(
-                        app, "overview",
-                    )
-                {
-                    logger::log_warn(&format!("[Tray] 打开 Antigravity IDE 总览失败: {}", err));
                 }
             } else if id.starts_with("codex_") {
                 if let Err(err) =

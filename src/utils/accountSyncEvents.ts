@@ -27,7 +27,7 @@ export function shouldSyncAntigravityAccountsOnChangedEvent(
 
 // The store discards a list result if a newer read has started. While a slow
 // disk read is in flight, remember further batches and fetch the latest once.
-export function createImportQuotaSync(read: () => Promise<void>) {
+export function createAccountReadQueue(read: () => Promise<void>) {
   let running = false;
   let queued = false;
   return async () => {
@@ -37,7 +37,7 @@ export function createImportQuotaSync(read: () => Promise<void>) {
     try {
       while (queued) {
         queued = false;
-        await read().catch((error) => console.warn('[Accounts] Import quota sync failed', error));
+        await read().catch((error) => console.warn('[Accounts] Account sync failed', error));
       }
     } finally {
       running = false;

@@ -284,8 +284,9 @@ pub async fn save_local_access_accounts_with_official_bindings(
             next.antigravity_account_models.retain(|id, _| account_ids.contains(id));
             next.workbuddy_account_models.retain(|id, _| account_ids.contains(id));
             next.official_account_bindings = bindings.clone();
+            desk_pool_prune_pauses(&mut next);
             next.paused_account_ids
-                .retain(|id| account_ids.contains(id) && !snapshots.contains_key(id));
+                .retain(|id| !snapshots.contains_key(id) || next.manual_paused_account_ids.contains(id));
             if let Some(mode) = switch_notice_mode { next.switch_notice_mode = mode; }
             if let Some(enabled) = session_identity_mapping_enabled {
                 next.session_identity_mapping_enabled = enabled;

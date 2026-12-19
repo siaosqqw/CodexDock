@@ -22,6 +22,7 @@ fn native_account_rank(
         quota: resolve_remaining_quota(account),
         expiry: resolve_subscription_expiry_ms(account),
         reset: resolve_five_hour_reset_at(account, now),
+        weekly_reset: resolve_weekly_reset_at(account, now),
     })
 }
 
@@ -31,6 +32,7 @@ struct NativeMemberMetrics {
     quota: Option<i32>,
     expiry: Option<i64>,
     reset: Option<i64>,
+    weekly_reset: Option<i64>,
 }
 
 fn native_member_rank(
@@ -40,7 +42,7 @@ fn native_member_rank(
     metrics: NativeMemberMetrics,
 ) -> NativeAccountRank {
     use CodexLocalAccessRoutingStrategy as Strategy;
-    let NativeMemberMetrics { plan, quota, expiry, reset } = metrics;
+    let NativeMemberMetrics { plan, quota, expiry, reset, weekly_reset } = metrics;
     let pinned = key.and_then(|k| k.priority_account_ids.iter().position(|v| v == id))
         .unwrap_or(usize::MAX);
     let rule = collection.custom_routing_rules.iter().find(|rule| rule.account_id == id);
@@ -55,6 +57,7 @@ fn native_member_rank(
             high_plan,
             high_quota,
         ),
+        Strategy::WeeklyResetSoonFirst => (weekly_reset.unwrap_or(i64::MAX), high_plan, high_quota),
         Strategy::FiveHourResetSoonFirst => (
             reset.unwrap_or(i64::MAX),
             high_plan,
@@ -92,9 +95,95 @@ fn native_sort_accounts_scoped(
     key: Option<&CodexLocalAccessApiKey>,
     namespace: &str,
 ) {
-    let now = chrono::Utc::now().timestamp();
-    native_sort_ranked(host, accounts, collection, namespace,
-        |account| &account.id, |account| native_account_rank(account, collection, key, now));
+    let instant = chrono::Utc::now();
+    let now = instant.timestamp();
+    let rank = |account: &CodexAccount| native_account_rank(account, collection, key, now);
+    native_sort_ranked_with_ties(
+        host,
+        accounts,
+        collection,
+        namespace,
+        |account| &account.id,
+        rank,
+        |sorted, head, turns| {
+            let now_ms = instant.timestamp_millis();
+            native_auto_expiry_ties(sorted, head, turns, |account| {
+                let plan = normalize_plan_key(account.plan_type.as_deref());
+                let rank = rank(account);
+                // Missing quota/plan is not evidence of a tie. Expired paid
+                // plans already have the free-tier rank in resolve_plan_rank.
+                let (plan_score, quota_score, _) = rank.2;
+                if plan_score >= -100 || quota_score > 0 || plan.is_empty() {
+                    return None;
+                }
+                let expiry = resolve_subscription_expiry_ms(account)
+                    .filter(|&ms| ms > now_ms)
+                    .unwrap_or(i64::MAX);
+                Some((rank, plan, expiry))
+            })
+        },
+    );
+}
+
+// Only permute the slots of an exact (automatic rank, normalized plan) tie.
+// Return true if we already rotated the leading rank. Its committed turn
+// counter keeps other plans in rotation even if one winner is chosen repeatedly.
+fn native_auto_expiry_ties<T>(
+    accounts: &mut [T],
+    head: usize,
+    turns: u64,
+    info: impl Fn(&T) -> Option<(NativeAccountRank, String, i64)>,
+) -> bool {
+    if head == 0 || head > accounts.len() {
+        return false;
+    }
+    let mut groups = std::collections::BTreeMap::new();
+    for (pos, account) in accounts.iter().enumerate() {
+        if let Some((rank, plan, expiry)) = info(account) {
+            groups
+                .entry((rank, plan))
+                .or_insert_with(Vec::new)
+                .push((pos, expiry));
+        }
+    }
+    let mut dest: Vec<usize> = (0..accounts.len()).collect();
+    let mut rotate_head = false;
+    let offset = (turns % head as u64) as usize;
+    for mut slots in groups.into_values() {
+        if slots.iter().all(|s| s.1 == slots[0].1) {
+            continue;
+        }
+        let mut targets: Vec<_> = slots.iter().map(|s| s.0).collect();
+        slots.sort_by_key(|s| s.1);
+        if targets[0] < head {
+            // A rank may have changed at a subscription boundary while sorting.
+            // Fall back before moving any account if a group straddles the head.
+            if targets[targets.len() - 1] >= head {
+                return false;
+            }
+            rotate_head = true;
+            let passed = targets.partition_point(|&pos| pos < offset);
+            let used = (turns / head as u64) * targets.len() as u64 + passed as u64;
+            targets.rotate_left(passed);
+            let best = slots.iter().take_while(|s| s.1 == slots[0].1).count();
+            slots[..best].rotate_left((used % best as u64) as usize);
+        }
+        for ((src, _), target) in slots.into_iter().zip(targets) {
+            dest[src] = target;
+        }
+    }
+    // Move by permutation, without cloning accounts or their credentials.
+    for i in 0..dest.len() {
+        while dest[i] != i {
+            let j = dest[i];
+            accounts.swap(i, j);
+            dest.swap(i, j);
+        }
+    }
+    if rotate_head {
+        accounts[..head].rotate_left(offset);
+    }
+    rotate_head
 }
 
 fn native_sort_ranked<T>(
@@ -104,6 +193,19 @@ fn native_sort_ranked<T>(
     namespace: &str,
     id: impl Fn(&T) -> &str,
     rank: impl Fn(&T) -> NativeAccountRank,
+) {
+    // ACP and other generic callers retain their original scheduler.
+    native_sort_ranked_with_ties(host, accounts, collection, namespace, id, rank, |_, _, _| false);
+}
+
+fn native_sort_ranked_with_ties<T>(
+    host: &NativeHostBridge,
+    accounts: &mut [T],
+    collection: &CodexLocalAccessCollection,
+    namespace: &str,
+    id: impl Fn(&T) -> &str,
+    rank: impl Fn(&T) -> NativeAccountRank,
+    auto_ties: impl FnOnce(&mut [T], usize, u64) -> bool,
 ) {
     use CodexLocalAccessRoutingStrategy as Strategy;
     if accounts.len() < 2 {
@@ -126,6 +228,11 @@ fn native_sort_ranked<T>(
         .iter()
         .take_while(|account| rank(account) == first_rank)
         .count();
+    if collection.routing_strategy == Strategy::Auto
+        && auto_ties(accounts, end, cursor.as_ref().map_or(0, |c| c.1))
+    {
+        return;
+    }
     if end < 2 {
         return;
     }
@@ -278,6 +385,7 @@ fn native_soft_failure_unbinds(report: &native_contract::RequestReport) -> bool 
                 | "connection_lifecycle"
                 | "client_cancelled"
                 | "client_disconnected"
+                | "client_websocket_send_timeout"
                 | "client_interrupted"
         )
     }
@@ -380,5 +488,48 @@ impl NativeHostBridge {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod auto_expiry_tests {
+    use super::*;
+
+    type Entry = (char, &'static str, i64, i64);
+
+    fn order(items: &mut [Entry], head: usize, turn: u64) -> bool {
+        native_auto_expiry_ties(items, head, turn, |row| {
+            let rank = (
+                std::cmp::Reverse(AccountUsagePriority::Normal),
+                usize::MAX,
+                (-300, -row.2, 0),
+            );
+            Some((rank, row.1.to_string(), row.3))
+        })
+    }
+
+    #[test]
+    fn auto_expiry_prefers_earlier_known_date_within_the_same_plan_and_quota() {
+        let mut items = [
+            ('a', "plus", 75, i64::MAX),
+            ('b', "plus", 75, 200),
+            ('c', "plus", 75, 100),
+            ('d', "plus", 50, 20),
+        ];
+        assert!(order(&mut items, 3, 0));
+        assert_eq!(items.map(|row| row.0), ['c', 'b', 'a', 'd']);
+    }
+
+    #[test]
+    fn auto_expiry_defers_to_native_cursor_for_identical_or_missing_expiries() {
+        let input = [
+            ('a', "plus", 70, 100),
+            ('b', "team", 70, i64::MAX),
+            ('c', "plus", 70, 100),
+            ('d', "team", 70, i64::MAX),
+        ];
+        let mut items = input;
+        assert!(!order(&mut items, 4, 2));
+        assert_eq!(items, input);
     }
 }

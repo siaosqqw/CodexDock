@@ -113,168 +113,6 @@
     "switchedTerminalFailed": "Account cambiato, ma non è stato possibile aprire il terminale. {{error}}",
     "quickSwitchSetting": "Si applica al cambio rapido in Antigravity IDE. Nella finestra dell’account puoi scegliere ogni volta se avviare."
   },
-  "pelican": {
-    "caseKinds": {
-      "mathExact": "Matematica · probabilità esatta",
-      "codeTrace": "Codice · casi limite",
-      "contextLedger": "Testo lungo · registro eventi",
-      "multiStep": "Ragionamento · dipendenze",
-      "simpleIce": "Buon senso · ghiaccio che fonde",
-      "simpleBalls": "Buon senso · tempi del moto",
-      "simpleLiars": "Logica · bugiardi",
-      "simpleFruits": "Ragionamento · conservazione",
-      "json": "Output JSON",
-      "bullets": "Punti elenco",
-      "placeholders": "Segnaposto",
-      "noComma": "Senza virgole",
-      "zebra2": "Zebra · 2 persone",
-      "zebra5": "Zebra · 5 persone",
-      "triangle": "Tagli del triangolo",
-      "square": "Tagli del quadrato"
-    },
-    "gradeRules": {
-      "jsonFields": "Risposte JSON esatte",
-      "json": "JSON valido",
-      "noComma": "Senza virgole ASCII",
-      "bullets": "Esattamente {{count}} punti elenco",
-      "placeholders": "Almeno {{count}} segnaposto",
-      "choice": "Opzione finale",
-      "boldInteger": "Intero finale in grassetto",
-      "solution": "Risposte singole"
-    },
-    "grading": {
-      "formatPassed": "Formato valido",
-      "formatFailed": "Formato non valido",
-      "answerPassed": "Risposta corretta",
-      "answerPartial": "Risposta parziale",
-      "answerFailed": "Risposta errata",
-      "answerUnavailable": "Risposta non valutata",
-      "formatOnly": "Si verifica solo il formato; valuta il contenuto manualmente.",
-      "answerScope": "Si confrontano solo le risposte finali, senza verificare il ragionamento. Gli esercizi di codice confrontano i risultati senza eseguire il codice generato.",
-      "checkPassed": "Conforme",
-      "checkFailed": "Non conforme",
-      "passed": "Superato",
-      "failed": "Non superato",
-      "partial": "Parziale",
-      "invalid": "Formato errato",
-      "tooLong": "Risposta troppo lunga; non valutata",
-      "waiting": "In attesa della risposta completa",
-      "manual": "Verifica manuale",
-      "expected": "Atteso: {{value}}",
-      "actual": "Ricevuto: {{value}}"
-    },
-    "originalCase": "Esercizio originale fisso",
-    "legacyCase": "Esercizio precedente",
-    "license": "Licenze e crediti",
-    "caseNumber": "Esercizio {{number}}",
-    "scoringHint": "Formato e risposte vengono valutati separatamente. Un formato valido non implica un contenuto corretto. Gli esercizi oggettivi fissi vengono confrontati con le risposte di riferimento; non sono punteggi ufficiali. Confronta manualmente animazioni, soluzioni delle caramelle ed esercizi personalizzati.",
-    "candyReference": "21 caramelle: estrarre 12 stelle, poi 9 cerchi. Le stelle contengono mela e pesca; i cerchi, mela o pesca. Con 20 non è garantito. Si sceglie la forma, non il gusto.",
-    "reference": "Soluzione di riferimento",
-    "benchmarks": {
-      "animation": "Animazione pellicano",
-      "candy": "Logica caramelle",
-      "custom": "Personalizzato"
-    },
-    "benchmark": "Esercizio",
-    "results": "Risultati del test",
-    "usageTokens": "{{tokens}} token",
-    "quotaUsed": "5h usate {{percent}}%",
-    "quotaLeft": "5h rimaste {{percent}}%",
-    "openBrowser": "Apri nel browser",
-    "error": {
-      "stateUnavailable": "Stato dell’attività non disponibile. Riprova.",
-      "accountsRequired": "Seleziona almeno un account.",
-      "invalidAccount": "Identificativo account non valido.",
-      "invalidRequest": "Parametri del test non validi.",
-      "invalidConcurrency": "Lavori paralleli · 1–200",
-      "invalidRetention": "La conservazione deve essere compresa tra 1 e 3650 giorni.",
-      "alreadyRunning": "Chiudi prima il test attivo.",
-      "artifactMissing": "Risultato generato non trovato.",
-      "cancelTimeout": "Tempo scaduto durante l’arresto. Riprova.",
-      "stillRunning": "Il test è ancora in corso.",
-      "workerFailed": "L’attività di test è stata interrotta inaspettatamente.",
-      "storageTimeout": "Tempo scaduto durante il salvataggio o la lettura. Riprova.",
-      "accountUnavailable": "Account non disponibile.",
-      "storage": "Impossibile leggere o salvare la cronologia dei test.",
-      "unsafePath": "Percorso del risultato non sicuro.",
-      "historyMissing": "Test non trovato nella cronologia.",
-      "invalidId": "Identificativo del record non valido.",
-      "providerUnavailable": "Il fornitore o la chiave API salvata non è disponibile.",
-      "providerChanged": "L’indirizzo o il protocollo è cambiato. Avvia un nuovo test."
-    },
-    "title": "Test account",
-    "description": "Confronta gli account in parallelo con la stessa istruzione. Una domanda non dimostra un calo di capacità.",
-    "model": "Modello",
-    "effort": "Ragionamento",
-    "concurrency": "Lavori paralleli",
-    "prompt": "Istruzione",
-    "pinPrompt": "Fissa la domanda personalizzata",
-    "replacePinnedPrompt": "Sostituisci la domanda fissata",
-    "unpinPrompt": "Rimuovi il fissaggio della domanda",
-    "savePromptFailed": "Impossibile salvare la domanda personalizzata. Riprova.",
-    "accounts": "Account di prova",
-    "accountHelp": "I test inviano richieste e consumano la quota di ogni account. Sono esclusi gli account con chiave API o con sola sessione web.",
-    "emptyAccounts": "Nessun account idoneo",
-    "start": "Avvia test",
-    "history": "Cronologia test",
-    "current": "Test attuale",
-    "minimize": "Riduci",
-    "stop": "Interrompi",
-    "close": "Chiudi attività",
-    "confirmStop": "Interrompere questo test?",
-    "confirmClose": "Chiudere questo test?",
-    "stopHelp": "I lavori in coda saranno annullati e le richieste in corso interrotte. I risultati generati saranno conservati.",
-    "closeHelp": "I lavori in corso saranno interrotti e la voce attiva rimossa. Cronologia e risultati saranno conservati.",
-    "queued": "In coda",
-    "running": "Generazione",
-    "completed": "Completato",
-    "failed": "Fallito",
-    "cancelled": "Fermato",
-    "interrupted": "Interrotto",
-    "cancelling": "Arresto in corso",
-    "progress": "Elaborati: {{done}} / {{total}}",
-    "preview": "Anteprima",
-    "rawReply": "Risposta originale",
-    "htmlSource": "Sorgente HTML",
-    "noHtml": "Nessun contenuto da mostrare",
-    "export": "Esporta HTML",
-    "previewHelp": "Le anteprime vengono eseguite in finestre separate con accesso alla rete limitato e senza interfaccia di comunicazione con l’host. Le dipendenze esterne potrebbero non essere visualizzate. L’apertura di un terzo risultato sostituisce automaticamente la finestra di anteprima meno recente.",
-    "newTest": "Nuovo test",
-    "loadMore": "Carica altri",
-    "historyEmpty": "Nessuna cronologia test",
-    "confirmDelete": "Eliminare questo test dalla cronologia?",
-    "deleteHelp": "Il test e i risultati generati saranno eliminati definitivamente. L’operazione non può essere annullata.",
-    "group": "Cambia gruppo",
-    "groupHelp": "Un account appartiene a un solo gruppo. Spostandolo, verrà rimosso dal gruppo precedente.",
-    "tag": "Aggiungi tag",
-    "tagPlaceholder": "Inserisci un tag",
-    "saved": "Salvato",
-    "missingAccount": "L’account originale non esiste più; non è possibile modificarne tag o gruppo.",
-    "required": "Compila prima questo campo",
-    "selectAccounts": "Seleziona almeno un account",
-    "exportWarning": "L’HTML esportato è l’output originale del modello. Se aperto fuori dall’app, non è protetto dall’isolamento dell’anteprima.",
-    "deliveryHelp": "Rispetta il formato richiesto: HTML autonomo per animazioni, testo per ragionamenti. Senza ricerca né strumenti esterni.",
-    "errorTimeout": "La richiesta è scaduta. Puoi avviare un nuovo test.",
-    "errorStream": "La risposta non è stata completata. Il contenuto ricevuto viene conservato.",
-    "errorLimit": "La risposta ha superato il limite di dimensione; la ricezione è stata interrotta.",
-    "errorPreviewLimit": "Chiudi prima una finestra di anteprima.",
-    "retention": "Pulizia automatica",
-    "retentionHelp": "Elimina i record dei test e i file generati dopo questo numero di giorni. Predefinito: 7 giorni.",
-    "days": "giorni",
-    "clearAll": "Pulisci tutto",
-    "confirmClearAll": "Eliminare tutti i test account?",
-    "clearAllHelp": "Tutta la cronologia dei test e i file generati verranno eliminati definitivamente. L’operazione non può essere annullata.",
-    "search": "Cerca account",
-    "viewError": "Visualizza errore",
-    "providers": "Fornitori",
-    "providerDescription": "Confronta gli account in parallelo con la stessa istruzione. Una domanda non dimostra un calo di capacità.",
-    "providerHelp": "Scegli fornitore, chiave salvata e modello. Le richieste usano un gateway temporaneo isolato; le credenziali vengono rilette a ogni nuovo tentativo.",
-    "providerRequired": "Seleziona fornitore, chiave API e modello validi.",
-    "providerModelMismatch": "Modello diverso: richiesto {{requested}}, ricevuto {{responded}}.",
-    "providerSearch": "Cerca fornitore o nome chiave",
-    "providerEmpty": "Nessun fornitore corrispondente",
-    "providerClear": "Azzera selezione"
-  },
   "proxyManagement": {
     "subtitle": "Gestisci proxy condivisi, percorso predefinito e associazioni degli account.",
     "defaultProxy": "Proxy predefinito",
@@ -291,6 +129,7 @@
     "inheritsPlatformHint": "Usa il proxy della piattaforma se attivo, altrimenti le impostazioni proxy predefinite."
   },
   "common": {
+    "weeklyResetSoonFirst": "Primo rinnovo settimanale",
     "remainingQuota": "Quota residua",
     "secondUnit": "s",
     "diagnosticOriginal": "Errore originale",
@@ -1373,7 +1212,9 @@
         "restartRollbackFailed": "Impossibile avviare la nuova route e impossibile riavviare la configurazione originale: ",
         "restartRolledBack": "Impossibile avviare la nuova route. La configurazione originale è stata ripristinata e Codex è stato riavviato: {{error}}"
       },
-      "copyTimeout": "Tempo massimo per la copia"
+      "copyTimeout": "Tempo massimo per la copia",
+      "wslCommand": "Comando WSL",
+      "wslCommandHint": "Copia il comando per eseguire Codex tramite WSL."
     },
     "quota": {
       "unbound": "Account non collegato",
@@ -1512,7 +1353,8 @@
       "command": "Comando di avvio",
       "hint": "Copia il comando ed eseguilo manualmente, oppure avvialo direttamente nel terminale.",
       "runInTerminal": "Esegui nel terminale"
-    }
+    },
+    "codexDefaultName": "Predefinita (Codex ufficiale)"
   },
   "settings": {
     "storageOverview": {
@@ -3185,6 +3027,20 @@
       "profileOutdated": "Questo profilo è obsoleto. Eliminalo e avvia di nuovo per crearne uno nuovo.",
       "managedKeyRotation": "Codex gestisce la chiave di questa connessione. Non puoi sostituirla separatamente."
     },
+    "activeSwitch": {
+      "deferFailed": "Impossibile sospendere il cambio. Il conto alla rovescia continua. Riprova.",
+      "enable": "Consenti il cambio automatico di account durante le attività",
+      "hint": "Al riavvio dell’istanza desktop predefinita riprendono solo le attività interrotte dal cambio. Si usa il prompt di ripresa della sessione se abilitato, altrimenti quello predefinito.",
+      "needsRestart": "Abilita prima l’avvio di Codex al cambio di account. Altrimenti CodexDock attenderà la fine delle attività.",
+      "prompt": "Verifica i progressi, quindi continua l’attività interrotta dal cambio di account. Evita di ripetere le operazioni già completate.",
+      "countdown": "Soglia di quota raggiunta. Codex si riavvierà tra {{seconds}} s e riprenderà le attività interrotte.",
+      "wait": "Attendi la fine delle attività",
+      "results": "Risultati del ripristino delle sessioni",
+      "native": "Codex ha ripreso l’attività o è ancora in corso",
+      "started": "CodexDock ha avviato un nuovo turno",
+      "skipped": "Ignorata, non serve riprenderla",
+      "pending": "In attesa di conferma"
+    },
     "desktopResume": {
       "cancel": "Annulla ripresa",
       "cancelled": "Il client è stato avviato. La ripresa della sessione è stata annullata.",
@@ -3478,6 +3334,8 @@
         "weekly": "Settimanale"
       },
       "sessionResume": {
+        "allRunning": "Tutte le sessioni in corso prima dell’arresto",
+        "allRunningHint": "Solo per istanze desktop. Dopo aver atteso la ripresa automatica di Codex, il prompt qui sotto viene inviato una volta a ogni sessione ancora interrotta da questo arresto.",
         "title": "Riprendi sessione",
         "enabled": "Invia un messaggio di continuazione all’avvio di questa istanza",
         "cliHint": "L’esecuzione nel terminale invia il messaggio configurato. Anteprima, copia e comandi personalizzati funzionano come sempre. Se il cambio è impostato per avviare questa istanza, il messaggio viene inviato in background.",
@@ -3489,7 +3347,8 @@
         "threadId": "ID sessione",
         "prompt": "Messaggio di continuazione",
         "invalidId": "Inserisci un UUID di sessione valido.",
-        "promptRequired": "Inserisci un messaggio di continuazione."
+        "promptRequired": "Inserisci un messaggio di continuazione.",
+        "waitSeconds": "Attesa preparazione ripresa (secondi)"
       },
       "syncAllRecords": {
         "action": "Sincronizza i record di tutte le istanze",
@@ -3584,7 +3443,8 @@
       "forceRefreshRunning": "Aggiornamento Token…",
       "forceRefreshSuccess": "Token aggiornato correttamente",
       "forceRefreshRetry": "Ricontrolla",
-      "advancedMaintenanceTitle": "Manutenzione e diagnostica"
+      "advancedMaintenanceTitle": "Manutenzione e diagnostica",
+      "switchOnly": "Solo cambia"
     },
     "switch": "Cambia",
     "switched": "Passato a {{email}}",
@@ -4133,7 +3993,8 @@
         "affinityChanged": "La preferenza di sessione è cambiata o scaduta. Aggiorna per verificarla.",
         "invalidRequestId": "ID richiesta non valido.",
         "settingsChanged": "Un’altra operazione ha modificato le impostazioni. Riprova."
-      }
+      },
+      "selectInstanceLaunch": "Seleziona un’istanza da avviare"
     },
     "local": {
       "desc": "Importa l'account attuale da ~/.codex/auth.json",
@@ -5981,7 +5842,10 @@
         "progress": "Ripristino della configurazione degli account ({{attempt}}/{{total}})",
         "partialUnavailable": "Alcuni account non sono disponibili. Gli altri possono ancora gestire le richieste. Verifica gli account associati alle Key.",
         "unavailable": "La configurazione degli account va ripristinata. Verifica gli account associati alle Key e riprova."
-      }
+      },
+      "defaultBound": "Istanza predefinita collegata",
+      "defaultSwitchHint": "L’istanza predefinita è il client Codex ufficiale. In modalità desktop, «Solo cambia» chiude l’app, mentre «Cambia e avvia» la riapre.",
+      "switchOnlyHint": "Passa l’istanza selezionata al servizio API. Se è in esecuzione, verrà arrestata e resterà chiusa."
     },
     "apiKey": {
       "renameSuccess": "Rinominato",
@@ -7163,7 +7027,12 @@
         "officialPreflight": "La verifica preliminare ufficiale non è riuscita; nessuna richiesta è stata inviata al servizio ufficiale.",
         "officialSkipped": "Per questa richiesta il percorso ufficiale è stato saltato; sotto è indicato il motivo originale della sospensione.",
         "localPreflight": "Verifica locale fallita (non inviato)"
-      }
+      },
+      "clientStream": "Protocollo client",
+      "initialLocalPrepare": "Preparazione iniziale",
+      "firstUpstreamResponse": "Primo evento inoltrabile",
+      "firstText": "Primo testo",
+      "firstTextHint": "Il primo testo va dall’elaborazione del turno al primo delta di testo non vuoto inoltrato dal gateway. Esclude chiamate degli strumenti, ragionamento e rendering client. Il tempo dell’evento include i buffer del proxy e dell’handshake. I punti di partenza sono diversi e i tempi non sono sommabili."
     },
     "experimentalModels": {
       "defaultReasoning": "Livello predefinito",
@@ -11062,7 +10931,8 @@
       "sync": "Sincronizza",
       "warningsTitle": "Avvisi",
       "resetFilters": "Reimposta filtri",
-      "noMatchingTitle": "Nessun risultato"
+      "noMatchingTitle": "Nessun risultato",
+      "scope": "Gestisci il client Codex ufficiale e le istanze aggiuntive"
     },
     "mcp": {
       "addServer": "Aggiungi server",
@@ -11091,7 +10961,8 @@
       "syncTargets": "Destinazioni di sincronizzazione",
       "serversTab": "Server",
       "configSectionTitle": "Configurazione connessione",
-      "builtinUnavailableHint": "Installa prima Cockpit CLI per attivare il server MCP integrato."
+      "builtinUnavailableHint": "Installa prima Cockpit CLI per attivare il server MCP integrato.",
+      "unsupportedSse": "Codex non supporta SSE. Usa STDIO o HTTP."
     },
     "skills": {
       "detailFilesLabel": "File",

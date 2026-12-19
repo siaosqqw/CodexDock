@@ -33,7 +33,7 @@
         switch_to_viewed: String,
         refresh: String,
         open_cockpit_tools: String,
-        open_details: String,
+        api_service: String,
         view_all_accounts: String,
         settings: String,
         quit: String,

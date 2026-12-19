@@ -1,3 +1,7 @@
+import { serviceSuccessRate } from "../utils/codexRequestOutcome";
+import { useSyncExternalStore } from "react";
+import { subscribeTauriEvent } from "../utils/tauriEventListener";
+import { isMainWindowContentVisible, subscribeMainWindowContentVisibility } from "../utils/mainWindowContentVisibility";
 import { parseModelAliasText, serializeModelAliases } from "../utils/codexServiceModelAliases";
 import { useCodexLocalAccessPortRecovery } from "../components/codex/CodexLocalAccessPortRecovery";
 import { CODEX_REQUEST_LOGS_NAVIGATION, takeCodexRequestLogsNavigation } from "../utils/codexRequestLogsNavigation";
@@ -6,32 +10,19 @@ import { useSampledRevision } from "../hooks/useSampledRevision";
 import { budgetDraft, parseBudgetDraft } from '../utils/codexKeyBudget';
 import { parseModelRuleText } from '../utils/codexApiKeyModelRules';
 import { codexServiceOriginalAccounts } from "../utils/chatgptPlanOverview";
-import { codexServiceRelatedEndpointIds } from "../utils/chatgptPlanOverview";
+import type { AccountUsagePriority } from "../components/codex/codexLocalAccessModalModel";
 import {
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
-import {
-  Activity,
-  Image,
-  KeyRound,
-  Users,
-} from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeCodexLocalAccessStateUpdates } from "../utils/codexLocalAccessStateUpdates";
 import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { CodexIcon } from "../components/icons/CodexIcon";
-import {
-  findGroupByPlatform,
-  resolveGroupChildName,
-  usePlatformLayoutStore,
-} from "../stores/usePlatformLayoutStore";
-import { getPlatformLabel } from "../utils/platformMeta";
+import { subscribeApiLaunchResult } from "../components/codex/apiLaunchPreviewRequest";
 import { presentWindowsOperationError } from "../utils/windowsOperationDialog";
 import { isCodexLaunchUnconfirmed } from "../utils/codexLaunchConfirmation";
 import { useCodexAccountStore } from "../stores/useCodexAccountStore";
@@ -45,10 +36,6 @@ import { useCodexApiServiceRestart } from "../hooks/useCodexApiServiceRestart";
 import { clearRecoveredCodexGatewayError } from "../utils/codexGatewayKeyRecovery";
 import * as codexLocalAccessService from "../services/codexLocalAccessService";
 import * as codexInstanceService from "../services/codexInstanceService";
-import {
-  getCodexAccountGroups,
-  type CodexAccountGroup,
-} from "../services/codexAccountGroupService";
 import type { CodexAccount, CodexApiModelMapping } from "../types/codex";
 import {
   isCodexAgentIdentityAccount,
@@ -80,8 +67,10 @@ import type {
   CodexLocalAccessClientBaseUrlHost,
   CodexLocalAccessCollection,
   CodexLocalAccessImageGenerationPolicy,
+  CodexLocalAccessCustomRoutingRule,
   CodexLocalAccessModelPricing,
   CodexLocalAccessRequestKind,
+  CodexRequestDiagnosticFilter,
   CodexLocalAccessRoutingStrategy,
   CodexLocalAccessState,
   CodexLocalAccessStatsWindow,
@@ -91,12 +80,11 @@ import type {
   CodexLocalAccessUsageEventPage,
 } from "../types/codexLocalAccess";
 import { buildCodexAccountPresentation } from "../presentation/platformAccountPresentation";
-import { saveCodexApiServiceMembers } from "../utils/codexApiServiceMemberSelection";
 import { requestCodexOpenAddAccount } from "../utils/codexAddAccountRequest";
 import { scrollElementTo } from "../utils/reducedMotion";
-import { useCodexAccountOverviewMemberView } from "../hooks/useCodexAccountOverviewMemberView";
 import { useCodexApiKeyInspection, codexApiKeyInspectionCardId } from "../hooks/useCodexApiKeyInspection";
 import {
+  buildCodexStatsTimeRange,
   type CodexStatsRangeKey,
   type CodexStatsTimeRange,
 } from "../utils/codexStatsRange";
@@ -113,7 +101,7 @@ import { useApiServiceAccountMask } from "../components/codex/CodexApiServiceFie
 import { useCodexTestModels } from "../hooks/useCodexTestModels";
 
 
-type ServiceTab = "overview" | "keys" | "accounts" | "models" | "logs";
+type ServiceTab = "overview" | "keys" | "routing" | "models" | "logs" | "gateway";
 type StatsLogTab = "accounts" | "logs" | "models" | "keys";
 export type CopyField =
   | "baseUrl"
@@ -123,7 +111,7 @@ export type CopyField =
   | `compat:${string}`
   | `apiKey:${string}`;
 export type RequestLogKindFilter = "all" | CodexLocalAccessRequestKind;
-export type RequestLogStatusFilter = "all" | "success" | "failed";
+export type RequestLogStatusFilter = "all" | "success" | "failed" | CodexRequestDiagnosticFilter;
 type BuiltinTimeoutPresetId = "long_wait" | "short_wait";
 type TimeoutPresetId = BuiltinTimeoutPresetId | string;
 
@@ -589,7 +577,7 @@ function instanceDisplayName(
   t: ReturnType<typeof useTranslation>["t"],
 ): string {
   if (instance.isDefault) {
-    return t("instances.defaultName", "Default Instance");
+    return t("instances.codexDefaultName", "Default (official Codex)");
   }
   const name = instance.name?.trim();
   return name || instance.id;
@@ -614,13 +602,13 @@ function resolveClientInstanceLabel(
   return id;
 }
 
-export function useCodexApiServicePageController() {
+export function useCodexApiServicePageController(active: boolean) {
+  const visible = useSyncExternalStore(subscribeMainWindowContentVisibility, isMainWindowContentVisible);
+  const displaying = active && visible;
   const { t } = useTranslation();
-  const { platformGroups } = usePlatformLayoutStore();
   const {
     accounts: codexAccounts,
     accountsLoaded,
-    currentAccount,
     fetchAccounts,
     fetchCurrentAccount,
   } = useCodexAccountStore();
@@ -630,14 +618,17 @@ export function useCodexApiServicePageController() {
   const stateRequestSeqRef = useRef(0);
   const stateReadsInFlightRef = useRef(0);
   const collection = state?.collection ?? null;
-  const { memberAccounts: accounts, healthAccounts, unconfirmedAccountIds, quotaPoolSummary } =
-    useCodexApiServiceAccounts(codexAccounts, collection);
-  const [groups, setGroups] = useState<CodexAccountGroup[]>([]);
+  const { memberAccounts: accounts, healthAccounts, unconfirmedAccountIds, quotaPoolSummary, planOverview } =
+    useCodexApiServiceAccounts(codexAccounts, collection, false, state?.overloadPool.identityIds);
   const [activeTab, setActiveTab] = useState<ServiceTab>("overview");
   const [statsLogTab, setStatsLogTab] = useState<StatsLogTab>("logs");
+  const [overloadAccount, setOverloadAccount] = useState<{ id: string; name: string } | null>(null);
   const savedStatsRange = useDurableUiSetting(CODEX_API_STATS_RANGE_STORAGE_KEY);
   const statsSelection = useCodexStatsRangeSelection(savedStatsRange);
-  const { key: statsRange, range: statsTimeRange } = statsSelection;
+  const [overviewRange, setOverviewRange] = useState<CodexStatsTimeRange | null>(null);
+  const overviewLogs = activeTab === "logs" && statsLogTab === "logs" && !overloadAccount && overviewRange;
+  const statsRange = overviewLogs ? "custom" : statsSelection.key;
+  const statsTimeRange = overviewLogs || statsSelection.range;
   const [filteredStatsResult, setFilteredStatsWindow] = useState<{
     startAt: number;
     endAt: number;
@@ -647,7 +638,6 @@ export function useCodexApiServicePageController() {
     && filteredStatsResult.endAt === statsTimeRange.endAt ? filteredStatsResult.window : null;
   const [statsRangeError, setStatsRangeError] = useState("");
   const addressKind = normalizeAddressKind(useDurableUiSetting(ADDRESS_KIND_STORAGE_KEY));
-  const setAddressKind = (value: CodexLocalAccessAddressKind) => previewDurableUiSetting(ADDRESS_KIND_STORAGE_KEY, value);
   const [busy, setBusy] = useState(false);
   const [routingSaving, setRoutingSaving] = useState(false);
   const [activating, setActivating] = useState(false);
@@ -667,7 +657,6 @@ export function useCodexApiServicePageController() {
   const [portInput, setPortInput] = useRefreshSafeDraft(collection?.port ? String(collection.port) : "");
   const [proxyInput, setProxyInput] = useRefreshSafeDraft(collection?.upstreamProxyUrl ?? "");
   const [selectedModelId, setSelectedModelId] = useState("");
-  const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [healthModalOpen, setHealthModalOpen] = useState(false);
   const [apiServiceIsCurrent, setApiServiceIsCurrent] = useState(false);
   const [apiKeyDrafts, setApiKeyDrafts] = useRefreshSafeRecordDraft(
@@ -779,12 +768,8 @@ export function useCodexApiServicePageController() {
     setExpandedApiKeyPolicyIds,
   });
   const stats = state?.stats ?? null;
-  const sampledStatsRevision = useSampledRevision(stats?.updatedAt);
-  const memberView = useCodexAccountOverviewMemberView({
-    accounts,
-    groups,
-    currentAccountId: apiServiceIsCurrent ? null : (currentAccount?.id ?? null),
-  });
+  const needsRangeStats = displaying && (activeTab === "keys" || activeTab === "logs");
+  const sampledStatsRevision = useSampledRevision(needsRangeStats ? stats?.updatedAt : undefined);
   const builtinTimeoutPresets = useMemo(
     () => [
       {
@@ -832,14 +817,15 @@ export function useCodexApiServicePageController() {
   const totals = selectedStatsWindow?.totals;
   const memberIds = collection?.accountIds ?? [];
   const localAccessAccounts = useMemo(() => codexServiceOriginalAccounts(accounts, collection?.accountIds), [accounts, collection?.accountIds]);
+  const localAccountsById = useMemo(
+    () => new Map(localAccessAccounts.map((account) => [account.id, account])),
+    [localAccessAccounts],
+  );
   const memberAccounts = useMemo(
-    () =>
-      memberIds
-        .map((accountId) =>
-          localAccessAccounts.find((account) => account.id === accountId),
-        )
-        .filter((account): account is CodexAccount => Boolean(account)),
-    [memberIds, localAccessAccounts],
+    () => memberIds
+      .map((accountId) => localAccountsById.get(accountId))
+      .filter((account): account is CodexAccount => account !== undefined),
+    [memberIds, localAccountsById],
   );
   const memberAccountIds = useMemo(
     () => memberAccounts.map((account) => account.id),
@@ -977,7 +963,10 @@ export function useCodexApiServicePageController() {
           `OLLAMA_MODEL=${exampleModelId}`,
         ].join("\n"),
       },
-    ],
+    ].map(item => ({
+      ...item,
+      preview: item.value.replace(`_API_KEY=${exampleApiKey}`, "_API_KEY=<api-key>"),
+    })),
     [compatibilityBaseUrls, exampleApiKey, exampleModelId, t],
   );
   const modelPricingRows = useMemo<ModelPricingRow[]>(() => {
@@ -1093,10 +1082,7 @@ export function useCodexApiServicePageController() {
     totals && totals.successCount > 0
       ? totals.totalLatencyMs / totals.successCount
       : 0;
-  const successRate =
-    totals && totals.requestCount > 0
-      ? Math.round((totals.successCount / totals.requestCount) * 100)
-      : 0;
+  const successRate = serviceSuccessRate(totals);
   const formatRequestResultDetail = (
     usage?: CodexLocalAccessUsageStats | null,
   ) =>
@@ -1148,32 +1134,6 @@ export function useCodexApiServicePageController() {
       (sum, item) => sum + item.cooldowns.length,
       0,
     ) ?? 0;
-  const availableAccountCount =
-    state?.accountHealth.filter((item) => item.available).length ??
-    memberAccounts.length;
-
-  const currentPlatformId = "codex_api_service" as const;
-  const currentGroup = useMemo(
-    () => findGroupByPlatform(platformGroups, currentPlatformId),
-    [platformGroups],
-  );
-  const switchOptions = useMemo(
-    () =>
-      (currentGroup ? currentGroup.platformIds : [currentPlatformId]).map(
-        (platformId) => ({
-          platformId,
-          label: currentGroup
-            ? resolveGroupChildName(
-                currentGroup,
-                platformId,
-                getPlatformLabel(platformId, t),
-              )
-            : getPlatformLabel(platformId, t),
-        }),
-      ),
-    [currentGroup, t],
-  );
-
   const reloadState = useCallback(async () => {
     const requestSeq = ++stateRequestSeqRef.current;
     stateReadsInFlightRef.current += 1;
@@ -1223,31 +1183,14 @@ export function useCodexApiServicePageController() {
 
   useEffect(() => {
     mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
     void reloadState().catch((err) =>
       setError(String(err).replace(/^Error:\s*/, "")),
     );
-    void fetchAccounts();
-    void fetchCurrentAccount();
-    void codexInstanceService
-      .listInstances()
-      .then((instances) => {
-        const defaultInstance = instances.find((instance) => instance.isDefault);
-        if (mountedRef.current) {
-          setCodexInstances(instances);
-          setApiServiceIsCurrent(
-            defaultInstance?.bindAccountId === CODEX_API_SERVICE_BIND_ID,
-          );
-        }
-      })
-      .catch(() => {
-        if (mountedRef.current) {
-          setCodexInstances([]);
-          setApiServiceIsCurrent(false);
-        }
-      });
-    void getCodexAccountGroups()
-      .then(setGroups)
-      .catch(() => setGroups([]));
     const unsubscribeState = subscribeCodexLocalAccessStateUpdates(reloadState);
     const onChatgptPlanUpdated = () => {
       // The paired service-state event queues the snapshot read.
@@ -1255,11 +1198,10 @@ export function useCodexApiServicePageController() {
     };
     window.addEventListener("chatgpt-plan-accounts-changed", onChatgptPlanUpdated);
     return () => {
-      mountedRef.current = false;
       unsubscribeState();
       window.removeEventListener("chatgpt-plan-accounts-changed", onChatgptPlanUpdated);
     };
-  }, [fetchAccounts, fetchCurrentAccount, reloadState]);
+  }, [active, fetchAccounts, reloadState]);
 
   useEffect(() => {
     let disposed = false;
@@ -1321,6 +1263,7 @@ export function useCodexApiServicePageController() {
 
   useEffect(() => {
     const requestSeq = ++statsRequestSeqRef.current;
+    if (!needsRangeStats) return;
     setStatsRangeError("");
     const timer = window.setTimeout(() => {
     void codexLocalAccessService
@@ -1335,24 +1278,26 @@ export function useCodexApiServicePageController() {
       });
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [statsTimeRange.endAt, statsTimeRange.startAt, sampledStatsRevision]);
+  }, [needsRangeStats, statsTimeRange.endAt, statsTimeRange.startAt, sampledStatsRevision]);
 
   const handleStatsPresetChange = (
     key: Exclude<CodexStatsRangeKey, "custom">,
     range: CodexStatsTimeRange,
   ) => {
+    setOverviewRange(null);
     const saved = serializeCodexStatsRangeSelection({ key, range });
     if (saved !== null) previewDurableUiSetting(CODEX_API_STATS_RANGE_STORAGE_KEY, saved);
   };
 
   const handleCustomStatsRangeApply = (range: CodexStatsTimeRange) => {
+    setOverviewRange(null);
     const saved = serializeCodexStatsRangeSelection({ key: "custom", range });
     if (saved !== null) previewDurableUiSetting(CODEX_API_STATS_RANGE_STORAGE_KEY, saved);
   };
 
   useEffect(() => {
     if (
-      !collection?.enabled ||
+      !displaying || !collection?.enabled ||
       (!state?.preparing &&
         !state?.refreshingAccounts &&
         (state?.running || Boolean(state?.lastError)))
@@ -1368,6 +1313,7 @@ export function useCodexApiServicePageController() {
     }, 750);
     return () => window.clearInterval(timer);
   }, [
+    displaying,
     collection?.enabled,
     reloadState,
     state?.preparing,
@@ -1378,6 +1324,7 @@ export function useCodexApiServicePageController() {
 
   useEffect(() => {
     setRequestLogPage(1);
+    setRequestLogResult(null);
   }, [
     statsRange,
     statsTimeRange.startAt,
@@ -1397,8 +1344,11 @@ export function useCodexApiServicePageController() {
     requestLogMinTotalTokens,
   ]);
 
+  const now = Date.now();
+  const requestLogLive = requestLogPage === 1 && statsTimeRange.startAt <= now && now <= statsTimeRange.endAt;
+
   useEffect(() => {
-    if (activeTab !== "logs" || statsLogTab !== "logs") return;
+    if (!displaying || activeTab !== "logs" || statsLogTab !== "logs" || overloadAccount) return;
     let disposed = false;
     setRequestLogLoading(true);
     setRequestLogError("");
@@ -1408,56 +1358,78 @@ export function useCodexApiServicePageController() {
         : requestLogStatusFilter === "failed"
           ? false
           : null;
-    const timer = window.setTimeout(() => {
-    void codexLocalAccessService
-      .queryCodexLocalAccessRequestLogs({
-        page: requestLogPage,
-        pageSize: requestLogPageSize,
-        statsRange:
-          statsRange === "custom" || statsRange === "rolling7d"
-            ? null
-            : statsRange,
-        startAt: statsTimeRange.startAt,
-        endAt: statsTimeRange.endAt,
-        modelQuery: requestLogModelQuery,
-        sessionQuery: requestLogSessionQuery,
-        accountQuery: requestLogAccountQuery,
-        accountIds: requestLogAccountScope?.ids,
-        accountNameMatches: requestLogAccountNameMatches,
-        apiKeyQuery: requestLogApiKeyQuery,
-        instanceQuery:
-          requestLogInstanceQuery === "all" ? null : requestLogInstanceQuery,
-        sourceKind: requestLogSourceKind === "all" ? null : requestLogSourceKind,
-        peerIp: requestLogPeerIp,
-        requestKind:
-          requestLogKindFilter === "all" ? null : requestLogKindFilter,
-        success,
-        errorCategory: requestLogErrorQuery,
-        minTotalTokens: requestLogMinTotalTokens,
-      })
-      .then((result) => {
+    // Usage commits are emitted after SQLite writes. Coalesce bursts and keep
+    // a single trailing read when a commit arrives during an in-flight query.
+    let running = false;
+    let queued = false;
+    let timer: number | undefined;
+    const schedule = (delay: number) => {
+      if (timer !== undefined) return;
+      if (running) {
+        queued = true;
+        return;
+      }
+      timer = window.setTimeout(read, delay);
+    };
+    const read = async () => {
+      timer = undefined;
+      running = true;
+      try {
+        const result = await codexLocalAccessService.queryCodexLocalAccessRequestLogs({
+          page: requestLogPage,
+          pageSize: requestLogPageSize,
+          statsRange:
+            statsRange === "custom" || statsRange === "rolling7d"
+              ? null
+              : statsRange,
+          startAt: statsTimeRange.startAt,
+          endAt: statsTimeRange.endAt,
+          modelQuery: requestLogModelQuery,
+          sessionQuery: requestLogSessionQuery,
+          accountQuery: requestLogAccountQuery,
+          accountIds: requestLogAccountScope?.ids,
+          accountNameMatches: requestLogAccountNameMatches,
+          apiKeyQuery: requestLogApiKeyQuery,
+          instanceQuery:
+            requestLogInstanceQuery === "all" ? null : requestLogInstanceQuery,
+          sourceKind: requestLogSourceKind === "all" ? null : requestLogSourceKind,
+          peerIp: requestLogPeerIp,
+          requestKind:
+            requestLogKindFilter === "all" ? null : requestLogKindFilter,
+          success,
+          diagnosticFilter: requestLogStatusFilter === "all" || requestLogStatusFilter === "success"
+            || requestLogStatusFilter === "failed" ? null : requestLogStatusFilter,
+          errorCategory: requestLogErrorQuery,
+          minTotalTokens: requestLogMinTotalTokens,
+        });
         if (disposed) return;
+        setRequestLogError("");
         setRequestLogResult(result);
-        if (result.page !== requestLogPage) {
-          setRequestLogPage(result.page);
-        }
-      })
-      .catch((err) => {
-        if (!disposed) {
-          setRequestLogError(String(err).replace(/^Error:\s*/, ""));
-        }
-      })
-      .finally(() => {
+        if (result.page !== requestLogPage) setRequestLogPage(result.page);
+      } catch (err) {
+        if (!disposed) setRequestLogError(String(err).replace(/^Error:\s*/, ""));
+      } finally {
+        running = false;
         if (!disposed) {
           setRequestLogLoading(false);
+          if (queued) {
+            queued = false;
+            schedule(1000);
+          }
         }
-      });
-    }, 200);
+      }
+    };
+    schedule(200);
+    const stop = requestLogLive
+      ? subscribeTauriEvent("codex-local-access-request-logs-committed", () => schedule(1000))
+      : undefined;
     return () => {
       disposed = true;
       window.clearTimeout(timer);
+      stop?.();
     };
   }, [
+    displaying,
     activeTab,
     statsLogTab,
     statsRange,
@@ -1477,6 +1449,8 @@ export function useCodexApiServicePageController() {
     requestLogErrorQuery,
     requestLogAccountScope,
     requestLogMinTotalTokens,
+    overloadAccount,
+    requestLogLive,
     requestLogRefreshNonce,
     requestLogAccountNameMatches,
     sampledStatsRevision,
@@ -1628,11 +1602,36 @@ export function useCodexApiServicePageController() {
       setApiServiceIsCurrent(
         defaultInstance?.bindAccountId === CODEX_API_SERVICE_BIND_ID,
       );
-    } catch {
+    } catch (cause) {
       if (!mountedRef.current) return;
       setApiServiceIsCurrent(false);
+      setError(String(cause).replace(/^Error:\s*/, ""));
     }
   }, []);
+
+  const [launchRevision, setLaunchRevision] = useState(0);
+  useEffect(() => subscribeApiLaunchResult((next) => {
+    setLaunchRevision(value => value + 1);
+    if (next === "unconfirmed") {
+      setNotice("");
+      void Promise.all([reloadState(), fetchCurrentAccount(), refreshApiServiceCurrent()])
+        .catch(cause => {
+          if (mountedRef.current) setError(String(cause).replace(/^Error:\s*/, ""));
+        });
+      return;
+    }
+    ++stateRequestSeqRef.current;
+    setState(next);
+    setError("");
+    setNotice(next.recovering || next.terminalLaunchError || next.projectStateDeferred
+      ? "" : t("codex.localAccess.activateSuccess", "已切换到 API 服务"));
+    void refreshApiServiceCurrent();
+  }), [fetchCurrentAccount, refreshApiServiceCurrent, reloadState, t]);
+
+  const handleOfficialAccessRestored = async () => {
+    setNotice("");
+    await Promise.all([fetchCurrentAccount(), refreshApiServiceCurrent()]);
+  };
 
   const handleOpenAddAccount = useCallback(() => {
     // 不指定页签：沿用添加弹框的默认页签（官方登录）。
@@ -1641,13 +1640,13 @@ export function useCodexApiServicePageController() {
     });
   }, []);
 
-  const handleActivateService = async () => {
+  const handleActivateService = async (launchAfterSwitch: boolean) => {
     if (!collection) return;
     if (!collection.enabled) {
       const confirmedEnableAndSwitch = await confirmDialog(
         t(
           "codex.localAccess.enableBeforeActivateMessage",
-          "API 服务当前未启用，需要先启用服务。是否启用并切号？",
+          "API 服务当前未启用，是否启用后继续？",
         ),
         {
           title: t(
@@ -1657,7 +1656,7 @@ export function useCodexApiServicePageController() {
           kind: "warning",
           okLabel: t(
             "codex.localAccess.enableAndActivateAction",
-            "启用并切号",
+            "启用并继续",
           ),
           cancelLabel: t("common.cancel", "取消"),
         },
@@ -1668,8 +1667,9 @@ export function useCodexApiServicePageController() {
     setError("");
     setNotice("");
     const activate = async () => {
-      const next = await codexLocalAccessService.activateCodexLocalAccess();
+      const next = await codexLocalAccessService.activateCodexLocalAccess(null, launchAfterSwitch);
       if (!mountedRef.current) return;
+      ++stateRequestSeqRef.current;
       setState(next);
       await fetchCurrentAccount();
       await refreshApiServiceCurrent();
@@ -1702,7 +1702,7 @@ export function useCodexApiServicePageController() {
         presentWindowsOperationError({
           error: err,
           operation: "start_sidecar",
-          summary: t("codex.apiService.useInCodex"),
+          summary: t(launchAfterSwitch ? "codex.apiService.useInCodex" : "codex.launchPreview.switchOnly"),
           retry: activate,
         })
       ) {
@@ -1938,100 +1938,30 @@ export function useCodexApiServicePageController() {
     );
   };
 
-  const saveMembers = async (
-    accountIds: string[],
-    backupAccountIds?: string[],
-    preferredAccountIds?: string[],
-    imageGenerationAccountPolicies?: Record<string, CodexLocalAccessImageGenerationPolicy>,
-    officialAccountBindings?: Record<string, string>,
-    sessionAffinity?: boolean,
-    sessionAffinityTtlMs?: number,
-    sessionIdentityMappingEnabled?: boolean,
-    switchNoticeMode?: import("../types/codexLocalAccess").SwitchNoticeMode,
-  ) => {
-    const next = await saveCodexApiServiceMembers(accountIds, accounts, collection, {
-      backupAccountIds,
-      preferredAccountIds,
-      sessionAffinity,
-      sessionAffinityTtlMs,
-      imageGenerationAccountPolicies,
-      officialAccountBindings,
-      sessionIdentityMappingEnabled, switchNoticeMode,
-    }, t);
-    setState(next);
-    void fetchAccounts().catch((error) => {
-      console.error(
-        "Failed to refresh Codex accounts after API service save:",
-        error,
-      );
-    });
-    return next;
-  };
+  const handleSaveRoutingMember = (
+    id: string,
+    priority: AccountUsagePriority,
+    imagePolicy: CodexLocalAccessImageGenerationPolicy,
+  ) => runAction(async () => {
+    setState(await codexLocalAccessService.updateCodexLocalAccessMemberRule(id, priority, imagePolicy));
+  }, "账号调度规则已保存");
 
-  const handleSaveMembers = async (
-    accountIds: string[],
-    backupAccountIds?: string[],
-    preferredAccountIds?: string[],
-  ) => {
-    await runAction(
-      () =>
-        saveMembers(
-          accountIds,
-          backupAccountIds,
-          preferredAccountIds,
-        ),
-      t("codex.localAccess.saveSuccess", "API 服务集合已更新"),
-    );
-  };
+  const handleSaveCustomRouting = (rules: CodexLocalAccessCustomRoutingRule[]) =>
+    runAction(async () => {
+      setState(await codexLocalAccessService.updateCodexLocalAccessCustomRouting(rules));
+    }, "已保存并启用自定义调度", true);
 
-  /**
-   * 把 Grok 平台（已登录）账号加入 API 服务集合。
-   *
-   * 创建/复用绑定的供应商账号（模型目录走后端默认值）并刷新账号列表；
-   * 成员弹框拿到返回的账号 ID 后即可在这一步勾选保存。
-   */
-  const handleAddGrokMemberToApiService = useCallback(
-    async (grokAccountId: string) => {
+  const handleAddGrokMemberToApiService = (grokAccountId: string) =>
+    runAction(async () => {
       const account = await addCodexAccountFromGrok(grokAccountId);
-      await fetchAccounts();
-      return account;
-    },
-    [fetchAccounts],
-  );
-
-  const handleSaveMembersFromModal = async (
-    accountIds: string[],
-    backupAccountIds?: string[],
-    preferredAccountIds?: string[],
-    imageGenerationAccountPolicies?: Record<string, CodexLocalAccessImageGenerationPolicy>,
-    officialAccountBindings?: Record<string, string>,
-    sessionAffinity?: boolean,
-    sessionAffinityTtlMs?: number,
-    sessionIdentityMappingEnabled?: boolean,
-    switchNoticeMode?: import("../types/codexLocalAccess").SwitchNoticeMode,
-  ) => {
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const next = await saveMembers(
-        accountIds,
-        backupAccountIds,
-        preferredAccountIds,
-        imageGenerationAccountPolicies,
-        officialAccountBindings,
-        sessionAffinity,
-        sessionAffinityTtlMs,
-        sessionIdentityMappingEnabled, switchNoticeMode,
-      );
-      if (!next.skippedAccounts?.length) {
-        setNotice(t("codex.localAccess.saveSuccess", "API 服务集合已更新"));
+      await fetchAccounts({ throwOnError: true });
+      const result = await codexLocalAccessService.appendCodexLocalAccessAccounts([account.id]);
+      setState(result.state);
+      if (!result.state.collection?.accountIds.includes(account.id)) {
+        throw new Error(result.skippedAccounts?.find(item => item.accountId === account.id)?.reason ??
+          "Grok 来源未能加入默认池，请检查来源账号。");
       }
-      return next;
-    } finally {
-      setBusy(false);
-    }
-  };
+    }, "已将 Grok 来源加入默认池");
 
   const handleRecoverAccounts = async (accountIds: string[]) => {
     if (busy || accountIds.length === 0) return;
@@ -2059,25 +1989,6 @@ export function useCodexApiServicePageController() {
     }
   };
 
-  const handleRemoveMember = async (accountId: string) => {
-    if (!collection) return;
-    const row = localAccessAccounts.find((account) => account.id === accountId);
-    const removedIds = new Set(row ? codexServiceRelatedEndpointIds(row, localAccessAccounts) : [accountId]);
-    const remainingIds = collection.accountIds.filter((item) => !removedIds.has(item));
-    const remainingSet = new Set(remainingIds);
-    const backupAccountIds = (collection.customRoutingRules ?? [])
-      .filter((rule) => rule.isBackup && remainingSet.has(rule.accountId))
-      .map((rule) => rule.accountId);
-    const preferredAccountIds = (collection.customRoutingRules ?? [])
-      .filter((rule) => rule.isPreferred && remainingSet.has(rule.accountId))
-      .map((rule) => rule.accountId);
-    await handleSaveMembers(
-      remainingIds,
-      backupAccountIds,
-      preferredAccountIds,
-    );
-  };
-
   const handleCreateApiKey = async (poolId?: string) => {
     const nextIndex = (collection?.apiKeys.length ?? 0) + 1;
     await runAction(
@@ -2094,6 +2005,21 @@ export function useCodexApiServicePageController() {
       t("codex.localAccess.apiKeyCreateSuccess", "API Key 已创建"),
     );
   };
+
+  const applyOverloadChange = (save: () => Promise<CodexLocalAccessState>, notice: string) =>
+    runAction(async () => {
+      const next = await save();
+      ++stateRequestSeqRef.current;
+      setState(next);
+    }, notice);
+
+  const handleSpeedDispatch = (enabled: boolean) =>
+    applyOverloadChange(() => codexLocalAccessService.updateCodexSpeedDispatch(enabled),
+      enabled ? "已启用智能健康调度" : "已关闭智能健康调度");
+
+  const handleOverloadSettings = (autoEnabled: boolean, cooldownMinutes: number) =>
+    applyOverloadChange(() => codexLocalAccessService.updateCodexOverloadSettings(autoEnabled, cooldownMinutes),
+      "满载池设置已保存");
 
   const handleSaveAccountPool = (poolId: string | null, label: string, accountIds: string[]) =>
     runAction(async () => {
@@ -3433,11 +3359,15 @@ export function useCodexApiServicePageController() {
       label: t("codex.localAccess.routingStrategy.fiveHourResetSoonFirst"),
     },
     {
+      value: "weekly_reset_soon_first",
+      label: t("common.weeklyResetSoonFirst"),
+    },
+    {
       value: "custom",
       label: t("codex.localAccess.routingStrategy.custom", "自定义"),
     },
   ];
-  const selectedStatsRangeTitle =
+  const selectedStatsRangeTitle = overviewLogs ? "近 24 小时（总览快照）" :
     statsRange === "daily"
       ? t("codex.apiService.statsRange.today", "Today")
       : statsRange === "rolling7d"
@@ -3473,6 +3403,13 @@ export function useCodexApiServicePageController() {
       label: t("codex.localAccess.requestLogSuccess", "Success"),
     },
     { value: "failed", label: t("codex.localAccess.requestLogFailed", "Failed") },
+    { value: "unresolved", label: "仅看未恢复异常" },
+    { value: "switched_success", label: "切号成功" },
+    { value: "switched_failed", label: "切后失败" },
+    { value: "not_switched", label: "未切号" },
+    { value: "quota", label: "额度耗尽" },
+    { value: "overload", label: "上游满载" },
+    { value: "no_text_failed", label: "未出字就失败" },
   ];
   const requestLogInstanceOptions = useMemo(() => {
     const options: Array<{ value: string; label: string }> = [
@@ -3495,42 +3432,21 @@ export function useCodexApiServicePageController() {
     }
     return options;
   }, [codexInstances, t]);
-  const serviceTabs: Array<{
-    key: ServiceTab;
-    label: string;
-    icon: ReactNode;
-  }> = [
-    {
-      key: "overview",
-      label: t("codex.apiService.tabs.overview", "服务总览"),
-      icon: <CodexIcon className="tab-icon" />,
-    },
-    {
-      key: "keys",
-      label: t("codex.apiService.tabs.keys", "客户端 Key"),
-      icon: <KeyRound className="tab-icon" />,
-    },
-    {
-      key: "accounts",
-      label: t("codex.apiService.tabs.accounts", "账号池"),
-      icon: <Users className="tab-icon" />,
-    },
-    {
-      key: "models",
-      label: t("codex.apiService.tabs.models", "模型与能力"),
-      icon: <Image className="tab-icon" />,
-    },
-    {
-      key: "logs",
-      label: t("codex.apiService.tabs.logs", "统计与日志"),
-      icon: <Activity className="tab-icon" />,
-    },
+  const serviceTabs: Array<{ key: ServiceTab; label: string }> = [
+    { key: "overview", label: "总览" },
+    { key: "logs", label: t("codex.localAccess.requestLogTitle", "请求日志") },
+  ];
+  const configTabs: Array<{ key: ServiceTab; label: string }> = [
+    { key: "keys", label: t("codex.apiService.tabs.keys", "客户端 Key") },
+    { key: "models", label: t("codex.apiService.tabs.models", "模型与能力") },
+    { key: "routing", label: "调度与满载" },
+    { key: "gateway", label: "本机网关" },
   ];
   const statsLogTabs: Array<{ key: StatsLogTab; label: string }> = [
-    { key: "logs", label: t("codex.localAccess.requestLogTitle", "请求日志") },
+    { key: "logs", label: "请求记录" },
     {
       key: "accounts",
-      label: t("codex.localAccess.accountStatsTitle", "按账号统计"),
+      label: "账号分析",
     },
     {
       key: "models",
@@ -3585,7 +3501,7 @@ export function useCodexApiServicePageController() {
       key: "latency",
       label: t("codex.localAccess.stats.avgLatency", "平均延迟"),
       value: formatLatencyMs(avgLatency),
-      detail: t("codex.localAccess.stats.successRate", {
+      detail: successRate == null ? "—" : t("codex.localAccess.stats.successRate", {
         rate: successRate,
         defaultValue: "成功率 {{rate}}%",
       }),
@@ -3610,6 +3526,7 @@ export function useCodexApiServicePageController() {
       ? 0
       : Math.min(requestLogTotal, requestLogCurrentPage * requestLogPageSize);
   const hasRequestLogFilters = Boolean(
+    overviewLogs ||
     requestLogHighTokensOnly ||
     requestLogAccountScope ||
     requestLogKindFilter !== "all" ||
@@ -3624,6 +3541,7 @@ export function useCodexApiServicePageController() {
     requestLogErrorQuery.trim(),
   );
   const clearRequestLogFilters = () => {
+    setOverviewRange(null);
     setRequestLogAccountScope(null);
     setRequestLogHighTokensOnly(false);
     setRequestLogKindFilter("all");
@@ -3636,6 +3554,25 @@ export function useCodexApiServicePageController() {
     setRequestLogSourceKind("all");
     setRequestLogPeerIp("");
     setRequestLogErrorQuery("");
+  };
+
+  const openOverviewLogs = (filter: RequestLogStatusFilter, accountId?: string, endAt = Date.now()) => {
+    const startAt = endAt - 86_400_000;
+    clearRequestLogFilters();
+    setOverviewRange({
+      startAt, endAt,
+      startInput: buildCodexStatsTimeRange("daily", new Date(startAt)).startInput,
+      endInput: buildCodexStatsTimeRange("daily", new Date(endAt)).endInput,
+    });
+    if (accountId) {
+      setRequestLogAccountScope({ ids: [accountId], name: accountDisplayNames.get(accountId) ?? "未识别账号" });
+    }
+    setOverloadAccount(null);
+    setRequestLogStatusFilter(filter);
+    setRequestLogKindFilter("text");
+    setRequestLogPage(1);
+    setStatsLogTab("logs");
+    setActiveTab("logs");
   };
 
   const openHighTokenRequests = (scope?: { ids: string[]; name: string }) => {
@@ -3652,6 +3589,7 @@ export function useCodexApiServicePageController() {
       const navigation = takeCodexRequestLogsNavigation();
       if (!navigation) return;
       clearRequestLogFilters();
+      setOverloadAccount(null);
       setRequestLogSessionQuery(navigation.sessionId);
       setRequestLogPage(1);
       setActiveTab("logs");
@@ -3664,6 +3602,7 @@ export function useCodexApiServicePageController() {
   }, []);
 
   return {
+    displaying,
     accessScope,
     inspectionNoticeKey,
     dismissInspectionNotice,
@@ -3687,7 +3626,6 @@ export function useCodexApiServicePageController() {
     activating,
     activeTab,
     addAccountModelMappingRow,
-    addressKind,
     apiKeyDrafts,
     apiKeyHasFixedAccountScope,
     apiKeyInheritsAccountPool,
@@ -3696,8 +3634,9 @@ export function useCodexApiServicePageController() {
     apiKeyPolicyDrafts,
     apiKeyStatsById,
     apiServiceIsCurrent,
+    refreshApiServiceCurrent,
+    handleOfficialAccessRestored,
     applyTimeoutPreset,
-    availableAccountCount,
     busy,
     cleanRequestLogErrorDetail,
     clearRequestLogFilters,
@@ -3709,8 +3648,6 @@ export function useCodexApiServicePageController() {
     compatibilityExamples,
     cooldownCount,
     copiedField,
-    currentGroup,
-    currentPlatformId,
     disableCoolingDraft,
     baseUrl,
     displayBaseUrl,
@@ -3725,7 +3662,6 @@ export function useCodexApiServicePageController() {
     formatLatencyMs,
     formatRequestResultDetail,
     formatUsdCost,
-    groups,
     handleActivateService,
     handleApplyAccountModelRuleBulk,
     handleClearStats,
@@ -3735,6 +3671,8 @@ export function useCodexApiServicePageController() {
     handleCloseTestDialog,
     handleCopy,
     handleCreateApiKey,
+    handleSpeedDispatch,
+    handleOverloadSettings,
     handleSaveAccountPool,
     handleDeleteAccountPool,
     handleDetachApiKeyAccountPool,
@@ -3750,7 +3688,6 @@ export function useCodexApiServicePageController() {
     handleOpenPricingModal,
     handleOpenTestDialog,
     handleRecoverAccounts,
-    handleRemoveMember,
     handleRepriceRequestLogs,
     handleResetApiKeyPolicy,
     handleResetTimeoutDrafts,
@@ -3760,8 +3697,10 @@ export function useCodexApiServicePageController() {
     handleSaveAccountModelRules,
     handleSaveApiKeyLabel,
     handleSaveApiKeyPolicy,
-    handleSaveMembersFromModal,
     handleAddGrokMemberToApiService,
+    handleSaveRoutingMember,
+    handleSaveCustomRouting,
+    setOverviewRange,
     handleSaveModelPricings,
     handleSaveModelRules,
     handleSavePort,
@@ -3793,14 +3732,10 @@ export function useCodexApiServicePageController() {
     memberAccountIds,
     memberAccounts,
     memberIds,
-    memberModalOpen,
-    memberView,
     modelAliasesText,
     modelIds,
-    normalizeAddressKind,
     normalizeRequestLogPageSize,
     notice,
-    parseModelRuleText,
     portInput,
     portKilling,
     pricingDrafts,
@@ -3813,11 +3748,13 @@ export function useCodexApiServicePageController() {
     pricingRepriceStatusText,
     proxyInput,
     quotaPoolSummary,
+    planOverview,
     reloadState,
     removeAccountModelMappingRow,
     REQUEST_LOG_PAGE_SIZE_OPTIONS,
     requestKindLabel,
     openHighTokenRequests,
+    openOverviewLogs,
     requestLogAccountScope,
     requestLogTokenThreshold,
     requestLogHighTokensOnly,
@@ -3833,6 +3770,9 @@ export function useCodexApiServicePageController() {
     requestLogPeerIp,
     requestLogKindFilter,
     requestLogKindOptions,
+    overloadAccount,
+    setOverloadAccount,
+    requestLogLive,
     requestLogLoaded: requestLogResult !== null,
     requestLogLoading,
     statsDetailsRefreshing,
@@ -3857,6 +3797,9 @@ export function useCodexApiServicePageController() {
     selectedTimeoutPresetId,
     selectedTimeoutPresetIsCustom,
     serviceTabs,
+    configTabs,
+    launchRevision,
+    needsRangeStats,
     sessionIdentityMappingEnabledDraft,
     sessionAffinityDraft,
     sessionAffinityTtlDraft,
@@ -3864,7 +3807,6 @@ export function useCodexApiServicePageController() {
     setAccountModelRuleDrafts,
     setAccountModelRuleSelected,
     setActiveTab,
-    setAddressKind,
     setApiKeyDrafts,
     setApiKeyPolicyDrafts,
     setAccountConcurrencyWaitDraft,
@@ -3878,7 +3820,6 @@ export function useCodexApiServicePageController() {
     setSwitchNoticeModeDraft, switchNoticeModeDraft,
     setMaxRetryCredentialsDraft,
     setMaxRetryIntervalDraft,
-    setMemberModalOpen,
     setModelAliasesText,
     setNotice,
     setPortInput,
@@ -3921,7 +3862,6 @@ export function useCodexApiServicePageController() {
     statsRangeError,
     statsTimeRange,
     summaryCards,
-    switchOptions,
     t,
     testChatInput,
     testChatMessages,
@@ -3950,7 +3890,11 @@ export function useCodexApiServicePageController() {
 }
 
 export function CodexApiServicePage({ active }: { active: boolean }) {
-  const controller = useCodexApiServicePageController();
+  const controller = useCodexApiServicePageController(active);
+  const { refreshApiServiceCurrent } = controller;
+  useEffect(() => {
+    if (active) void refreshApiServiceCurrent();
+  }, [active, refreshApiServiceCurrent]);
   return <><CodexApiServiceView {...controller} active={active} />{controller.portRecoveryDialog}</>;
 }
 

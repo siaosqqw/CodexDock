@@ -22,10 +22,7 @@ export function CodexAccountProxyButton({ account: sourceAccount }: { account: C
       type="button"
       className={`codex-compact-note-btn codex-account-proxy-button${saved ? ' is-bound' : ''}`}
       title={`${status} · ${t('codex.proxy.management')}`}
-      onClick={(event) => {
-        event.stopPropagation();
-        requestCodexAccountProxy(account.id);
-      }}
+      onClick={() => requestCodexAccountProxy(account.id)}
     >
       <Icon size={13} aria-hidden="true" />
       {t('codex.proxy.action')}

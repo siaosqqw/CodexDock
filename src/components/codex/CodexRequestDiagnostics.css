@@ -22,7 +22,9 @@
 .codex-request-detail-icon { display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 10px; color: var(--primary); background: var(--primary-light); }
 .codex-request-detail-body { flex: 1 1 auto; min-height: 0; padding: 20px 24px 24px; overflow-y: auto; font-size: 13px; }
 .codex-request-detail-outcome { display: grid; gap: 12px; margin-bottom: 16px; min-width: 0; }
-.codex-request-detail-outcome .diagnostic-dialog-evidence pre { margin: 8px 0 0; }
+.codex-request-detail-outcome[data-canceled] .diagnostic-dialog-status { --diagnostic-status-color: var(--text-secondary); }
+.codex-request-detail-body .diagnostic-dialog-evidence pre { margin: 8px 0 14px; }
+.codex-request-detail-primary { margin-bottom: 14px; }
 .codex-request-outcome-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .codex-request-outcome-meta > :is(span, code) { min-width: 0; overflow-wrap: anywhere; }
 .codex-request-outcome-meta span { color: var(--text-secondary); }
@@ -50,6 +52,8 @@
 .codex-request-attempt-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .codex-request-attempt-heading > strong { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; }
 .codex-request-attempt-status { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 6px; font-size: 11px; line-height: 1.4; }
+.codex-request-attempt-status.canceled { color: var(--text-secondary); background: var(--bg-tertiary); }
+.codex-request-attempts [data-canceled] .codex-request-attempt-error { color: var(--text-secondary); }
 .codex-request-attempt-status.success { color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); }
 .codex-request-attempt-status.error { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .codex-request-attempt-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; font-size: 12px; color: var(--text-secondary); }
@@ -83,10 +87,15 @@
 .codex-request-detail-notice { color: var(--success); font-size: 12px; margin-bottom: 0; }
 .codex-request-detail-modal .modal-footer { padding: 14px 24px; gap: 8px; background: var(--bg-surface); flex-wrap: wrap; flex: 0 0 auto; }
 .codex-request-detail-modal .modal-footer .btn { font-size: 13px; }
+.codex-request-report-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-right: auto; font-size: 12px; }
+.codex-request-report-copy [role="status"] { color: var(--success); }
+.codex-request-report-copy [role="alert"] { color: var(--danger); }
 @media (max-width: 560px) {
   .codex-request-detail-modal .modal-header { padding: 14px 16px; }
   .codex-request-detail-body { padding: 16px; }
   .codex-request-detail-summary { grid-template-columns: 1fr; }
+  .codex-request-detail-primary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .codex-request-detail-primary .codex-request-metric { align-items: flex-start; flex-direction: column; padding: 9px; }
   .codex-request-metric { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 12px; }
   .codex-request-metric strong { font-size: 18px; }
   .codex-request-attempts li { padding: 12px; gap: 8px; }

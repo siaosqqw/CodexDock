@@ -5,7 +5,7 @@ import { useCodexAccountStore } from '../stores/useCodexAccountStore';
 import { CURRENT_ACCOUNT_REFRESH_PREFERENCES_CHANGED_EVENT, loadAccountRefreshOverrides } from '../utils/currentAccountRefresh';
 import type { CodexQuotaUpdate } from '../utils/codexQuotaSync';
 import type { CodexSubscriptionUpdate } from '../utils/codexSubscriptionSync';
-import { ACCOUNTS_CHANGED_EVENT, createImportQuotaSync, type AccountSyncEventPayload } from '../utils/accountSyncEvents';
+import { ACCOUNTS_CHANGED_EVENT, createAccountReadQueue, type AccountSyncEventPayload } from '../utils/accountSyncEvents';
 import { subscribeTauriEvent } from '../utils/tauriEventListener';
 
 export function useCodexQuotaSync() {
@@ -18,7 +18,7 @@ export function useCodexQuotaSync() {
       ({ payload }) => useCodexAccountStore.getState().applySubscriptionUpdate(payload),
     );
     let disposed = false;
-    const syncImports = createImportQuotaSync(async () => {
+    const syncImports = createAccountReadQueue(async () => {
       if (!disposed) await useCodexAccountStore.getState().fetchAccounts();
     });
     const stopImportUpdates = subscribeTauriEvent<AccountSyncEventPayload>(ACCOUNTS_CHANGED_EVENT, ({ payload }) => {

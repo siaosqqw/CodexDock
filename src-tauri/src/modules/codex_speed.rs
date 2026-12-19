@@ -9,7 +9,7 @@ use crate::models::codex::{CodexAppSpeed, CodexAppSpeedConfig};
 pub(crate) const CLIENT_SERVICE_TIER_HEADER: &str = "x-cockpit-service-tier";
 pub(crate) const CLIENT_SERVICE_TIER_VALUE: &str = "client";
 
-const APP_SPEED_PREFERENCE_FILE: &str = "codex_api_service_speed.json";
+pub(super) const APP_SPEED_PREFERENCE_FILE: &str = "codex_api_service_speed.json";
 const CONFIG_FILE: &str = "config.toml";
 const GLOBAL_STATE_FILE: &str = ".codex-global-state.json";
 const DESKTOP_SECTION_KEY: &str = "desktop";
@@ -25,8 +25,17 @@ const DEFAULT_SERVICE_TIER: &str = "default";
 const TOP_LEVEL_SERVICE_TIER_KEY: &str = "service_tier";
 
 #[derive(serde::Deserialize, serde::Serialize)]
-struct AppSpeedPreference {
+pub(super) struct AppSpeedPreference {
     speed: CodexAppSpeed,
+}
+
+impl AppSpeedPreference {
+    pub(super) fn parse(content: &str) -> Result<Option<Self>, serde_json::Error> {
+        if content.trim().is_empty() {
+            return Ok(None);
+        }
+        serde_json::from_str(content).map(Some)
+    }
 }
 
 fn get_preference_path() -> Result<PathBuf, String> {
@@ -210,7 +219,7 @@ fn sync_legacy_service_tier_state(
 fn read_official_app_speed_config_from_config_toml(
     path: &Path,
 ) -> Result<CodexAppSpeedConfig, String> {
-    let doc = read_config_toml(path)?;
+    let doc = crate::modules::codex_config_format::read_codex_config_doc(path)?;
     let fast_disabled = doc
         .get("features")
         .and_then(|item| item.get("fast_mode"))
@@ -241,11 +250,9 @@ fn read_preferred_speed_from_path(path: &Path) -> Result<Option<CodexAppSpeed>, 
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(format!("读取 Codex 速度启动配置失败: {}", err)),
     };
-    if content.trim().is_empty() {
-        return Ok(None);
-    }
-    let preference = match serde_json::from_str::<AppSpeedPreference>(&content) {
-        Ok(preference) => preference,
+    let preference = match AppSpeedPreference::parse(&content) {
+        Ok(Some(preference)) => preference,
+        Ok(None) => return Ok(None),
         Err(error) => {
             match crate::modules::atomic_write::quarantine_file(&path, "invalid-json") {
                 Ok(Some(backup_path)) => crate::modules::logger::log_warn(&format!(

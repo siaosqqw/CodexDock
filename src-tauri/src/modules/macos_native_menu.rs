@@ -14,4 +14,4 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use imp::{toggle_tray_menu, update_status_item};
+pub(crate) use imp::{start_service_status_refresh, toggle_tray_menu, update_status_item};

@@ -113,168 +113,6 @@
     "switchedTerminalFailed": "Akun sudah diganti, tetapi terminal tidak dapat dibuka. {{error}}",
     "quickSwitchSetting": "Berlaku untuk penggantian cepat di Antigravity IDE. Di dialog akun, Anda dapat memilih untuk menjalankan klien setiap kali mengganti akun."
   },
-  "pelican": {
-    "caseKinds": {
-      "mathExact": "Matematika · peluang eksak",
-      "codeTrace": "Kode · kasus batas",
-      "contextLedger": "Teks panjang · catatan peristiwa",
-      "multiStep": "Penalaran · dependensi",
-      "simpleIce": "Akal sehat · es mencair",
-      "simpleBalls": "Akal sehat · urutan gerak",
-      "simpleLiars": "Logika · pembohong",
-      "simpleFruits": "Penalaran · kekekalan jumlah",
-      "json": "Keluaran JSON",
-      "bullets": "Jumlah butir",
-      "placeholders": "Isian",
-      "noComma": "Tanpa koma",
-      "zebra2": "Zebra · 2 orang",
-      "zebra5": "Zebra · 5 orang",
-      "triangle": "Potongan segitiga",
-      "square": "Potongan persegi"
-    },
-    "gradeRules": {
-      "jsonFields": "Jawaban JSON tepat",
-      "json": "JSON valid",
-      "noComma": "Tanpa koma ASCII",
-      "bullets": "Tepat {{count}} butir",
-      "placeholders": "Minimal {{count}} isian",
-      "choice": "Pilihan akhir",
-      "boldInteger": "Bilangan bulat tebal terakhir",
-      "solution": "Jawaban per butir"
-    },
-    "grading": {
-      "formatPassed": "Format sesuai",
-      "formatFailed": "Format tidak sesuai",
-      "answerPassed": "Jawaban benar",
-      "answerPartial": "Sebagian benar",
-      "answerFailed": "Jawaban salah",
-      "answerUnavailable": "Jawaban belum dinilai",
-      "formatOnly": "Hanya format yang diperiksa; nilai isinya secara manual.",
-      "answerScope": "Hanya jawaban akhir yang dicocokkan, tanpa memverifikasi penalaran. Soal kode membandingkan hasil eksekusi tanpa menjalankan kode yang dihasilkan.",
-      "checkPassed": "Sesuai",
-      "checkFailed": "Tidak sesuai",
-      "passed": "Lulus",
-      "failed": "Gagal",
-      "partial": "Sebagian",
-      "invalid": "Format salah",
-      "tooLong": "Jawaban terlalu panjang; tidak dinilai",
-      "waiting": "Menunggu jawaban lengkap",
-      "manual": "Tinjauan manual",
-      "expected": "Acuan: {{value}}",
-      "actual": "Hasil: {{value}}"
-    },
-    "originalCase": "Soal orisinal tetap",
-    "legacyCase": "Soal terdahulu",
-    "license": "Lisensi dan atribusi",
-    "caseNumber": "Soal {{number}}",
-    "scoringHint": "Format dan jawaban dinilai terpisah; format yang sesuai tidak berarti isi benar. Soal objektif tetap dicocokkan dengan jawaban acuan, bukan skor peringkat resmi. Bandingkan animasi, solusi permen, dan soal khusus secara manual.",
-    "candyReference": "21 permen: ambil 12 bintang, lalu 9 lingkaran. Bintang pasti memuat apel dan persik; lingkaran pasti memuat apel atau persik. 20 tidak menjamin keberhasilan. Bentuk dapat dipilih, rasa tidak.",
-    "reference": "Solusi acuan",
-    "benchmarks": {
-      "animation": "Animasi pelikan",
-      "candy": "Logika permen",
-      "custom": "Kustom"
-    },
-    "benchmark": "Soal uji",
-    "results": "Hasil pengujian",
-    "usageTokens": "{{tokens}} token",
-    "quotaUsed": "5h terpakai {{percent}}%",
-    "quotaLeft": "5h tersisa {{percent}}%",
-    "openBrowser": "Buka di peramban",
-    "error": {
-      "stateUnavailable": "Status tugas tidak tersedia. Coba lagi.",
-      "accountsRequired": "Pilih setidaknya satu akun.",
-      "invalidAccount": "Pengenal akun tidak valid.",
-      "invalidRequest": "Parameter pengujian tidak valid.",
-      "invalidConcurrency": "Tugas paralel · 1–200",
-      "invalidRetention": "Masa simpan harus antara 1 hingga 3650 hari.",
-      "alreadyRunning": "Tutup pengujian aktif terlebih dahulu.",
-      "artifactMissing": "Hasil yang dibuat tidak ditemukan.",
-      "cancelTimeout": "Waktu penghentian habis. Coba lagi.",
-      "stillRunning": "Pengujian masih berjalan.",
-      "workerFailed": "Tugas pengujian terputus secara tak terduga.",
-      "storageTimeout": "Waktu penyimpanan atau pembacaan habis. Coba lagi.",
-      "accountUnavailable": "Akun tidak tersedia.",
-      "storage": "Tidak dapat membaca atau menyimpan riwayat uji.",
-      "unsafePath": "Jalur hasil tidak aman.",
-      "historyMissing": "Catatan pengujian tidak ditemukan.",
-      "invalidId": "Pengenal catatan tidak valid.",
-      "providerUnavailable": "Penyedia atau kunci API tersimpan tidak tersedia.",
-      "providerChanged": "Alamat atau protokol berubah. Mulai tes baru."
-    },
-    "title": "Uji akun",
-    "description": "Bandingkan akun secara paralel dengan instruksi yang sama. Satu soal tidak membuktikan penurunan kemampuan.",
-    "model": "Model",
-    "effort": "Tingkat penalaran",
-    "concurrency": "Tugas paralel",
-    "prompt": "Instruksi",
-    "pinPrompt": "Sematkan pertanyaan khusus",
-    "replacePinnedPrompt": "Ganti pertanyaan yang disematkan",
-    "unpinPrompt": "Lepas sematan pertanyaan",
-    "savePromptFailed": "Pertanyaan khusus gagal disimpan. Coba lagi.",
-    "accounts": "Akun uji",
-    "accountHelp": "Pengujian mengirim perintah dan menggunakan kuota tiap akun. Akun dengan kunci API atau hanya sesi web tidak disertakan.",
-    "emptyAccounts": "Tidak ada akun yang sesuai",
-    "start": "Mulai uji",
-    "history": "Riwayat uji",
-    "current": "Uji saat ini",
-    "minimize": "Minimalkan",
-    "stop": "Hentikan",
-    "close": "Tutup tugas",
-    "confirmStop": "Hentikan pengujian ini?",
-    "confirmClose": "Tutup pengujian ini?",
-    "stopHelp": "Tugas dalam antrean akan dibatalkan dan permintaan yang berjalan dihentikan. Hasil yang sudah dibuat tetap disimpan.",
-    "closeHelp": "Tugas yang berjalan akan dihentikan dan entri aktif dihapus. Riwayat dan hasil tetap disimpan.",
-    "queued": "Dalam antrean",
-    "running": "Sedang dibuat",
-    "completed": "Selesai",
-    "failed": "Gagal",
-    "cancelled": "Dihentikan",
-    "interrupted": "Terputus",
-    "cancelling": "Menghentikan",
-    "progress": "Diproses: {{done}} / {{total}}",
-    "preview": "Pratinjau",
-    "rawReply": "Balasan asli",
-    "htmlSource": "Sumber HTML",
-    "noHtml": "Tidak ada konten untuk ditampilkan",
-    "export": "Ekspor HTML",
-    "previewHelp": "Pratinjau berjalan di jendela terpisah dengan akses jaringan terbatas dan tanpa antarmuka komunikasi ke aplikasi induk. Komponen eksternal mungkin tidak tampil. Membuka hasil ketiga akan otomatis menggantikan jendela pratinjau yang paling lama.",
-    "newTest": "Uji baru",
-    "loadMore": "Muat lagi",
-    "historyEmpty": "Belum ada riwayat uji",
-    "confirmDelete": "Hapus catatan pengujian ini?",
-    "deleteHelp": "Catatan pengujian dan hasil yang dibuat akan dihapus secara permanen. Tindakan ini tidak dapat dibatalkan.",
-    "group": "Pindah grup",
-    "groupHelp": "Akun hanya dapat berada di satu grup. Pemindahan akan mengeluarkannya dari grup sebelumnya.",
-    "tag": "Tambah label",
-    "tagPlaceholder": "Masukkan label",
-    "saved": "Disimpan",
-    "missingAccount": "Akun asli sudah tidak ada; label dan grup tidak dapat diubah.",
-    "required": "Isi kolom ini terlebih dahulu",
-    "selectAccounts": "Pilih setidaknya satu akun",
-    "exportWarning": "HTML yang diekspor adalah keluaran asli model. Jika dibuka di luar aplikasi, perlindungan isolasi pratinjau tidak berlaku.",
-    "deliveryHelp": "Mengikuti format yang diminta: HTML mandiri untuk animasi, teks untuk penalaran. Pencarian dan alat eksternal tidak disediakan.",
-    "errorTimeout": "Waktu permintaan habis. Anda dapat memulai pengujian baru.",
-    "errorStream": "Balasan belum selesai. Konten yang diterima tetap disimpan.",
-    "errorLimit": "Balasan melebihi batas ukuran; penerimaan dihentikan.",
-    "errorPreviewLimit": "Tutup satu jendela pratinjau terlebih dahulu.",
-    "retention": "Pembersihan otomatis",
-    "retentionHelp": "Hapus catatan pengujian dan file yang dihasilkan setelah jumlah hari ini. Default: 7 hari.",
-    "days": "hari",
-    "clearAll": "Bersihkan semua",
-    "confirmClearAll": "Hapus semua uji akun?",
-    "clearAllHelp": "Semua riwayat pengujian dan file yang dihasilkan akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.",
-    "search": "Cari akun",
-    "viewError": "Lihat kesalahan",
-    "providers": "Penyedia",
-    "providerDescription": "Bandingkan akun secara paralel dengan instruksi yang sama. Satu soal tidak membuktikan penurunan kemampuan.",
-    "providerHelp": "Pilih penyedia, kunci tersimpan, dan model. Permintaan memakai gerbang sementara terpisah; kredensial dibaca ulang saat mencoba lagi.",
-    "providerRequired": "Pilih penyedia, kunci API, dan model yang valid.",
-    "providerModelMismatch": "Model berbeda: diminta {{requested}}, diterima {{responded}}.",
-    "providerSearch": "Cari penyedia atau nama kunci",
-    "providerEmpty": "Tidak ada penyedia yang cocok",
-    "providerClear": "Hapus pilihan"
-  },
   "proxyManagement": {
     "subtitle": "Kelola proksi bersama, rute bawaan, dan tautan akun.",
     "defaultProxy": "Proksi bawaan",
@@ -291,6 +129,7 @@
     "inheritsPlatformHint": "Menggunakan proksi platform jika aktif, atau pengaturan proksi bawaan jika tidak aktif."
   },
   "common": {
+    "weeklyResetSoonFirst": "Reset mingguan terdekat",
     "remainingQuota": "Sisa kuota",
     "secondUnit": "dtk",
     "diagnosticOriginal": "Pesan kesalahan asli",
@@ -1432,7 +1271,9 @@
         "restartRollbackFailed": "Rute baru gagal dimulai dan konfigurasi asli tidak dapat dimulai ulang: ",
         "restartRolledBack": "Rute baru gagal dimulai. Konfigurasi asli telah dipulihkan dan Codex dimulai ulang: {{error}}"
       },
-      "copyTimeout": "Batas waktu penyalinan"
+      "copyTimeout": "Batas waktu penyalinan",
+      "wslCommand": "Perintah WSL",
+      "wslCommandHint": "Salin perintah untuk menjalankan Codex melalui WSL."
     },
     "quota": {
       "unbound": "Tidak ada akun tertaut",
@@ -1559,7 +1400,8 @@
       "command": "Perintah peluncuran",
       "hint": "Salin perintah lalu jalankan secara manual, atau eksekusi langsung di terminal.",
       "runInTerminal": "Jalankan di terminal"
-    }
+    },
+    "codexDefaultName": "Default (Codex resmi)"
   },
   "settings": {
     "storageOverview": {
@@ -3232,6 +3074,20 @@
       "profileOutdated": "Profil ini sudah usang. Hapus lalu jalankan kembali untuk membuat profil baru.",
       "managedKeyRotation": "Kunci koneksi ini dikelola Codex dan tidak dapat diganti secara terpisah."
     },
+    "activeSwitch": {
+      "deferFailed": "Peralihan gagal dijeda. Hitung mundur berlanjut. Coba lagi.",
+      "enable": "Izinkan pergantian akun otomatis saat tugas berjalan",
+      "hint": "Setelah instans desktop default dimulai ulang, hanya tugas yang terputus karena pergantian ini yang dilanjutkan. Gunakan perintah untuk melanjutkan sesi jika diaktifkan, jika tidak gunakan perintah default.",
+      "needsRestart": "Aktifkan dulu peluncuran aplikasi Codex saat berganti akun. Jika tidak, CodexDock akan menunggu hingga tugas selesai.",
+      "prompt": "Periksa kemajuan saat ini, lalu lanjutkan tugas yang terputus karena pergantian akun. Jangan ulangi tindakan yang sudah selesai.",
+      "countdown": "Ambang kuota tercapai. Codex akan dimulai ulang dalam {{seconds}} dtk dan melanjutkan tugas yang terputus.",
+      "wait": "Tunggu hingga tugas selesai",
+      "results": "Hasil pemulihan sesi",
+      "native": "Codex telah melanjutkan tugas atau tugas masih berjalan",
+      "started": "CodexDock telah memulai giliran baru",
+      "skipped": "Dilewati karena tidak perlu dilanjutkan",
+      "pending": "Menunggu konfirmasi"
+    },
     "desktopResume": {
       "cancel": "Batalkan pelanjutan",
       "cancelled": "Klien sudah berjalan. Pelanjutan sesi dibatalkan.",
@@ -3525,6 +3381,8 @@
         "weekly": "Weekly​"
       },
       "sessionResume": {
+        "allRunning": "Semua sesi yang berjalan sebelum dihentikan",
+        "allRunningHint": "Khusus instans desktop. Setelah menunggu Codex melanjutkan tugas secara otomatis, kirim perintah di bawah sekali ke setiap sesi yang masih terputus akibat penghentian ini.",
         "title": "Lanjutkan sesi",
         "enabled": "Kirim perintah untuk melanjutkan saat instans ini dimulai",
         "cliHint": "Menjalankan di terminal akan mengirim perintah yang telah disetel. Pratinjau, penyalinan, dan perintah khusus berfungsi seperti biasa. Jika peralihan diatur untuk memulai instans ini, perintah dikirim di latar belakang.",
@@ -3536,7 +3394,8 @@
         "threadId": "ID sesi",
         "prompt": "Perintah untuk melanjutkan",
         "invalidId": "Masukkan UUID sesi yang valid.",
-        "promptRequired": "Masukkan perintah untuk melanjutkan."
+        "promptRequired": "Masukkan perintah untuk melanjutkan.",
+        "waitSeconds": "Waktu tunggu persiapan melanjutkan sesi (detik)"
       },
       "syncAllRecords": {
         "action": "Sinkronkan semua catatan instans",
@@ -3631,7 +3490,8 @@
       "forceRefreshRunning": "Menyegarkan Token…",
       "forceRefreshSuccess": "Token berhasil disegarkan",
       "forceRefreshRetry": "Periksa lagi",
-      "advancedMaintenanceTitle": "Pemeliharaan & Diagnostik"
+      "advancedMaintenanceTitle": "Pemeliharaan & Diagnostik",
+      "switchOnly": "Hanya beralih"
     },
     "switch": "Ganti",
     "switched": "Beralih ke {{email}}",
@@ -4183,7 +4043,8 @@
         "affinityChanged": "Preferensi sesi berubah atau kedaluwarsa. Muat ulang untuk memeriksanya.",
         "invalidRequestId": "ID permintaan tidak valid.",
         "settingsChanged": "Pengaturan diubah oleh operasi lain. Coba lagi."
-      }
+      },
+      "selectInstanceLaunch": "Pilih instans untuk diluncurkan"
     },
     "api": {
       "baseUrl": "URL Dasar",
@@ -6028,7 +5889,10 @@
         "progress": "Memulihkan konfigurasi akun ({{attempt}}/{{total}})",
         "partialUnavailable": "Beberapa akun tidak tersedia. Akun lain masih dapat melayani permintaan. Periksa akun yang terhubung ke Key.",
         "unavailable": "Konfigurasi akun perlu dipulihkan. Periksa akun yang terhubung ke Key, lalu coba lagi."
-      }
+      },
+      "defaultBound": "Instans default tertaut",
+      "defaultSwitchHint": "Instans default adalah klien Codex resmi. Dalam mode desktop, “Hanya beralih” menutup aplikasi, sedangkan “Beralih dan mulai” membukanya kembali.",
+      "switchOnlyHint": "Alihkan instans yang dipilih ke layanan API. Jika sedang berjalan, instans akan dihentikan dan tetap tertutup."
     },
     "apiKey": {
       "renameSuccess": "Berhasil diganti nama",
@@ -7210,7 +7074,12 @@
         "officialPreflight": "Pemeriksaan awal resmi gagal; tidak ada permintaan yang dikirim ke layanan resmi.",
         "officialSkipped": "Jalur resmi dilewati untuk permintaan ini; alasan awal penjedaan ditampilkan di bawah.",
         "localPreflight": "Pemeriksaan lokal gagal (tidak dikirim)"
-      }
+      },
+      "clientStream": "Protokol klien",
+      "initialLocalPrepare": "Persiapan awal",
+      "firstUpstreamResponse": "Peristiwa pertama yang dapat diteruskan",
+      "firstText": "Teks pertama",
+      "firstTextHint": "Teks pertama dihitung sejak pemrosesan giliran hingga delta teks tidak kosong pertama yang diteruskan gateway. Panggilan alat, penalaran, dan rendering klien tidak termasuk. Waktu peristiwa mencakup buffering proxy dan handshake. Titik awalnya berbeda sehingga durasi tidak dijumlahkan."
     },
     "experimentalModels": {
       "defaultReasoning": "Tingkat bawaan",
@@ -11062,7 +10931,8 @@
       "sync": "Sinkronkan",
       "warningsTitle": "Peringatan",
       "resetFilters": "Atur ulang filter",
-      "noMatchingTitle": "Tidak ada hasil"
+      "noMatchingTitle": "Tidak ada hasil",
+      "scope": "Kelola klien Codex resmi dan instans tambahan"
     },
     "mcp": {
       "addServer": "Tambah server",
@@ -11091,7 +10961,8 @@
       "syncTargets": "Target sinkronisasi",
       "serversTab": "Server",
       "configSectionTitle": "Konfigurasi koneksi",
-      "builtinUnavailableHint": "Pasang Cockpit CLI dahulu untuk mengaktifkan MCP bawaan."
+      "builtinUnavailableHint": "Pasang Cockpit CLI dahulu untuk mengaktifkan MCP bawaan.",
+      "unsupportedSse": "Codex tidak mendukung SSE. Gunakan STDIO atau HTTP."
     },
     "skills": {
       "detailFilesLabel": "Berkas",

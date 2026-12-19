@@ -90,6 +90,8 @@ fn switched_chatgpt_plan_collection_intent(
     if !next.account_ids.contains(&source.id) {
         next.account_ids.push(source.id.clone());
     }
+    next.manual_paused_account_ids
+        .retain(|id| id != &source.id && Some(id.as_str()) != projection_id);
     next.paused_account_ids
         .retain(|id| id != &source.id && Some(id.as_str()) != projection_id);
     if paused {
@@ -195,6 +197,8 @@ fn legacy_switched_chatgpt_plan_collection_intent(
         next.official_account_source_ids
             .insert(projection_id.into(), source.id.clone());
     }
+    next.manual_paused_account_ids
+        .retain(|id| id != &source.id && Some(id.as_str()) != projection_id);
     next.paused_account_ids
         .retain(|id| id != &source.id && Some(id.as_str()) != projection_id);
     if paused {

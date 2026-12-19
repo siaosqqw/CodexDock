@@ -113,168 +113,6 @@
     "switchedTerminalFailed": "Le compte a été changé, mais le terminal ne s’est pas ouvert. {{error}}",
     "quickSwitchSetting": "S’applique au changement rapide dans Antigravity IDE. La boîte de dialogue du compte permet de choisir à chaque fois."
   },
-  "pelican": {
-    "caseKinds": {
-      "mathExact": "Maths · probabilité exacte",
-      "codeTrace": "Code · cas limites",
-      "contextLedger": "Texte long · registre",
-      "multiStep": "Raisonnement · dépendances",
-      "simpleIce": "Bon sens · fonte des glaçons",
-      "simpleBalls": "Bon sens · chronologie du mouvement",
-      "simpleLiars": "Logique · menteurs",
-      "simpleFruits": "Raisonnement · conservation",
-      "json": "Sortie JSON",
-      "bullets": "Nombre de puces",
-      "placeholders": "Champs réservés",
-      "noComma": "Sans virgules",
-      "zebra2": "Zèbre · 2 personnes",
-      "zebra5": "Zèbre · 5 personnes",
-      "triangle": "Découpe du triangle",
-      "square": "Découpe du carré"
-    },
-    "gradeRules": {
-      "jsonFields": "Réponses JSON exactes",
-      "json": "JSON valide",
-      "noComma": "Sans virgule ASCII",
-      "bullets": "Exactement {{count}} puces",
-      "placeholders": "Au moins {{count}} champs réservés",
-      "choice": "Option finale",
-      "boldInteger": "Entier final en gras",
-      "solution": "Réponses individuelles"
-    },
-    "grading": {
-      "formatPassed": "Format conforme",
-      "formatFailed": "Format non conforme",
-      "answerPassed": "Réponse correcte",
-      "answerPartial": "Réponse partielle",
-      "answerFailed": "Réponse incorrecte",
-      "answerUnavailable": "Réponse non évaluée",
-      "formatOnly": "Seul le format est vérifié ; le contenu reste à évaluer manuellement.",
-      "answerScope": "Seules les réponses finales sont comparées, sans vérifier le raisonnement. Les exercices de code comparent les résultats sans exécuter le code généré.",
-      "checkPassed": "Conforme",
-      "checkFailed": "Non conforme",
-      "passed": "Réussi",
-      "failed": "Échoué",
-      "partial": "Partiel",
-      "invalid": "Format invalide",
-      "tooLong": "Réponse trop longue ; non notée",
-      "waiting": "En attente de la réponse complète",
-      "manual": "Évaluation manuelle",
-      "expected": "Attendu : {{value}}",
-      "actual": "Obtenu : {{value}}"
-    },
-    "originalCase": "Exercice original fixe",
-    "legacyCase": "Ancien exercice",
-    "license": "Licences et crédits",
-    "caseNumber": "Épreuve {{number}}",
-    "scoringHint": "Le format et les réponses sont évalués séparément. Un format conforme ne garantit pas un contenu correct. Les exercices objectifs fixes sont comparés aux réponses de référence ; il ne s’agit pas de scores officiels. Comparez manuellement les animations, les solutions des bonbons et les exercices personnalisés.",
-    "candyReference": "21 bonbons : prendre 12 étoiles puis 9 ronds. Les étoiles contiennent forcément pomme et pêche ; les ronds, pomme ou pêche. 20 ne suffisent pas à garantir le résultat. On choisit la forme, pas le parfum.",
-    "reference": "Solution de référence",
-    "benchmarks": {
-      "animation": "Animation pélican",
-      "candy": "Logique des bonbons",
-      "custom": "Personnalisé"
-    },
-    "benchmark": "Épreuve",
-    "results": "Résultats du test",
-    "usageTokens": "{{tokens}} jetons",
-    "quotaUsed": "5h utilisées {{percent}}%",
-    "quotaLeft": "5h restantes {{percent}}%",
-    "openBrowser": "Ouvrir dans le navigateur",
-    "error": {
-      "stateUnavailable": "État de la tâche indisponible. Réessayez.",
-      "accountsRequired": "Sélectionnez au moins un compte.",
-      "invalidAccount": "Identifiant de compte invalide.",
-      "invalidRequest": "Paramètres de test invalides.",
-      "invalidConcurrency": "Tâches parallèles · 1–200",
-      "invalidRetention": "La conservation doit être comprise entre 1 et 3650 jours.",
-      "alreadyRunning": "Fermez d’abord le test actif.",
-      "artifactMissing": "Résultat généré introuvable.",
-      "cancelTimeout": "Le délai d’arrêt a expiré. Réessayez.",
-      "stillRunning": "Le test est toujours en cours.",
-      "workerFailed": "La tâche de test a été interrompue de manière inattendue.",
-      "storageTimeout": "Le délai de sauvegarde ou de lecture a expiré. Réessayez.",
-      "accountUnavailable": "Compte indisponible.",
-      "storage": "Impossible de lire ou d’enregistrer l’historique des tests.",
-      "unsafePath": "Chemin du résultat non sécurisé.",
-      "historyMissing": "Test introuvable dans l’historique.",
-      "invalidId": "Identifiant de l’enregistrement invalide.",
-      "providerUnavailable": "Le fournisseur ou la clé API enregistrée est indisponible.",
-      "providerChanged": "L’adresse ou le protocole a changé. Lancez un nouveau test."
-    },
-    "title": "Test de compte",
-    "description": "Comparer les comptes en parallèle sur la même consigne. Une seule question ne prouve pas une baisse de capacité.",
-    "model": "Modèle",
-    "effort": "Réflexion",
-    "concurrency": "Tâches parallèles",
-    "prompt": "Consigne",
-    "pinPrompt": "Épingler la question personnalisée",
-    "replacePinnedPrompt": "Remplacer la question épinglée",
-    "unpinPrompt": "Désépingler la question",
-    "savePromptFailed": "Impossible d’enregistrer la question personnalisée. Réessayez.",
-    "accounts": "Comptes testés",
-    "accountHelp": "Les tests envoient des consignes et consomment le quota de chaque compte. Les comptes à clé API ou avec uniquement une session web sont exclus.",
-    "emptyAccounts": "Aucun compte éligible",
-    "start": "Lancer le test",
-    "history": "Historique",
-    "current": "Test en cours",
-    "minimize": "Réduire",
-    "stop": "Arrêter",
-    "close": "Fermer la tâche",
-    "confirmStop": "Arrêter ce test ?",
-    "confirmClose": "Fermer ce test ?",
-    "stopHelp": "Les tâches en attente seront annulées et les requêtes en cours interrompues. Les résultats générés seront conservés.",
-    "closeHelp": "Les tâches en cours seront arrêtées et l’entrée active supprimée. L’historique et les résultats seront conservés.",
-    "queued": "En attente",
-    "running": "Génération",
-    "completed": "Terminé",
-    "failed": "Échec",
-    "cancelled": "Arrêté",
-    "interrupted": "Interrompu",
-    "cancelling": "Arrêt en cours",
-    "progress": "Traités : {{done}} / {{total}}",
-    "preview": "Aperçu",
-    "rawReply": "Réponse brute",
-    "htmlSource": "Source HTML",
-    "noHtml": "Aucun contenu à afficher",
-    "export": "Exporter HTML",
-    "previewHelp": "Les aperçus s’exécutent dans des fenêtres séparées avec un accès réseau limité et sans interface de communication avec l’hôte. Les dépendances externes peuvent ne pas s’afficher. L’ouverture d’un troisième résultat remplace automatiquement la plus ancienne fenêtre d’aperçu.",
-    "newTest": "Nouveau test",
-    "loadMore": "Voir plus",
-    "historyEmpty": "Aucun historique de test",
-    "confirmDelete": "Supprimer ce test de l’historique ?",
-    "deleteHelp": "Ce test et ses résultats seront supprimés définitivement. Cette action est irréversible.",
-    "group": "Changer de groupe",
-    "groupHelp": "Un compte appartient à un seul groupe. Le déplacer le retire du groupe précédent.",
-    "tag": "Ajouter un tag",
-    "tagPlaceholder": "Saisir un tag",
-    "saved": "Enregistré",
-    "missingAccount": "Le compte d’origine n’existe plus ; ses tags et son groupe ne peuvent pas être modifiés.",
-    "required": "Remplissez d’abord ce champ",
-    "selectAccounts": "Sélectionnez au moins un compte",
-    "exportWarning": "Le HTML exporté est la sortie originale du modèle. S’il est ouvert hors de l’application, l’isolation de l’aperçu ne le protège pas.",
-    "deliveryHelp": "Respect du format demandé : HTML autonome pour les animations, texte pour le raisonnement. Sans recherche ni outils externes.",
-    "errorTimeout": "La requête a expiré. Vous pouvez lancer un nouveau test.",
-    "errorStream": "La réponse n’a pas été reçue en entier. Le contenu reçu est conservé.",
-    "errorLimit": "La réponse a dépassé la taille limite ; la réception a été arrêtée.",
-    "errorPreviewLimit": "Fermez d’abord une fenêtre d’aperçu.",
-    "retention": "Nettoyage automatique",
-    "retentionHelp": "Supprimer les enregistrements de test et les fichiers générés après ce nombre de jours. Valeur par défaut : 7 jours.",
-    "days": "jours",
-    "clearAll": "Tout nettoyer",
-    "confirmClearAll": "Effacer tous les tests de compte ?",
-    "clearAllHelp": "Tout l’historique des tests et les fichiers générés seront définitivement supprimés. Cette action est irréversible.",
-    "search": "Rechercher un compte",
-    "viewError": "Voir l’erreur",
-    "providers": "Fournisseurs",
-    "providerDescription": "Comparer les comptes en parallèle sur la même consigne. Une seule question ne prouve pas une baisse de capacité.",
-    "providerHelp": "Choisissez un fournisseur, une clé enregistrée et un modèle. Les requêtes passent par une passerelle temporaire isolée ; les identifiants sont relus à chaque nouvel essai.",
-    "providerRequired": "Sélectionnez un fournisseur, une clé API et un modèle valides.",
-    "providerModelMismatch": "Modèle différent : demandé {{requested}}, reçu {{responded}}.",
-    "providerSearch": "Rechercher un fournisseur ou une clé",
-    "providerEmpty": "Aucun fournisseur correspondant",
-    "providerClear": "Effacer la sélection"
-  },
   "proxyManagement": {
     "subtitle": "Gérez les proxys partagés, la route par défaut et les liaisons de comptes.",
     "defaultProxy": "Proxy par défaut",
@@ -291,6 +129,7 @@
     "inheritsPlatformHint": "Utilise le proxy de la plateforme s’il est activé, sinon les réglages de proxy par défaut."
   },
   "common": {
+    "weeklyResetSoonFirst": "Prochaine réinitialisation hebdo",
     "remainingQuota": "Quota restant",
     "secondUnit": "s",
     "diagnosticOriginal": "Erreur d’origine",
@@ -1373,7 +1212,9 @@
         "restartRollbackFailed": "La nouvelle route n'a pas pu démarrer et la configuration d'origine n'a pas pu être redémarrée : ",
         "restartRolledBack": "La nouvelle route n'a pas pu démarrer. La configuration d'origine a été restaurée et Codex a redémarré : {{error}}"
       },
-      "copyTimeout": "Délai maximal de copie"
+      "copyTimeout": "Délai maximal de copie",
+      "wslCommand": "Commande WSL",
+      "wslCommandHint": "Copier la commande pour exécuter Codex via WSL."
     },
     "quota": {
       "unbound": "Compte non lié",
@@ -1512,7 +1353,8 @@
       "command": "Commande de lancement",
       "hint": "Copiez la commande et exécutez-la manuellement, ou lancez-la directement dans le terminal.",
       "runInTerminal": "Exécuter dans le terminal"
-    }
+    },
+    "codexDefaultName": "Par défaut (Codex officiel)"
   },
   "settings": {
     "storageOverview": {
@@ -3185,6 +3027,20 @@
       "profileOutdated": "Ce profil est obsolète. Supprimez-le puis relancez Codex pour en créer un nouveau.",
       "managedKeyRotation": "Codex gère la clé de cette connexion. Elle ne peut pas être renouvelée séparément."
     },
+    "activeSwitch": {
+      "deferFailed": "Impossible de suspendre le changement. Le compte à rebours continue. Réessayez.",
+      "enable": "Autoriser le changement automatique de compte pendant les tâches",
+      "hint": "Après le redémarrage de l’instance de bureau par défaut, seules les tâches interrompues par ce changement reprennent. La consigne de reprise de session est utilisée si elle est activée, sinon la consigne par défaut s’applique.",
+      "needsRestart": "Activez d’abord le lancement de Codex lors du changement de compte. Sinon, CodexDock attend la fin des tâches.",
+      "prompt": "Vérifiez l’avancement, puis poursuivez la tâche interrompue par le changement de compte. Ne répétez pas les actions déjà terminées.",
+      "countdown": "Seuil de quota atteint. Codex redémarrera dans {{seconds}} s et reprendra les tâches interrompues.",
+      "wait": "Attendre la fin des tâches",
+      "results": "Résultats de la restauration des sessions",
+      "native": "Codex a repris la tâche ou elle est toujours en cours",
+      "started": "CodexDock a démarré un nouveau tour",
+      "skipped": "Ignorée, aucune reprise nécessaire",
+      "pending": "En attente de confirmation"
+    },
     "desktopResume": {
       "cancel": "Annuler la reprise",
       "cancelled": "Le client a démarré. La reprise de la session a été annulée.",
@@ -3478,6 +3334,8 @@
         "weekly": "Hebdomadaire"
       },
       "sessionResume": {
+        "allRunning": "Toutes les sessions en cours avant l’arrêt",
+        "allRunningHint": "Sur ordinateur uniquement. Après la reprise automatique par Codex, la consigne ci-dessous est envoyée une fois à chaque session encore interrompue par cet arrêt.",
         "title": "Reprendre une session",
         "enabled": "Envoyer une instruction de reprise au démarrage de cette instance",
         "cliHint": "L’exécution dans le terminal envoie l’instruction configurée. L’aperçu, la copie et les commandes personnalisées fonctionnent comme d’habitude. Si le changement est configuré pour lancer cette instance, l’instruction est envoyée en arrière-plan.",
@@ -3489,7 +3347,8 @@
         "threadId": "ID de session",
         "prompt": "Instruction de reprise",
         "invalidId": "Saisissez un UUID de session valide.",
-        "promptRequired": "Saisissez une instruction de reprise."
+        "promptRequired": "Saisissez une instruction de reprise.",
+        "waitSeconds": "Attente de préparation de reprise (secondes)"
       },
       "syncAllRecords": {
         "action": "Synchroniser les enregistrements de toutes les instances",
@@ -3584,7 +3443,8 @@
       "forceRefreshRunning": "Renouvellement du Token…",
       "forceRefreshSuccess": "Token renouvelé avec succès",
       "forceRefreshRetry": "Revérifier",
-      "advancedMaintenanceTitle": "Maintenance et diagnostic"
+      "advancedMaintenanceTitle": "Maintenance et diagnostic",
+      "switchOnly": "Basculer uniquement"
     },
     "switch": "Basculer",
     "switched": "Basculé vers {{email}}",
@@ -4133,7 +3993,8 @@
         "affinityChanged": "La préférence a changé ou expiré. Actualisez la page.",
         "invalidRequestId": "Identifiant de requête invalide.",
         "settingsChanged": "Les paramètres ont été modifiés ailleurs. Réessayez."
-      }
+      },
+      "selectInstanceLaunch": "Sélectionner une instance à lancer"
     },
     "local": {
       "desc": "Importer le compte connecté depuis ~/.codex/auth.json",
@@ -5981,7 +5842,10 @@
         "progress": "Restauration de la configuration des comptes ({{attempt}}/{{total}})",
         "partialUnavailable": "Certains comptes sont indisponibles. Les autres peuvent encore traiter les requêtes. Vérifiez les comptes associés aux Key.",
         "unavailable": "La configuration des comptes doit être rétablie. Vérifiez les comptes associés aux Key, puis réessayez."
-      }
+      },
+      "defaultBound": "Instance par défaut liée",
+      "defaultSwitchHint": "L’instance par défaut est le client Codex officiel. En mode bureau, « Basculer uniquement » ferme l’application, tandis que « Basculer et démarrer » la rouvre.",
+      "switchOnlyHint": "Basculer l’instance sélectionnée vers le service API. Si elle fonctionne, elle s’arrête et reste fermée."
     },
     "apiKey": {
       "renameSuccess": "Renommé",
@@ -7163,7 +7027,12 @@
         "officialPreflight": "La vérification préalable officielle a échoué ; aucune requête n’a été envoyée au service officiel.",
         "officialSkipped": "La voie officielle a été ignorée pour cette requête ; le motif initial de suspension figure ci-dessous.",
         "localPreflight": "Vérification locale échouée (non envoyé)"
-      }
+      },
+      "clientStream": "Protocole client",
+      "initialLocalPrepare": "Préparation initiale",
+      "firstUpstreamResponse": "Premier événement transférable",
+      "firstText": "Premier texte",
+      "firstTextHint": "Le premier texte couvre le traitement du tour jusqu’au premier delta de texte non vide transmis par la passerelle. Les appels d’outils, le raisonnement et le rendu client sont exclus. Le temps des événements inclut la mise en mémoire du proxy et de la poignée de main. Les points de départ diffèrent et les durées ne sont pas additives."
     },
     "experimentalModels": {
       "defaultReasoning": "Niveau par défaut",
@@ -11062,7 +10931,8 @@
       "sync": "Synchroniser",
       "warningsTitle": "Avertissements",
       "resetFilters": "Réinitialiser",
-      "noMatchingTitle": "Aucun résultat"
+      "noMatchingTitle": "Aucun résultat",
+      "scope": "Gérer le client Codex officiel et les instances supplémentaires"
     },
     "mcp": {
       "addServer": "Ajouter un serveur",
@@ -11091,7 +10961,8 @@
       "syncTargets": "Cibles de synchronisation",
       "serversTab": "Serveurs",
       "configSectionTitle": "Configuration de connexion",
-      "builtinUnavailableHint": "Installez d’abord Cockpit CLI pour activer le MCP intégré."
+      "builtinUnavailableHint": "Installez d’abord Cockpit CLI pour activer le MCP intégré.",
+      "unsupportedSse": "Codex ne prend pas en charge SSE. Utilisez STDIO ou HTTP."
     },
     "skills": {
       "detailFilesLabel": "Fichiers",

@@ -68,7 +68,7 @@ struct Sample {
     weekly_remaining: Option<i32>,
 }
 
-fn account_identity(account: &CodexAccount) -> String {
+pub(crate) fn account_identity(account: &CodexAccount) -> String {
     let mut hash = Sha256::new();
     hash.update(account.created_at.to_le_bytes());
     for value in [
@@ -356,21 +356,50 @@ fn read_history(
     conn: &Connection,
     account_id: &str,
     identity: &str,
+    merged: &[(String, String)],
     from: i64,
     to: i64,
     interval: i64,
 ) -> rusqlite::Result<QuotaHistory> {
-    let mut query = conn.prepare(
-        "SELECT observed_at, short_remaining, weekly_remaining
-         FROM quota_samples WHERE account_id=?1 AND identity=?2
-           AND observed_at>=?3 AND observed_at<?4 ORDER BY observed_at",
-    )?;
-    let mut rows = query.query(params![account_id, identity, from, to])?;
+    let mut query;
+    let mut rows = if merged.is_empty() {
+        query = conn.prepare(
+            "SELECT observed_at, short_remaining, weekly_remaining
+             FROM quota_samples WHERE account_id=?1 AND identity=?2
+               AND observed_at>=?3 AND observed_at<?4 ORDER BY observed_at",
+        )?;
+        query.query(params![account_id, identity, from, to])?
+    } else {
+        // Keep each historical ID paired with its original identity. A reused ID
+        // must not expose another workspace's readings. The retained card wins ties.
+        query = conn.prepare(
+            "WITH sources(id, fingerprint, priority) AS (
+                 SELECT ?1, ?2, -1
+                 UNION ALL
+                 SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), key
+                 FROM json_each(?5)
+             )
+             SELECT q.observed_at, q.short_remaining, q.weekly_remaining
+             FROM sources AS s CROSS JOIN quota_samples AS q
+             WHERE q.account_id=s.id AND q.identity=s.fingerprint
+               AND q.observed_at>=?3 AND q.observed_at<?4
+             ORDER BY q.observed_at, s.priority",
+        )?;
+        let sources = serde_json::to_string(merged)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        query.query(params![account_id, identity, from, to, sources])?
+    };
     let mut points: Vec<QuotaHistoryPoint> = Vec::new();
     let mut short = QuotaConsumption::default();
     let mut weekly = QuotaConsumption::default();
     while let Some(row) = rows.next()? {
         let observed_at: i64 = row.get(0)?;
+        if points
+            .last()
+            .is_some_and(|point| point.observed_at == observed_at)
+        {
+            continue;
+        }
         let point = QuotaHistoryPoint {
             observed_at,
             bucket_start: from + (observed_at - from) / interval * interval,
@@ -434,6 +463,7 @@ pub(crate) async fn get_codex_quota_history(
             &conn,
             &account_id,
             &account_identity(&account),
+            &codex_account::merged_history_sources(&account)?,
             from,
             to,
             interval_minutes * MINUTE,
@@ -442,4 +472,51 @@ pub(crate) async fn get_codex_quota_history(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desk_duplicate_history_joins_original_identities_before_bucketing() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO quota_samples VALUES
+                ('old','old-user',0,1,95,99),
+                ('old','old-user',1,60001,10,10),
+                ('kept','live-user',1,60001,90,98),
+                ('old','other-user',2,120001,1,1),
+                ('kept','old-user',2,120002,2,2),
+                ('old','old-user',3,180001,82,96),
+                ('kept','live-user',4,240000,75,90);",
+        )
+        .unwrap();
+        let sources = vec![("old".to_owned(), "old-user".to_owned())];
+        let history = read_history(
+            &conn,
+            "kept",
+            "live-user",
+            &sources,
+            0,
+            4 * MINUTE,
+            2 * MINUTE,
+        )
+        .unwrap();
+        assert_eq!(history.points.len(), 2);
+        assert_eq!(history.points[0].observed_at, 60001);
+        assert_eq!(history.points[0].short_remaining, Some(90));
+        assert_eq!(history.points[1].observed_at, 180001);
+        assert_eq!(history.short_consumed, Some(13));
+        assert_eq!(history.weekly_consumed, Some(3));
+
+        // Undo only removes the link. Both original histories stay intact.
+        let kept = read_history(&conn, "kept", "live-user", &[], 0, 4 * MINUTE, MINUTE).unwrap();
+        assert_eq!(kept.points.len(), 1);
+        assert_eq!(kept.short_consumed, None);
+        let old = read_history(&conn, "old", "old-user", &[], 0, 4 * MINUTE, MINUTE).unwrap();
+        assert_eq!(old.points.len(), 3);
+        assert_eq!(old.points[1].short_remaining, Some(10));
+    }
 }

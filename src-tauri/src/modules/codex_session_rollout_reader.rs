@@ -130,7 +130,47 @@ pub(super) fn same_storage_path(left: &Path, right: &Path) -> bool {
             path.to_path_buf()
         }
     };
-    plain(left) == plain(right)
+    let (left, right) = (plain(left), plain(right));
+    #[cfg(windows)]
+    {
+        left == right || same_windows_rollout_path(&left, &right)
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
+}
+
+// Profile copy can store a canonical (verbatim) path in SQLite while discovery
+// starts from an ordinary path. Compare spellings only, never resolve links or
+// fold the case of filenames: two physical segments may share one thread ID.
+#[cfg(windows)]
+fn same_windows_rollout_path(left: &Path, right: &Path) -> bool {
+    use std::path::{Component, Prefix};
+
+    if !left.is_absolute() || !right.is_absolute() {
+        return false;
+    }
+    let (mut a, mut b) = (left.components(), right.components());
+    let (Some(Component::Prefix(p)), Some(Component::Prefix(q))) = (a.next(), b.next()) else {
+        return false;
+    };
+    let same_root = match (p.kind(), q.kind()) {
+        (Prefix::Disk(x), Prefix::VerbatimDisk(y)) | (Prefix::VerbatimDisk(x), Prefix::Disk(y)) => {
+            x.eq_ignore_ascii_case(&y)
+        }
+        (Prefix::UNC(s, h), Prefix::VerbatimUNC(t, k))
+        | (Prefix::VerbatimUNC(s, h), Prefix::UNC(t, k)) => s == t && h == k,
+        _ => false,
+    };
+    // A trailing dot/space can name a different entry in the verbatim namespace.
+    same_root
+        && a.clone().all(|component| match component {
+            Component::RootDir => true,
+            Component::Normal(name) => !matches!(name.as_encoded_bytes().last(), Some(b'.' | b' ')),
+            _ => false,
+        })
+        && a.eq(b)
 }
 
 pub(crate) fn materialize_bounded(source: &Path, target: &Path) -> io::Result<()> {

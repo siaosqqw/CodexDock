@@ -4,8 +4,8 @@
 pub(crate) type CodexProxyProcessSnapshot = (u32, Option<String>, Vec<std::ffi::OsString>);
 
 /// Match an already collected process context without probing the PID again.
-/// In particular, `None` is the official default desktop context, not the path
-/// of a managed profile that happens to be called "default".
+/// A missing target selects the official desktop. Unix collectors materialize
+/// its default home before publishing the snapshot.
 pub(crate) fn codex_proxy_profile_matches(profile: Option<&str>, target: Option<&str>) -> bool {
     #[cfg(target_os = "windows")]
     {
@@ -21,9 +21,10 @@ pub(crate) fn codex_proxy_profile_matches(profile: Option<&str>, target: Option<
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let target = target.and_then(normalize_non_empty_path_for_compare);
+        let default = crate::modules::codex_account::get_codex_home();
+        let target = target.or_else(|| default.to_str()).and_then(normalize_non_empty_path_for_compare);
         let profile = profile.and_then(normalize_non_empty_path_for_compare);
-        profile == target
+        profile.is_some() && profile == target
     }
 }
 
@@ -81,13 +82,14 @@ pub(crate) fn collect_codex_proxy_process_snapshot(
 fn parse_codex_proxy_macos_snapshot_line(line: &str) -> Option<CodexProxyProcessSnapshot> {
     let (pid, command) = line.trim().split_once(char::is_whitespace)?;
     let pid = pid.parse::<u32>().ok()?;
-    let command = command.trim_start();
+    let (profile, args) = parse_desk_macos_process(command.trim_start())?;
+    Some((pid, Some(profile), args))
+}
+
+#[cfg(target_os = "macos")]
+fn parse_desk_macos_process(command: &str) -> Option<(String, Vec<std::ffi::OsString>)> {
     let executable = extract_macos_exe_from_cmdline(command)?;
-    let lower_executable = executable.to_ascii_lowercase();
-    if executable.contains(" --")
-        || !(lower_executable.ends_with("/chatgpt.app/contents/macos/chatgpt")
-            || lower_executable.ends_with("/codex.app/contents/macos/codex"))
-    {
+    if !is_codex_macos_main_process_command_line(&executable.to_ascii_lowercase()) {
         return None;
     }
     let tail = command.strip_prefix(&executable)?;
@@ -97,14 +99,39 @@ fn parse_codex_proxy_macos_snapshot_line(line: &str) -> Option<CodexProxyProcess
         .position(|token| is_env_token(token))
         .unwrap_or(tokens.len());
     let (args, env) = tokens.split_at(env_start);
-    if is_helper_command_line(&args.join(" ").to_ascii_lowercase()) {
+    // Check helper switches only. A folder such as "audio" or "sandbox"
+    // in --user-data-dir is a valid profile location.
+    if args.iter().any(|arg| {
+        arg == "--type" || arg.starts_with("--type=") || arg.starts_with("--crashpad-handler")
+    }) {
         return None;
     }
-    let profile = extract_env_value_from_tokens(env, "CODEX_HOME");
+    // macOS may hide variables set via open --env from ps. Verify the entire
+    // Electron path, not only its hash, before associating a managed home.
+    let home = extract_env_value_from_tokens(env, "CODEX_HOME");
+    let env_dir = extract_env_value_from_tokens(env, "CODEX_ELECTRON_USER_DATA_PATH");
+    // ps can place environment entries before the Electron switches.
+    let arg_dir = if tokens.iter().any(|arg| arg == "--user-data-dir") {
+        Some(extract_user_data_dir_from_command_line(tail)?)
+    } else if tokens.iter().any(|arg| arg.starts_with("--user-data-dir=")) {
+        Some(extract_env_value_from_tokens(&tokens, "--user-data-dir")?)
+    } else {
+        None
+    };
+    if let (Some(arg), Some(env)) = (&arg_dir, &env_dir) {
+        if normalize_path_for_compare(arg) != normalize_path_for_compare(env) {
+            return None;
+        }
+    }
+    let profile = match (arg_dir.or(env_dir), home) {
+        (None, home) => codex_native_process_home(home.as_deref())?,
+        (Some(dir), Some(home)) => desk_owns_codex_process(&home, &dir).then_some(home)?,
+        (Some(dir), None) => desk_home_for_app_dir(&dir)?,
+    };
     let args = std::iter::once(std::ffi::OsString::from(executable))
         .chain(args.iter().map(std::ffi::OsString::from))
         .collect();
-    Some((pid, profile, args))
+    Some((profile, args))
 }
 
 #[cfg(not(target_os = "macos"))]

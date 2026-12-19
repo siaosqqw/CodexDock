@@ -13,7 +13,7 @@ struct NativeMenuStrings: Codable {
     let switch_to_viewed: String
     let refresh: String
     let open_cockpit_tools: String
-    let open_details: String
+    let api_service: String
     let view_all_accounts: String
     let settings: String
     let quit: String

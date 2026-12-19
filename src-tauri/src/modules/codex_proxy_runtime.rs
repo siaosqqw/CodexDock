@@ -903,8 +903,6 @@ async fn save_binding_with_policy(account_id: String, input: Option<String>, dis
         };
         super::codex_proxy_dotenv::apply_removed_binding(account.id.clone(), proxy, token_guard).await?;
     }
-    // Queue only: projection may acquire this account's token lock again.
-    super::t3code_provider_bindings::schedule_codex_proxy_sync();
     Ok(account)
 }
 
@@ -932,7 +930,6 @@ pub async fn clear_binding_if_source(
         drop(old);
     }
     notify_local_access_gateway_after_proxy_change();
-    super::t3code_provider_bindings::schedule_codex_proxy_sync();
     Ok(Some(account))
 }
 
@@ -1040,6 +1037,5 @@ pub fn spawn_reload_after_unified_change() {
     tauri::async_runtime::spawn(async move {
         invalidate_changed_bindings().await;
         notify_local_access_gateway_after_proxy_change();
-        super::t3code_provider_bindings::schedule_codex_proxy_sync();
     });
 }

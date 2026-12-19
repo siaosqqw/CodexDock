@@ -113,168 +113,6 @@
     "switchedTerminalFailed": "Account switched, but the terminal could not open. {{error}}",
     "quickSwitchSetting": "Applies to Antigravity IDE quick switching. The account dialog lets you choose each time."
   },
-  "pelican": {
-    "caseKinds": {
-      "mathExact": "Math · exact probability",
-      "codeTrace": "Code · edge-case tracing",
-      "contextLedger": "Long context · event ledger",
-      "multiStep": "Reasoning · dependencies",
-      "simpleIce": "Common sense · melting ice",
-      "simpleBalls": "Common sense · motion timing",
-      "simpleLiars": "Logic · liars",
-      "simpleFruits": "Reasoning · quantity conservation",
-      "json": "JSON output",
-      "bullets": "Bullet count",
-      "placeholders": "Placeholders",
-      "noComma": "No commas",
-      "zebra2": "Zebra · 2 people",
-      "zebra5": "Zebra · 5 people",
-      "triangle": "Triangle cuts",
-      "square": "Square cuts"
-    },
-    "gradeRules": {
-      "jsonFields": "Exact JSON answers",
-      "json": "Valid JSON",
-      "noComma": "No ASCII commas",
-      "bullets": "Exactly {{count}} bullets",
-      "placeholders": "At least {{count}} placeholders",
-      "choice": "Final option",
-      "boldInteger": "Final bold integer",
-      "solution": "Individual answers"
-    },
-    "grading": {
-      "formatPassed": "Format valid",
-      "formatFailed": "Format invalid",
-      "answerPassed": "Answer correct",
-      "answerPartial": "Answer partly correct",
-      "answerFailed": "Answer incorrect",
-      "answerUnavailable": "Answer ungraded",
-      "formatOnly": "Format only; review the content manually.",
-      "answerScope": "Only final answers are checked, not the reasoning. Code cases check execution results without running generated code.",
-      "checkPassed": "Met",
-      "checkFailed": "Not met",
-      "passed": "Pass",
-      "failed": "Fail",
-      "partial": "Partial",
-      "invalid": "Invalid format",
-      "tooLong": "Reply too long; ungraded",
-      "waiting": "Waiting for full reply",
-      "manual": "Manual review",
-      "expected": "Expected: {{value}}",
-      "actual": "Actual: {{value}}"
-    },
-    "originalCase": "Original fixed case",
-    "legacyCase": "Legacy case",
-    "license": "Licenses & credits",
-    "caseNumber": "Case {{number}}",
-    "scoringHint": "Format and answers are graded separately; valid formatting does not imply correct content. Fixed objective cases are checked against reference answers, not official leaderboard scores. Compare animations, candy explanations and custom prompts manually.",
-    "candyReference": "21 candies: take 12 stars, then 9 circles. The stars must include apple and peach; the circles must include apple or peach. 20 cannot guarantee success. Shapes can be chosen, flavors cannot.",
-    "reference": "Reference solution",
-    "benchmarks": {
-      "animation": "Pelican animation",
-      "candy": "Candy reasoning",
-      "custom": "Custom"
-    },
-    "benchmark": "Test case",
-    "results": "Test results",
-    "usageTokens": "{{tokens}} tok",
-    "quotaUsed": "5h used {{percent}}%",
-    "quotaLeft": "5h left {{percent}}%",
-    "openBrowser": "Open in browser",
-    "error": {
-      "stateUnavailable": "Task state unavailable. Try again.",
-      "accountsRequired": "Select at least one account.",
-      "invalidAccount": "Invalid account identifier.",
-      "invalidRequest": "Invalid test parameters.",
-      "invalidConcurrency": "Concurrency · 1–200",
-      "invalidRetention": "Retention must be between 1 and 3650 days.",
-      "alreadyRunning": "Close the active test first.",
-      "artifactMissing": "Generated result not found.",
-      "cancelTimeout": "Stopping timed out. Try again.",
-      "stillRunning": "The test is still running.",
-      "workerFailed": "Test job interrupted unexpectedly.",
-      "storageTimeout": "Storage timed out. Try again.",
-      "accountUnavailable": "Account unavailable.",
-      "storage": "Cannot read or save test history.",
-      "unsafePath": "Unsafe result path.",
-      "historyMissing": "Test record not found.",
-      "invalidId": "Invalid record identifier.",
-      "providerUnavailable": "The provider or saved API key is unavailable.",
-      "providerChanged": "The provider endpoint or protocol has changed. Start a new test."
-    },
-    "title": "Account tests",
-    "description": "Compare accounts on the same prompt in parallel. One question cannot establish account degradation.",
-    "model": "AI model",
-    "effort": "Reasoning",
-    "concurrency": "Concurrency",
-    "prompt": "Prompt",
-    "pinPrompt": "Pin custom question",
-    "replacePinnedPrompt": "Replace pinned question",
-    "unpinPrompt": "Unpin question",
-    "savePromptFailed": "Could not save the custom question. Try again.",
-    "accounts": "Test accounts",
-    "accountHelp": "Tests send prompts and consume each account’s quota. API key and web-session-only accounts are excluded.",
-    "emptyAccounts": "No eligible accounts",
-    "start": "Start test",
-    "history": "Test history",
-    "current": "Current test",
-    "minimize": "Minimize",
-    "stop": "Stop",
-    "close": "Close task",
-    "confirmStop": "Stop this test?",
-    "confirmClose": "Close this test?",
-    "stopHelp": "Cancel queued jobs and interrupt running requests. Generated results are kept.",
-    "closeHelp": "Stop running jobs and remove the active entry. History and results are kept.",
-    "queued": "Queued",
-    "running": "Generating",
-    "completed": "Completed",
-    "failed": "Failed",
-    "cancelled": "Stopped",
-    "interrupted": "Interrupted",
-    "cancelling": "Stopping",
-    "progress": "Processed {{done}} / {{total}}",
-    "preview": "Preview",
-    "rawReply": "Raw reply",
-    "htmlSource": "HTML source",
-    "noHtml": "No content to display",
-    "export": "Export HTML",
-    "previewHelp": "Previews run in separate windows with restricted networking and no host bridge. External dependencies may not display. Opening a third result automatically replaces the oldest preview window.",
-    "newTest": "New test",
-    "loadMore": "Load more",
-    "historyEmpty": "No test history",
-    "confirmDelete": "Delete this test record?",
-    "deleteHelp": "Permanently delete this test record and its generated results. This cannot be undone.",
-    "group": "Move to group",
-    "groupHelp": "An account belongs to one group. Moving it removes its previous group membership.",
-    "tag": "Add tag",
-    "tagPlaceholder": "Enter a tag",
-    "saved": "Saved",
-    "missingAccount": "The original account no longer exists; tags and groups cannot be changed.",
-    "required": "Complete this field first",
-    "selectAccounts": "Select at least one account",
-    "exportWarning": "Exported HTML is the original model output. Opening it outside the app is not protected by preview isolation.",
-    "deliveryHelp": "Follow the requested format: standalone HTML for animation, text for reasoning. Search and external tools are not provided.",
-    "errorTimeout": "Request timed out. You can start a new test.",
-    "errorStream": "The response did not complete. Received output is kept.",
-    "errorLimit": "Response exceeded the size limit; reception stopped.",
-    "errorPreviewLimit": "Close a preview window first.",
-    "retention": "Automatic cleanup",
-    "retentionHelp": "Delete test records and generated files after this many days. Default: 7 days.",
-    "days": "days",
-    "clearAll": "Clear all",
-    "confirmClearAll": "Clear all account tests?",
-    "clearAllHelp": "All test history and generated files will be permanently deleted. This cannot be undone.",
-    "search": "Search accounts",
-    "viewError": "View error",
-    "providers": "Providers",
-    "providerDescription": "Compare accounts on the same prompt in parallel. One question cannot establish account degradation.",
-    "providerHelp": "Choose a provider, saved key and model. Requests use an isolated temporary gateway; retries reload the saved credentials.",
-    "providerRequired": "Select a valid provider, API key and model.",
-    "providerModelMismatch": "Model mismatch: requested {{requested}}, received {{responded}}.",
-    "providerSearch": "Search providers or key names",
-    "providerEmpty": "No matching providers",
-    "providerClear": "Clear selection"
-  },
   "proxyManagement": {
     "subtitle": "Manage shared proxies, the default route, and account bindings.",
     "defaultProxy": "Default proxy",
@@ -291,6 +129,7 @@
     "inheritsPlatformHint": "Uses the platform proxy when enabled and the default proxy settings otherwise."
   },
   "common": {
+    "weeklyResetSoonFirst": "Soonest weekly reset",
     "remainingQuota": "Remaining quota",
     "secondUnit": "sec",
     "diagnosticOriginal": "Original error",
@@ -1630,7 +1469,9 @@
       "appSpeedDesc": "Writes the selected speed before starting official Codex",
       "autoSyncThreads": "Auto-sync sessions",
       "autoSyncThreadsDesc": "Off keeps instance histories separate. When enabled, stopping an instance syncs missing sessions and matching additions only once all Codex instances have stopped. Existing content is preserved. Sync may copy large session files.",
-      "copyTimeout": "Copy timeout"
+      "copyTimeout": "Copy timeout",
+      "wslCommand": "WSL command",
+      "wslCommandHint": "Copy the command to run Codex through WSL."
     },
     "quota": {
       "unbound": "No bound account",
@@ -1757,7 +1598,8 @@
     "delete": {
       "title": "Delete Instance",
       "message": "Delete instance {{name}}? Its registration will be removed and managed instance folders moved to the trash. Custom and protected folders will be kept."
-    }
+    },
+    "codexDefaultName": "Default (official Codex)"
   },
   "settings": {
     "storageOverview": {
@@ -3430,6 +3272,20 @@
       "profileOutdated": "This profile is out of date. Delete it and start again to create a new profile.",
       "managedKeyRotation": "Codex manages this connection key. It cannot be rotated separately."
     },
+    "activeSwitch": {
+      "deferFailed": "Switching could not be paused. The countdown is still running. Try again.",
+      "enable": "Allow automatic account switching while tasks are running",
+      "hint": "After restart, resume only tasks interrupted by this switch in the default desktop instance. Use the session resume prompt if enabled, otherwise use the default prompt.",
+      "needsRestart": "Enable launching Codex App on account switch first. Otherwise CodexDock waits until the desktop is idle.",
+      "prompt": "Check the progress so far, then continue the task interrupted by the account switch. Avoid repeating completed actions.",
+      "countdown": "Quota threshold reached. Codex will restart in {{seconds}} s and resume interrupted tasks.",
+      "wait": "Wait until tasks finish",
+      "results": "Session recovery results",
+      "native": "Codex resumed this task or it is still running",
+      "started": "CodexDock started a new turn",
+      "skipped": "Skipped — no continuation needed",
+      "pending": "Pending confirmation"
+    },
     "desktopResume": {
       "cancel": "Cancel resume",
       "cancelled": "The client started. Resuming the session was canceled.",
@@ -3723,6 +3579,8 @@
         "weekly": "Weekly"
       },
       "sessionResume": {
+        "allRunning": "All sessions running before shutdown",
+        "allRunningHint": "Desktop instances only. Wait for Codex to resume tasks, then send the prompt below once to each session still interrupted by this shutdown.",
         "title": "Session resume",
         "enabled": "Send a continuation prompt when this instance starts",
         "cliHint": "Run in Terminal sends the configured prompt. Command previews, copying, and custom commands keep their usual behavior. When a switch is set to start this instance, the prompt is sent in the background.",
@@ -3734,7 +3592,8 @@
         "threadId": "Session ID",
         "prompt": "Continuation prompt",
         "invalidId": "Enter a valid session UUID.",
-        "promptRequired": "Enter a continuation prompt."
+        "promptRequired": "Enter a continuation prompt.",
+        "waitSeconds": "Resume preparation wait (seconds)"
       },
       "syncAllRecords": {
         "action": "Sync All Instance Records",
@@ -3829,7 +3688,8 @@
       "forceRefreshRunning": "Refreshing Token…",
       "forceRefreshSuccess": "Token refreshed successfully",
       "forceRefreshRetry": "Retry check",
-      "advancedMaintenanceTitle": "Maintenance & Diagnostics"
+      "advancedMaintenanceTitle": "Maintenance & Diagnostics",
+      "switchOnly": "Switch only"
     },
     "switch": "Switch",
     "switched": "Switched to {{email}}",
@@ -4511,7 +4371,8 @@
         "affinityChanged": "The session preference changed or expired. Refresh to check it.",
         "invalidRequestId": "Invalid request ID.",
         "settingsChanged": "Settings changed in another operation. Please retry."
-      }
+      },
+      "selectInstanceLaunch": "Select an instance to launch"
     },
     "api": {
       "baseUrl": "Base URL",
@@ -6238,7 +6099,10 @@
         "progress": "Recovering account configuration ({{attempt}}/{{total}})",
         "partialUnavailable": "Some accounts are unavailable. Other accounts can still serve requests. Check account and Key bindings.",
         "unavailable": "Account configuration needs recovery. Check account and Key bindings, then retry."
-      }
+      },
+      "defaultBound": "Default instance linked",
+      "defaultSwitchHint": "The default is the official Codex client. In desktop mode, Switch only closes the app, while Switch and start reopens it.",
+      "switchOnlyHint": "Switch the selected instance to the API service. If it is running, it will stop and stay closed."
     },
     "apiKey": {
       "renameSuccess": "Renamed",
@@ -7408,7 +7272,12 @@
         "officialPreflight": "Official preflight failed; no request was sent to the official upstream.",
         "officialSkipped": "Official route skipped for this request; the original pause reason is shown below.",
         "localPreflight": "Local preflight failed (not sent)"
-      }
+      },
+      "clientStream": "Client protocol",
+      "initialLocalPrepare": "Initial preparation",
+      "firstUpstreamResponse": "First forwardable event",
+      "firstText": "First text",
+      "firstTextHint": "First text runs from turn processing to the first nonempty text delta forwarded by the gateway. It excludes tool calls, reasoning and client rendering. Event timing includes proxy and handshake buffering. Timings have different starting points and are not additive."
     },
     "experimentalModels": {
       "defaultReasoning": "Default effort",
@@ -11062,7 +10931,8 @@
       "sync": "Sync",
       "warningsTitle": "Warnings",
       "resetFilters": "Reset filters",
-      "noMatchingTitle": "No matching items"
+      "noMatchingTitle": "No matching items",
+      "scope": "Manage the official Codex client and additional instances"
     },
     "mcp": {
       "addServer": "Add server",
@@ -11091,7 +10961,8 @@
       "syncTargets": "Sync targets",
       "serversTab": "Servers",
       "configSectionTitle": "Connection config",
-      "builtinUnavailableHint": "Install Cockpit CLI first to enable the built-in MCP server."
+      "builtinUnavailableHint": "Install Cockpit CLI first to enable the built-in MCP server.",
+      "unsupportedSse": "Codex does not support SSE. Use STDIO or HTTP."
     },
     "skills": {
       "detailFilesLabel": "Files",

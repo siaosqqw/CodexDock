@@ -90,7 +90,7 @@ pub async fn refresh_account_profile(account_id: &str) -> Result<CodexAccount, S
 
 /// 添加或更新账号
 pub fn upsert_account(tokens: CodexTokens) -> Result<CodexAccount, String> {
-    upsert_account_with_hints(tokens, None, None)
+    upsert_account_with_hints_and_reauth_target(tokens, None, None, None, OAuthWriteSource::Login, None)
 }
 
 /// The selected OAuth proxy is written with the tokens, before any quota call.
@@ -99,7 +99,7 @@ pub fn upsert_account_with_proxy(
     proxy_url: String,
 ) -> Result<CodexAccount, String> {
     let normalized = crate::modules::codex_proxy_runtime::normalize_binding(&proxy_url)?;
-    upsert_account_with_hints_and_reauth_target(tokens, None, None, None, None, Some(normalized))
+    upsert_account_with_hints_and_reauth_target(tokens, None, None, None, OAuthWriteSource::Login, Some(normalized))
 }
 
 fn build_agent_identity_account_draft(
@@ -128,24 +128,28 @@ fn build_agent_identity_account_draft(
     Ok(account)
 }
 
+fn existing_agent_identity(identity: &CodexAgentIdentity) -> Result<Option<CodexAccount>, String> {
+    let id = build_agent_identity_account_id(&identity.account_id, &identity.chatgpt_user_id);
+    if let Some(saved) = load_account_checked(&id)? {
+        return Ok(Some(saved));
+    }
+    let legacy = build_legacy_agent_identity_account_id(&identity.account_id);
+    Ok(load_account_checked(&legacy)?.filter(|saved| {
+        saved.agent_identity.as_ref().is_some_and(|stored| {
+            stored.account_id.trim() == identity.account_id
+                && stored.chatgpt_user_id.trim() == identity.chatgpt_user_id
+        })
+    }))
+}
+
 pub fn upsert_agent_identity_account(identity: CodexAgentIdentity) -> Result<CodexAccount, String> {
     let draft = build_agent_identity_account_draft(identity)?;
     let identity = draft
         .agent_identity
         .clone()
         .ok_or("Agent Identity 凭据为空")?;
-    let account_storage_id = draft.id.clone();
     let mut index = load_account_index();
-    let legacy_account_storage_id = build_legacy_agent_identity_account_id(&identity.account_id);
-    let legacy_account = load_account(&legacy_account_storage_id).filter(|account| {
-        account.agent_identity.as_ref().is_some_and(|stored| {
-            stored.account_id.trim() == identity.account_id
-                && stored.chatgpt_user_id.trim() == identity.chatgpt_user_id
-        })
-    });
-    let mut account = load_account(&account_storage_id)
-        .or(legacy_account)
-        .unwrap_or(draft);
+    let mut account = existing_agent_identity(&identity)?.unwrap_or(draft);
     account.email = identity
         .email
         .clone()
@@ -195,9 +199,40 @@ pub fn upsert_account_for_reauth(
         None,
         None,
         None,
-        Some(target_account_id),
+        OAuthWriteSource::Reauth(target_account_id),
         None,
     )
+}
+
+// 合并允许保留历史卡片的 ID。常规 Key 直接读取标准 ID，只有未命中时
+// 才核实可能使用旧 ID 的 API 摘要，避免重建用户刚合并掉的卡片。
+fn existing_api_key_import(
+    index: &CodexAccountIndex,
+    incoming: &CodexAccount,
+    key: &str,
+) -> Result<Option<CodexAccount>, String> {
+    if let Some(saved) = load_account_checked(&build_api_key_account_id(key))? {
+        if confirmed_duplicate_key(incoming).is_none_or(|identity| confirmed_duplicate_key(&saved) != Some(identity)) {
+            return Err("该 API Key 已绑定其他供应商配置，请从原卡片编辑服务地址".into());
+        }
+        return Ok(Some(saved));
+    }
+    let Some(identity) = confirmed_duplicate_key(incoming) else { return Ok(None) };
+    let email = build_api_key_email(key);
+    for summary in &index.accounts {
+        if summary.email != email && (
+            !matches!(summary.plan_type.as_deref(), Some(API_KEY_LOGIN_PLAN_TYPE | COCKPIT_API_LOGIN_PLAN_TYPE))
+                || is_canonical_storage_id(&summary.id, "codex_apikey_")
+        ) {
+            continue;
+        }
+        if let Some(saved) = load_account_checked(&summary.id)? {
+            if confirmed_duplicate_key(&saved).as_ref() == Some(&identity) {
+                return Ok(Some(saved));
+            }
+        }
+    }
+    Ok(None)
 }
 
 pub fn upsert_api_key_account(
@@ -217,6 +252,44 @@ pub fn upsert_api_key_account(
     api_model_context_windows: Option<HashMap<String, i64>>,
     api_auth_scheme: Option<String>,
 ) -> Result<CodexAccount, String> {
+    upsert_api_key_account_checked(
+        api_key,
+        api_base_url,
+        api_provider_mode,
+        api_provider_id,
+        api_provider_name,
+        api_model_catalog,
+        api_sync_model_catalog_to_codex,
+        api_wire_api,
+        api_supports_websockets,
+        api_supports_vision,
+        api_model_vision_support,
+        api_vision_routing_model,
+        account_name,
+        api_model_context_windows,
+        api_auth_scheme,
+        None,
+    )
+}
+
+fn upsert_api_key_account_checked(
+    api_key: String,
+    api_base_url: Option<String>,
+    api_provider_mode: Option<CodexApiProviderMode>,
+    api_provider_id: Option<String>,
+    api_provider_name: Option<String>,
+    api_model_catalog: Vec<String>,
+    api_sync_model_catalog_to_codex: Option<bool>,
+    api_wire_api: Option<String>,
+    api_supports_websockets: bool,
+    api_supports_vision: bool,
+    api_model_vision_support: std::collections::HashMap<String, bool>,
+    api_vision_routing_model: Option<String>,
+    account_name: Option<String>,
+    api_model_context_windows: Option<HashMap<String, i64>>,
+    api_auth_scheme: Option<String>,
+    preview: Option<&CodexBatchImportItem>,
+) -> Result<CodexAccount, String> {
     let (api_key, api_base_url) = validate_api_key_credentials(&api_key, api_base_url.as_deref())?;
     let provider_config = resolve_api_provider_config(
         api_base_url.as_deref(),
@@ -224,7 +297,16 @@ pub fn upsert_api_key_account(
         api_provider_id.as_deref(),
         api_provider_name.as_deref(),
     )?;
-    let account_id = build_api_key_account_id(&api_key);
+    let draft = CodexAccount::new_api_key(
+        build_api_key_account_id(&api_key),
+        build_api_key_email(&api_key),
+        api_key.clone(),
+        provider_config.mode.clone(),
+        provider_config.base_url.clone(),
+        provider_config.provider_id.clone(),
+        provider_config.provider_name.clone(),
+        normalize_api_model_catalog(api_model_catalog.clone()),
+    );
     let account_name = normalize_optional_value(account_name);
     // Initialize legacy storage before taking the lock. Re-read the saved
     // index under the lock so a parallel Key import cannot lose its row.
@@ -234,7 +316,9 @@ pub fn upsert_api_key_account(
         .map_err(|_| "Codex 账号写入锁已损坏".to_string())?;
     let mut index = read_saved_account_index()?.unwrap_or(initial_index);
 
-    let mut account = if let Some(mut acc) = load_account(&account_id) {
+    let current = existing_api_key_import(&index, &draft, &api_key)?;
+    check_batch_import_target(preview, current.as_ref())?;
+    let mut account = if let Some(mut acc) = current {
         let sync_model_catalog_to_codex =
             api_sync_model_catalog_to_codex.unwrap_or(acc.api_sync_model_catalog_to_codex);
         apply_api_key_fields(
@@ -260,17 +344,7 @@ pub fn upsert_api_key_account(
         acc.update_last_used();
         acc
     } else {
-        let mut acc = CodexAccount::new_api_key(
-            account_id.clone(),
-            build_api_key_email(&api_key),
-            api_key,
-            provider_config.mode.clone(),
-            provider_config.base_url.clone(),
-            provider_config.provider_id.clone(),
-            provider_config.provider_name.clone(),
-            normalize_api_model_catalog(api_model_catalog.clone()),
-        );
-        acc.plan_type = Some(API_KEY_LOGIN_PLAN_TYPE.to_string());
+        let mut acc = draft;
         acc.account_name = account_name;
         acc.api_sync_model_catalog_to_codex = api_sync_model_catalog_to_codex.unwrap_or(false);
         acc.api_wire_api = normalize_api_wire_api(api_wire_api.clone());
@@ -322,19 +396,14 @@ pub fn upsert_api_key_account(
     Ok(account)
 }
 
-fn upsert_account_with_hints(
-    tokens: CodexTokens,
-    account_id_hint: Option<String>,
-    organization_id_hint: Option<String>,
-) -> Result<CodexAccount, String> {
-    upsert_account_with_hints_and_reauth_target(
-        tokens,
-        account_id_hint,
-        organization_id_hint,
-        None,
-        None,
-        None,
-    )
+enum OAuthWriteSource<'a> {
+    Login,
+    Reauth(&'a str),
+    Import { web_session: bool, preview: Option<&'a CodexBatchImportItem> },
+}
+
+pub(crate) fn upsert_imported_account(tokens: CodexTokens) -> Result<CodexAccount, String> {
+    upsert_account_with_import_hints(tokens, None, None, None, false)
 }
 
 fn upsert_account_with_import_hints(
@@ -342,13 +411,14 @@ fn upsert_account_with_import_hints(
     account_id_hint: Option<String>,
     organization_id_hint: Option<String>,
     subscription_active_until_hint: Option<String>,
+    web_session: bool,
 ) -> Result<CodexAccount, String> {
     upsert_account_with_hints_and_reauth_target(
         tokens,
         account_id_hint,
         organization_id_hint,
         subscription_active_until_hint,
-        None,
+        OAuthWriteSource::Import { web_session, preview: None },
         None,
     )
 }
@@ -404,6 +474,44 @@ fn oauth_reauth_matches_user_and_workspace(
         && organization_matches
 }
 
+// An email may belong to several workspaces. A targeted reauthorization
+// must never replace a known identity with a conflicting one.
+fn oauth_reauth_identity_conflicts(
+    target: &CodexAccount,
+    user_id: Option<&str>,
+    account_id: Option<&str>,
+    organization_id: Option<&str>,
+) -> bool {
+    let (user, account, organization) = verified_oauth_identity_fields(target);
+    let conflicts = |stored: Option<&str>, incoming: Option<&str>| {
+        matches!((normalize_optional_ref(stored), normalize_optional_ref(incoming)),
+            (Some(old), Some(new)) if old != new)
+    };
+    conflicts(user.as_deref(), user_id)
+        || conflicts(account.as_deref(), account_id)
+        || conflicts(organization.as_deref(), organization_id)
+}
+
+#[test]
+fn desk_auth_same_email_cannot_replace_a_different_workspace() {
+    let mut target = CodexAccount::new(
+        "fixture".into(),
+        "same@example.invalid".into(),
+        CodexTokens {
+            id_token: "legacy".into(),
+            access_token: "retired".into(),
+            refresh_token: None,
+        },
+    );
+    target.user_id = Some("user".into());
+    target.account_id = Some("team-a".into());
+    target.organization_id = Some("org-a".into());
+    assert!(oauth_reauth_identity_conflicts(&target, Some("user"), Some("team-b"), None));
+    assert!(oauth_reauth_identity_conflicts(&target, Some("other"), Some("team-a"), None));
+    assert!(oauth_reauth_identity_conflicts(&target, Some("user"), Some("team-a"), Some("org-b")));
+    assert!(!oauth_reauth_identity_conflicts(&target, Some("user"), Some("team-a"), None));
+}
+
 fn resolve_reauth_target_account_id(
     target_account_id: Option<&str>,
     email: &str,
@@ -456,6 +564,10 @@ fn resolve_reauth_target_account_id(
         {
             return Err("CODEX_OAUTH_RESTART_REQUIRED: 新邮箱对应的账号记录与重新授权身份冲突".into());
         }
+    } else if is_oauth_identity_candidate(&target)
+        && oauth_reauth_identity_conflicts(&target, user_id, account_id, organization_id)
+    {
+        return Err("CODEX_OAUTH_RESTART_REQUIRED: 本次授权与原账号的用户或工作区不匹配，请选择原工作区重新授权".into());
     }
     // 历史混合记录保留原文件及引用；本次授权回到 OAuth 身份域独立保存。
     if !is_oauth_identity_candidate(&target) {
@@ -474,9 +586,13 @@ fn upsert_account_with_hints_and_reauth_target(
     account_id_hint: Option<String>,
     organization_id_hint: Option<String>,
     subscription_active_until_hint: Option<String>,
-    reauth_target_account_id: Option<&str>,
+    source: OAuthWriteSource<'_>,
     selected_proxy: Option<String>,
 ) -> Result<CodexAccount, String> {
+    let reauth_target_account_id = match source {
+        OAuthWriteSource::Reauth(target) => Some(target),
+        _ => None,
+    };
     crate::modules::codex_auth_diagnostic::log_event(
         if reauth_target_account_id.is_some() {
             "reauth_upsert_start"
@@ -532,18 +648,30 @@ fn upsert_account_with_hints_and_reauth_target(
 
     // 明确的重新授权来自某个旧账号卡片，必须优先覆盖该旧账号。
     let existing_id = reauth_target
-        .or_else(|| {
-            find_existing_account_id(
-                &index,
-                &email,
-                account_id.as_deref(),
-                organization_id.as_deref(),
-            )
+        .or_else(|| match source {
+            OAuthWriteSource::Import { .. } => existing_oauth_import_id(
+                &index, &email, user_id.as_deref(), account_id.as_deref(), organization_id.as_deref(),
+            ),
+            _ => find_existing_account_id(
+                &index, &email, account_id.as_deref(), organization_id.as_deref(),
+            ),
         })
         .unwrap_or_else(|| generated_id.clone());
 
-    let mut account = if let Some(mut acc) = load_account(&existing_id) {
-        // 更新现有账号
+    let current = load_account_checked(&existing_id)?;
+    if let OAuthWriteSource::Import { preview, .. } = source {
+        check_batch_import_target(preview, current.as_ref())?;
+    }
+    let mut account = if let Some(mut acc) = current {
+        // 确认写入时重新检查，避免预览后发生的授权刷新被旧文件覆盖。
+        if let OAuthWriteSource::Import { web_session, .. } = source {
+            if let Some((_, reason)) = oauth_import_issue(
+                &acc, &tokens, user_id.as_deref(), account_id.as_deref(), organization_id.as_deref(),
+                web_session,
+            ) {
+                return Err(reason.into());
+            }
+        }
         tokens = retain_existing_refresh_token_if_missing(tokens, Some(&acc));
         acc.tokens = tokens;
         mark_token_chain_updated(&mut acc);
@@ -602,6 +730,10 @@ fn upsert_account_with_hints_and_reauth_target(
         acc
     };
 
+    if matches!(source, OAuthWriteSource::Import { web_session: true, .. }) {
+        account.token_source_mode = CODEX_TOKEN_SOURCE_WEB_SESSION.to_string();
+    }
+
     // OAuth 成功已经替换了当前账号的凭据链；此前由旧客户端页面留下的
     // login_required 只代表历史观测结果，不能继续污染这次授权后的状态。
     // 这里不能只依赖 reauth_target：用户从 OAuth 入口重新授权时可能没有
@@ -620,29 +752,8 @@ fn upsert_account_with_hints_and_reauth_target(
         account.egress_proxy_client_defaults = false;
     }
 
-    // Save the replacement before removing an existing duplicate.
+    // 定向重新授权只更新用户选中的卡片。另一张卡及其绑定留给重复检测处理。
     save_account_from_user_action_unlocked(&mut account)?;
-
-    if has_reauth_target && generated_id != account.id {
-        let removed_duplicate = index.accounts.iter().any(|item| item.id == generated_id);
-        if removed_duplicate {
-            index.accounts.retain(|item| item.id != generated_id);
-            if index.current_account_id.as_deref() == Some(generated_id.as_str()) {
-                index.current_account_id = Some(account.id.clone());
-            }
-            if let Err(err) = delete_account_file_unlocked(&generated_id) {
-                logger::log_warn(&format!(
-                    "清理 Codex 重新授权重复账号详情失败: duplicate_id={}, target_id={}, error={}",
-                    generated_id, account.id, err
-                ));
-            } else {
-                logger::log_info(&format!(
-                    "已清理 Codex 重新授权重复账号: duplicate_id={}, target_id={}",
-                    generated_id, account.id
-                ));
-            }
-        }
-    }
 
     // 更新索引中的摘要信息
     if let Some(summary) = index.accounts.iter_mut().find(|a| a.id == account.id) {

@@ -113,168 +113,6 @@
     "switchedTerminalFailed": "Se cambió la cuenta, pero no se pudo abrir la terminal. {{error}}",
     "quickSwitchSetting": "Se aplica al cambio rápido de Antigravity IDE. En el cuadro de diálogo de cuenta puedes elegir cada vez si quieres iniciar."
   },
-  "pelican": {
-    "caseKinds": {
-      "mathExact": "Matemáticas · probabilidad exacta",
-      "codeTrace": "Código · casos límite",
-      "contextLedger": "Texto largo · registro de eventos",
-      "multiStep": "Razonamiento · dependencias",
-      "simpleIce": "Sentido común · hielo fundido",
-      "simpleBalls": "Sentido común · tiempos de movimiento",
-      "simpleLiars": "Lógica · mentirosos",
-      "simpleFruits": "Razonamiento · conservación",
-      "json": "Salida JSON",
-      "bullets": "Número de viñetas",
-      "placeholders": "Marcadores",
-      "noComma": "Sin comas",
-      "zebra2": "Cebra · 2 personas",
-      "zebra5": "Cebra · 5 personas",
-      "triangle": "Cortes del triángulo",
-      "square": "Cortes del cuadrado"
-    },
-    "gradeRules": {
-      "jsonFields": "Respuestas JSON exactas",
-      "json": "JSON válido",
-      "noComma": "Sin comas ASCII",
-      "bullets": "Exactamente {{count}} viñetas",
-      "placeholders": "Al menos {{count}} marcadores",
-      "choice": "Opción final",
-      "boldInteger": "Entero final en negrita",
-      "solution": "Respuestas individuales"
-    },
-    "grading": {
-      "formatPassed": "Formato válido",
-      "formatFailed": "Formato inválido",
-      "answerPassed": "Respuesta correcta",
-      "answerPartial": "Respuesta parcial",
-      "answerFailed": "Respuesta incorrecta",
-      "answerUnavailable": "Respuesta sin evaluar",
-      "formatOnly": "Solo se comprueba el formato; evalúa el contenido manualmente.",
-      "answerScope": "Solo se cotejan las respuestas finales, no el razonamiento. Los ejercicios de código comparan los resultados sin ejecutar el código generado.",
-      "checkPassed": "Cumple",
-      "checkFailed": "No cumple",
-      "passed": "Aprobado",
-      "failed": "Fallido",
-      "partial": "Parcial",
-      "invalid": "Formato inválido",
-      "tooLong": "Respuesta muy larga; sin puntuar",
-      "waiting": "Esperando respuesta completa",
-      "manual": "Revisión manual",
-      "expected": "Esperado: {{value}}",
-      "actual": "Obtenido: {{value}}"
-    },
-    "originalCase": "Ejercicio original fijo",
-    "legacyCase": "Ejercicio anterior",
-    "license": "Licencias y créditos",
-    "caseNumber": "Ejercicio {{number}}",
-    "scoringHint": "El formato y las respuestas se evalúan por separado. Un formato válido no implica contenido correcto. Los ejercicios objetivos fijos se cotejan con respuestas de referencia; no son puntuaciones oficiales. Compara manualmente las animaciones, las soluciones de caramelos y los ejercicios personalizados.",
-    "candyReference": "21 caramelos: sacar 12 estrellas y luego 9 círculos. Las estrellas incluyen manzana y melocotón; los círculos, manzana o melocotón. Con 20 no se garantiza. Se elige la forma, no el sabor.",
-    "reference": "Solución de referencia",
-    "benchmarks": {
-      "animation": "Animación de pelícano",
-      "candy": "Lógica de caramelos",
-      "custom": "Personalizado"
-    },
-    "benchmark": "Ejercicio",
-    "results": "Resultados",
-    "usageTokens": "{{tokens}} tokens",
-    "quotaUsed": "5h usado {{percent}}%",
-    "quotaLeft": "5h restante {{percent}}%",
-    "openBrowser": "Abrir en navegador",
-    "error": {
-      "stateUnavailable": "Estado de la tarea no disponible. Inténtalo de nuevo.",
-      "accountsRequired": "Selecciona al menos una cuenta.",
-      "invalidAccount": "Identificador de cuenta no válido.",
-      "invalidRequest": "Parámetros de prueba no válidos.",
-      "invalidConcurrency": "Tareas paralelas · 1–200",
-      "invalidRetention": "La conservación debe estar entre 1 y 3650 días.",
-      "alreadyRunning": "Cierra primero la prueba activa.",
-      "artifactMissing": "No se encontró el resultado generado.",
-      "cancelTimeout": "Se agotó el tiempo para detener la prueba. Inténtalo de nuevo.",
-      "stillRunning": "La prueba sigue en curso.",
-      "workerFailed": "La tarea de prueba se interrumpió inesperadamente.",
-      "storageTimeout": "Se agotó el tiempo para guardar o leer. Inténtalo de nuevo.",
-      "accountUnavailable": "Cuenta no disponible.",
-      "storage": "No se puede leer ni guardar el historial de pruebas.",
-      "unsafePath": "La ruta del resultado no es segura.",
-      "historyMissing": "No se encontró el registro de prueba.",
-      "invalidId": "Identificador de registro no válido.",
-      "providerUnavailable": "El proveedor o la clave API guardada no está disponible.",
-      "providerChanged": "La dirección o el protocolo ha cambiado. Inicia otra prueba."
-    },
-    "title": "Prueba de cuenta",
-    "description": "Compara cuentas en paralelo con la misma instrucción. Una pregunta no demuestra una pérdida de capacidad.",
-    "model": "Modelo",
-    "effort": "Razonamiento",
-    "concurrency": "Tareas paralelas",
-    "prompt": "Instrucción",
-    "pinPrompt": "Fijar pregunta personalizada",
-    "replacePinnedPrompt": "Reemplazar la pregunta fijada",
-    "unpinPrompt": "Desfijar pregunta",
-    "savePromptFailed": "No se pudo guardar la pregunta personalizada. Inténtalo de nuevo.",
-    "accounts": "Cuentas de prueba",
-    "accountHelp": "Las pruebas envían instrucciones y consumen la cuota de cada cuenta. Se excluyen las cuentas con clave API o solo sesión web.",
-    "emptyAccounts": "Sin cuentas aptas",
-    "start": "Iniciar prueba",
-    "history": "Historial",
-    "current": "Prueba actual",
-    "minimize": "Minimizar",
-    "stop": "Detener",
-    "close": "Cerrar tarea",
-    "confirmStop": "¿Detener esta prueba?",
-    "confirmClose": "¿Cerrar esta prueba?",
-    "stopHelp": "Se cancelarán las tareas en cola y se interrumpirán las solicitudes en curso. Los resultados generados se conservarán.",
-    "closeHelp": "Se detendrán las tareas en curso y se quitará la entrada activa. El historial y los resultados se conservarán.",
-    "queued": "En cola",
-    "running": "Generando",
-    "completed": "Completada",
-    "failed": "Fallida",
-    "cancelled": "Detenida",
-    "interrupted": "Interrumpida",
-    "cancelling": "Deteniendo",
-    "progress": "Procesadas: {{done}} / {{total}}",
-    "preview": "Vista previa",
-    "rawReply": "Respuesta original",
-    "htmlSource": "Código HTML",
-    "noHtml": "Sin contenido para mostrar",
-    "export": "Exportar HTML",
-    "previewHelp": "Las vistas previas se ejecutan en ventanas separadas con acceso a la red restringido y sin interfaz de comunicación con el anfitrión. Es posible que las dependencias externas no se muestren. Al abrir un tercer resultado, se reemplaza automáticamente la ventana de vista previa más antigua.",
-    "newTest": "Nueva prueba",
-    "loadMore": "Cargar más",
-    "historyEmpty": "Sin historial de pruebas",
-    "confirmDelete": "¿Eliminar este registro de prueba?",
-    "deleteHelp": "Este registro y sus resultados se eliminarán de forma permanente. No se puede deshacer.",
-    "group": "Cambiar grupo",
-    "groupHelp": "Una cuenta pertenece a un solo grupo. Al moverla, dejará de pertenecer al grupo anterior.",
-    "tag": "Añadir etiqueta",
-    "tagPlaceholder": "Escribe una etiqueta",
-    "saved": "Guardado",
-    "missingAccount": "La cuenta original ya no existe; no se pueden cambiar sus etiquetas ni su grupo.",
-    "required": "Completa primero este campo",
-    "selectAccounts": "Selecciona al menos una cuenta",
-    "exportWarning": "El HTML exportado es la salida original del modelo. Si lo abres fuera de la aplicación, no estará protegido por el aislamiento de la vista previa.",
-    "deliveryHelp": "Se respeta el formato pedido: HTML independiente para animaciones y texto para razonamiento. Sin búsqueda ni herramientas externas.",
-    "errorTimeout": "La solicitud agotó el tiempo de espera. Puedes iniciar una nueva prueba.",
-    "errorStream": "La respuesta no se completó. El contenido recibido se conserva.",
-    "errorLimit": "La respuesta superó el límite de tamaño; se detuvo la recepción.",
-    "errorPreviewLimit": "Cierra primero una ventana de vista previa.",
-    "retention": "Limpieza automática",
-    "retentionHelp": "Eliminar registros de pruebas y archivos generados después de estos días. Predeterminado: 7 días.",
-    "days": "días",
-    "clearAll": "Limpiar todo",
-    "confirmClearAll": "¿Borrar todas las pruebas de cuenta?",
-    "clearAllHelp": "Todo el historial de pruebas y los archivos generados se eliminarán permanentemente. No se puede deshacer.",
-    "search": "Buscar cuentas",
-    "viewError": "Ver error",
-    "providers": "Proveedores",
-    "providerDescription": "Compara cuentas en paralelo con la misma instrucción. Una pregunta no demuestra una pérdida de capacidad.",
-    "providerHelp": "Elige proveedor, clave guardada y modelo. Las solicitudes usan una pasarela temporal aislada; las credenciales se vuelven a leer al reintentar.",
-    "providerRequired": "Selecciona un proveedor, una clave API y un modelo válidos.",
-    "providerModelMismatch": "Modelo diferente: solicitado {{requested}}, recibido {{responded}}.",
-    "providerSearch": "Buscar proveedor o nombre de clave",
-    "providerEmpty": "No hay proveedores coincidentes",
-    "providerClear": "Borrar selección"
-  },
   "proxyManagement": {
     "subtitle": "Gestiona los proxies compartidos, la ruta predeterminada y las asignaciones de cuentas.",
     "defaultProxy": "Proxy predeterminado",
@@ -291,6 +129,7 @@
     "inheritsPlatformHint": "Usa el proxy de la plataforma si está activado y la configuración de proxy predeterminada en caso contrario."
   },
   "common": {
+    "weeklyResetSoonFirst": "Reinicio semanal más próximo",
     "remainingQuota": "Cuota restante",
     "secondUnit": "s",
     "diagnosticOriginal": "Error original",
@@ -1373,7 +1212,9 @@
         "restartRollbackFailed": "No se pudo iniciar la nueva ruta y no se pudo reiniciar la configuración original: ",
         "restartRolledBack": "No se pudo iniciar la nueva ruta. Se restauró la configuración original y se reinició Codex: {{error}}"
       },
-      "copyTimeout": "Tiempo de espera de la copia"
+      "copyTimeout": "Tiempo de espera de la copia",
+      "wslCommand": "Comando WSL",
+      "wslCommandHint": "Copiar el comando para ejecutar Codex mediante WSL."
     },
     "quota": {
       "unbound": "Cuenta no vinculada",
@@ -1512,7 +1353,8 @@
       "command": "Comando de inicio",
       "hint": "Copia el comando y ejecútalo manualmente, o lánzalo directamente en la terminal.",
       "runInTerminal": "Ejecutar en terminal"
-    }
+    },
+    "codexDefaultName": "Predeterminada (Codex oficial)"
   },
   "settings": {
     "storageOverview": {
@@ -3185,6 +3027,20 @@
       "profileOutdated": "Este perfil está obsoleto. Elimínalo y vuelve a iniciar para crear uno nuevo.",
       "managedKeyRotation": "Codex gestiona la clave de esta conexión. No se puede renovar por separado."
     },
+    "activeSwitch": {
+      "deferFailed": "No se pudo pausar el cambio. La cuenta atrás continúa. Vuelve a intentarlo.",
+      "enable": "Permitir el cambio automático de cuenta con tareas en curso",
+      "hint": "Al reiniciar la instancia de escritorio predeterminada, se reanudan solo las tareas interrumpidas por este cambio. Se usa la instrucción de reanudación de sesión si está habilitada o la predeterminada en caso contrario.",
+      "needsRestart": "Activa primero el inicio automático de Codex al cambiar de cuenta. De lo contrario, CodexDock esperará a que no haya tareas en curso.",
+      "prompt": "Revisa el progreso y continúa la tarea interrumpida por el cambio de cuenta. Evita repetir acciones ya completadas.",
+      "countdown": "Se alcanzó el umbral de cuota. Codex se reiniciará en {{seconds}} s y reanudará las tareas interrumpidas.",
+      "wait": "Esperar a que terminen las tareas",
+      "results": "Resultados de la recuperación de sesiones",
+      "native": "Codex reanudó la tarea o sigue en curso",
+      "started": "CodexDock inició un nuevo turno",
+      "skipped": "Omitida, no es necesario reanudarla",
+      "pending": "Pendiente de confirmación"
+    },
     "desktopResume": {
       "cancel": "Cancelar reanudación",
       "cancelled": "El cliente se inició. Se canceló la reanudación de la sesión.",
@@ -3478,6 +3334,8 @@
         "weekly": "Semanal"
       },
       "sessionResume": {
+        "allRunning": "Todas las sesiones en curso antes de detener la aplicación",
+        "allRunningHint": "Solo para instancias de escritorio. Tras esperar la reanudación automática de Codex, se envía una vez la instrucción siguiente a cada sesión que siga interrumpida por esta parada.",
         "title": "Reanudar sesión",
         "enabled": "Enviar un mensaje de continuación al iniciar esta instancia",
         "cliHint": "Ejecutar en el terminal envía el mensaje configurado. La vista previa, la copia y los comandos personalizados mantienen su funcionamiento. Si el cambio está configurado para iniciar esta instancia, el mensaje se envía en segundo plano.",
@@ -3489,7 +3347,8 @@
         "threadId": "ID de sesión",
         "prompt": "Mensaje de continuación",
         "invalidId": "Introduce un UUID de sesión válido.",
-        "promptRequired": "Introduce un mensaje de continuación."
+        "promptRequired": "Introduce un mensaje de continuación.",
+        "waitSeconds": "Espera de preparación para reanudar (segundos)"
       },
       "syncAllRecords": {
         "action": "Sincronizar registros de todas las instancias",
@@ -3584,7 +3443,8 @@
       "forceRefreshRunning": "Actualizando Token…",
       "forceRefreshSuccess": "Token actualizado correctamente",
       "forceRefreshRetry": "Volver a comprobar",
-      "advancedMaintenanceTitle": "Mantenimiento y diagnóstico"
+      "advancedMaintenanceTitle": "Mantenimiento y diagnóstico",
+      "switchOnly": "Solo cambiar"
     },
     "switch": "Cambiar",
     "switched": "Cambiado a {{email}}",
@@ -4133,7 +3993,8 @@
         "affinityChanged": "La preferencia de sesión cambió o caducó. Actualiza para comprobarla.",
         "invalidRequestId": "ID de solicitud no válido.",
         "settingsChanged": "Otra operación cambió la configuración. Vuelve a intentarlo."
-      }
+      },
+      "selectInstanceLaunch": "Seleccionar una instancia para iniciar"
     },
     "local": {
       "desc": "Importa la cuenta actual desde ~/.codex/auth.json",
@@ -5981,7 +5842,10 @@
         "progress": "Restaurando la configuración de cuentas ({{attempt}}/{{total}})",
         "partialUnavailable": "Algunas cuentas no están disponibles. Las demás pueden seguir atendiendo solicitudes. Revisa las cuentas vinculadas a cada Key.",
         "unavailable": "Es necesario recuperar la configuración de las cuentas. Revisa las cuentas vinculadas a cada Key y vuelve a intentarlo."
-      }
+      },
+      "defaultBound": "Instancia predeterminada vinculada",
+      "defaultSwitchHint": "La instancia predeterminada es el cliente oficial de Codex. En modo de escritorio, «Solo cambiar» cierra la aplicación y «Cambiar e iniciar» la vuelve a abrir.",
+      "switchOnlyHint": "Cambiar la instancia seleccionada al servicio API. Si está activa, se detendrá y permanecerá cerrada."
     },
     "apiKey": {
       "renameSuccess": "Renombrado",
@@ -7163,7 +7027,12 @@
         "officialPreflight": "La comprobación previa oficial falló; no se envió ninguna solicitud al servicio oficial.",
         "officialSkipped": "Esta solicitud omitió la vía oficial; abajo se muestra el motivo original de la pausa.",
         "localPreflight": "Comprobación local fallida (sin enviar)"
-      }
+      },
+      "clientStream": "Protocolo del cliente",
+      "initialLocalPrepare": "Preparación inicial",
+      "firstUpstreamResponse": "Primer evento reenviable",
+      "firstText": "Primer texto",
+      "firstTextHint": "El primer texto abarca desde el procesamiento del turno hasta el primer delta de texto no vacío enviado por la puerta de enlace. Excluye llamadas de herramientas, razonamiento y renderizado del cliente. El tiempo del evento incluye el búfer del proxy y del protocolo de enlace. Los puntos de inicio son distintos y los tiempos no se suman."
     },
     "experimentalModels": {
       "defaultReasoning": "Nivel predeterminado",
@@ -11062,7 +10931,8 @@
       "sync": "Sincronizar",
       "warningsTitle": "Advertencias",
       "resetFilters": "Restablecer filtros",
-      "noMatchingTitle": "Sin coincidencias"
+      "noMatchingTitle": "Sin coincidencias",
+      "scope": "Administrar el cliente oficial de Codex y las instancias adicionales"
     },
     "mcp": {
       "addServer": "Añadir servidor",
@@ -11091,7 +10961,8 @@
       "syncTargets": "Destinos de sincronización",
       "serversTab": "Servidores",
       "configSectionTitle": "Configuración de conexión",
-      "builtinUnavailableHint": "Instala Cockpit CLI primero para habilitar el MCP integrado."
+      "builtinUnavailableHint": "Instala Cockpit CLI primero para habilitar el MCP integrado.",
+      "unsupportedSse": "Codex no admite SSE. Usa STDIO o HTTP."
     },
     "skills": {
       "detailFilesLabel": "Archivos",

@@ -246,6 +246,9 @@ pub(crate) fn failure_phase(code: &str) -> &'static str {
             "stream_read"
         }
         "upstream_idle_timeout" => "stream_idle",
+        "websocket_initial_timeout" => "stream_open",
+        "websocket_send_timeout" | "websocket_send_failed" => "upstream_write",
+        "client_websocket_send_timeout" => "downstream",
         "image_output_missing" => "upstream_response",
         "upstream_total_timeout" => "total_timeout",
         "network_recovery_exhausted" => "network_recovery",

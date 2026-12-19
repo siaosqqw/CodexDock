@@ -167,60 +167,16 @@ async fn handle_prepared(
         let audio =
             super::execution::prepare(&state, audio::AudioRequest::parse(&path, &mime, bytes))
                 .await?;
-        let route = select(
-            &state,
-            &auth,
-            &headers,
-            &audio.model,
-            &format!("audio.{}", audio.operation),
-            None,
-        )
-        .await?;
-        tracker.routed(&auth.caller, &route, &audio.model);
-        let url = if route.chatgpt {
-            format!(
-                "{}/transcribe",
-                route
-                    .base_url
-                    .trim_end_matches('/')
-                    .trim_end_matches("/codex")
-            )
-        } else {
-            format!(
-                "{}/audio/{}",
-                route.base_url.trim_end_matches('/'),
-                audio.operation
-            )
+        let (route, response) = match send_portable(
+            &state, &auth, &headers, &audio.model, PortableRequest::Audio(&audio), audio_deadline, tracker,
+        ).await? {
+            PortableResponse::Accepted(route, response) => (route, response),
+            PortableResponse::Rejected(response) => return Ok(response),
         };
-        let request = audio.apply(
-            route
-                .client
-                .post(url)
-                .headers(auth_headers(&headers, &route)?),
-            route.chatgpt,
-            &route.model,
-        )?;
-        let response = send_until(&state, request, audio_deadline, tracker).await?;
         let status = response.status();
         let response_headers = response.headers().clone();
         if route.chatgpt && !audio.native {
-            let bytes = read_until_limited(&state, response, audio_deadline, if status.is_success() { 4 * 1024 * 1024 } else { usize::MAX }).await?;
-            if !status.is_success() {
-                capture_auxiliary_error(tracker, status.as_u16(), &response_headers, &bytes, false);
-                tracker
-                    .complete(
-                        status.as_u16(),
-                        false,
-                        None,
-                        Some("audio_upstream_error".into()),
-                    )
-                    .await;
-                return Ok(downstream_response(
-                    status,
-                    &response_headers,
-                    Body::from(bytes),
-                ));
-            }
+            let bytes = read_until_limited(&state, response, audio_deadline, 4 * 1024 * 1024).await?;
             let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             let Some(text) = value.get("text").and_then(Value::as_str) else {
                 let error = ServiceError::new(
@@ -275,34 +231,16 @@ async fn handle_prepared(
                 HeaderValue::from_str(search_id).map_err(|_| invalid("Invalid search id"))?,
             );
         }
-        let route = select(&state, &auth, &identity_headers, &model, "search", None).await?;
-        tracker.routed(&auth.caller, &route, &model);
         let object = body.as_object_mut().expect("Search body checked above");
         object.remove("prompt_cache_key");
         object.remove("prompt_cache_retention");
-        let mapped = rewrite(&state, &auth, &route, &identity_headers, &mut body).await?;
-        if !route.chatgpt && !model.is_empty() && !route.model.is_empty() {
-            body["model"] = json!(route.model);
-        }
-        if search_id.is_some() {
-            body["id"] = json!(mapped
-                .get("session-id")
-                .and_then(|value| value.to_str().ok())
-                .ok_or_else(|| invalid("Invalid search identity"))?);
-        }
-        let response = send(
-            &state,
-            route
-                .client
-                .post(format!(
-                    "{}/alpha/search",
-                    route.base_url.trim_end_matches('/')
-                ))
-                .headers(mapped)
-                .json(&body),
-            tracker,
-        )
-        .await?;
+        let search = PortableRequest::Search { body: &body, map_id: search_id.is_some() };
+        let (route, response) = match send_portable(
+            &state, &auth, &identity_headers, &model, search, None, tracker,
+        ).await? {
+            PortableResponse::Accepted(route, response) => (route, response),
+            PortableResponse::Rejected(response) => return Ok(response),
+        };
         return stream_response(
             state,
             response,
@@ -777,6 +715,88 @@ fn auth_headers(incoming: &HeaderMap, route: &Route) -> Result<HeaderMap, Servic
     headers.remove(header::CONTENT_ENCODING);
     Ok(headers)
 }
+// Only standalone audio and search can be rebuilt on a different account.
+// Realtime calls, credentials and hangups retain the original owner.
+enum PortableRequest<'a> {
+    Audio(&'a audio::AudioRequest),
+    Search { body: &'a Value, map_id: bool },
+}
+
+enum PortableResponse {
+    Accepted(Route, reqwest::Response),
+    Rejected(Response),
+}
+
+async fn send_portable(
+    state: &AppState,
+    auth: &bindings::AuxiliaryAuth,
+    headers: &HeaderMap,
+    model: &str,
+    source: PortableRequest<'_>,
+    deadline: Option<Instant>,
+    tracker: &mut RequestTracker,
+) -> Result<PortableResponse, ServiceError> {
+    let (operation, original) = match source {
+        PortableRequest::Audio(audio) => (format!("audio.{}", audio.operation), &Value::Null),
+        PortableRequest::Search { body, .. } => ("search".to_string(), body),
+    };
+    let portable = auth.account_id.is_none() && !headers.contains_key("x-cockpit-target-account-id")
+        && super::mapping::local_quota_references_are_clean(headers, original, false);
+    let execution = super::execution::current().expect("auxiliary request execution");
+    let mut excluded = Vec::new();
+    loop {
+        let (route, selection) = super::execution::with_overload_trial(
+            portable && excluded.is_empty(),
+            select_excluding(state, auth, headers, model, &operation, None, &excluded),
+        ).await?;
+        tracker.routed(&auth.caller, &route, model);
+        let request = match source {
+            PortableRequest::Audio(audio) => {
+                let base = route.base_url.trim_end_matches('/');
+                let url = if route.chatgpt {
+                    format!("{}/transcribe", base.trim_end_matches("/codex"))
+                } else {
+                    format!("{base}/audio/{}", audio.operation)
+                };
+                audio.apply(route.client.post(url).headers(auth_headers(headers, &route)?), route.chatgpt, &route.model)?
+            }
+            PortableRequest::Search { body, map_id } => {
+                let mut body = body.clone();
+                let mapped = rewrite(state, auth, &route, headers, &mut body).await?;
+                if !route.chatgpt && !model.is_empty() && !route.model.is_empty() {
+                    body["model"] = json!(route.model);
+                }
+                if map_id {
+                    body["id"] = json!(mapped.get("session-id").and_then(|v| v.to_str().ok())
+                        .ok_or_else(|| invalid("Invalid search identity"))?);
+                }
+                route.client.post(format!("{}/alpha/search", route.base_url.trim_end_matches('/')))
+                    .headers(mapped).json(&body)
+            }
+        };
+        let response = send_until(state, request, deadline, tracker).await?;
+        let status = response.status();
+        if status.is_success() { return Ok(PortableResponse::Accepted(route, response)); }
+        let response_headers = response.headers().clone();
+        let search = matches!(source, PortableRequest::Search { .. });
+        let bytes = read_until_limited(state, response, deadline,
+            if search { 32 * 1024 * 1024 } else { usize::MAX }).await?;
+        let retry = capture_auxiliary_error(tracker, status.as_u16(), &response_headers, &bytes, search);
+        let code = if route.chatgpt && !search { "audio_upstream_error" } else { "upstream_http_error" };
+        let allowed = super::retry::credential_limit_allows(&execution.policy, excluded.len());
+        if retry && !allowed {
+            super::retry::check_overload_pool(state, &auth.caller, &selection, execution.total_deadline).await?;
+        }
+        if !retry || !portable || !allowed {
+            tracker.complete(status.as_u16(), false, None, Some(code.into())).await;
+            return Ok(PortableResponse::Rejected(downstream_response(status, &response_headers, Body::from(bytes))));
+        }
+        tracker.attempt_result(status.as_u16(), false, Some(code));
+        tracker.release_route();
+        excluded.push(route.account_id);
+    }
+}
+
 async fn select(
     state: &AppState,
     auth: &bindings::AuxiliaryAuth,
@@ -785,6 +805,18 @@ async fn select(
     operation: &str,
     preferred: Option<&str>,
 ) -> Result<Route, ServiceError> {
+    select_excluding(state, auth, headers, model, operation, preferred, &[]).await.map(|(route, _)| route)
+}
+
+async fn select_excluding(
+    state: &AppState,
+    auth: &bindings::AuxiliaryAuth,
+    headers: &HeaderMap,
+    model: &str,
+    operation: &str,
+    preferred: Option<&str>,
+    excluded: &[String],
+) -> Result<(Route, RouteRequest), ServiceError> {
     let has_call_permit = preferred.is_some();
     let preferred = preferred.or(auth.account_id.as_deref());
     if auth
@@ -832,13 +864,13 @@ async fn select(
         force_refresh: false,
         image_generation_requested: false,
         image_input: false,
-        excluded_account_ids: Vec::new(),
+        excluded_account_ids: excluded.to_vec(),
         requires_permit: !has_call_permit,
         required_capabilities: Vec::new(),
         capability_fallback_from: None,
         auxiliary: Some(operation.into()),
     };
-    let route = super::execution::route(state, &auth.caller, request).await?;
+    let route = super::execution::route(state, &auth.caller, request.clone()).await?;
     if route.chatgpt_plan {
         return Err(ServiceError::new(
             400,
@@ -858,7 +890,7 @@ async fn select(
             "Realtime credential owner has changed",
         ));
     }
-    Ok(route)
+    Ok((route, request))
 }
 async fn rewrite(
     state: &AppState,
@@ -1233,10 +1265,9 @@ fn capture_auxiliary_error(
     headers: &HeaderMap,
     bytes: &[u8],
     alpha_search: bool,
-) {
+) -> bool {
     let value = serde_json::from_slice::<Value>(bytes)
         .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(bytes).into_owned()));
-    tracker.capture_upstream_error(status, &value);
     let wait = match (
         super::events::retry_after_headers(headers),
         super::events::retry_after_event(&value),
@@ -1251,7 +1282,10 @@ fn capture_auxiliary_error(
     {
         tracker.capture_response_error(Some("cloudflare challenge"), false);
         tracker.capture_request_fault(false);
-    } else if alpha_search
+        return false;
+    }
+    tracker.capture_upstream_error(status, &value);
+    if alpha_search
         && status == 403
         && value["detail"].as_str().is_some_and(|detail| {
             detail.trim().eq_ignore_ascii_case("Literature search is unavailable.")
@@ -1260,4 +1294,6 @@ fn capture_auxiliary_error(
         tracker.capture_response_error(value["detail"].as_str(), false);
         tracker.capture_request_fault(true);
     }
+    tracker.reject_overload(super::overload::pool_reason(status, "", Some(&value)), wait).is_some()
+        || (status >= 500 && tracker.fail_overload_trial(status, wait))
 }

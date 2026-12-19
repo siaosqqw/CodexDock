@@ -9,7 +9,7 @@ use std::{
 use tokio::sync::{oneshot, watch, Notify, OwnedSemaphorePermit};
 
 use super::{
-    contract::{Caller, Host, RequestReport, Route, ServiceError},
+    contract::{Caller, Host, OverloadGuard, RequestReport, Route, ServiceError},
     diagnostics::{DiagnosticAttempt, DiagnosticContext, DiagnosticPayload},
 };
 
@@ -31,8 +31,10 @@ impl StopSignal {
 }
 
 pub(super) struct Activity {
+    pub(super) live: std::sync::Mutex<super::desk_live::Turns>,
     pub request_sizes: super::request_metrics::SizeBuckets,
     pub count: AtomicUsize,
+    pub(super) downstream_pending: AtomicUsize,
     pub tasks: AtomicUsize,
     pub accepting: AtomicBool,
     pub changed: Notify,
@@ -41,8 +43,10 @@ pub(super) struct Activity {
 impl Default for Activity {
     fn default() -> Self {
         Self {
+            live: Default::default(),
             request_sizes: Default::default(),
             count: AtomicUsize::new(0),
+            downstream_pending: AtomicUsize::new(0),
             tasks: AtomicUsize::new(0),
             accepting: AtomicBool::new(true),
             changed: Notify::new(),
@@ -88,17 +92,24 @@ pub(super) struct RequestTracker {
     overload_attempt_number: usize,
     overload_seen: bool,
     earlier_attempt_accounts: std::collections::HashSet<String>,
-    activity: Arc<Activity>,
+    pub(super) activity: Arc<Activity>,
+    pub(super) live_id: Option<u64>,
+    pub(super) live_meter: Option<Arc<std::sync::Mutex<super::desk_live::TextMeter>>>,
+    pub(super) resend: Option<Box<super::ResendEvidence>>,
     host: Arc<dyn Host>,
     stop: StopSignal,
     started: Instant,
+    started_at_ms: i64,
     // Responses diagnostics begin after ingress. Request deadlines still use started.
     response_started: Instant,
+    last_text_at: Option<Instant>,
     busy: bool,
     report: Option<RequestReport>,
     pending_dispatch: Option<Box<PendingDispatch>>,
     dispatch_count: usize,
     dispatch_open: bool,
+    websocket_upgraded: bool,
+    websocket_sent_at: Option<Instant>,
     dispatch_checkpoint: Option<Box<DispatchCheckpoint>>,
     installation_profile: Option<crate::modules::codex_api_identity::InstallationProfile>,
     transport_identity: Option<String>,
@@ -109,6 +120,9 @@ pub(super) struct RequestTracker {
     global_permit: Option<OwnedSemaphorePermit>,
     capacity: Option<Arc<tokio::sync::Semaphore>>,
     route_permit: Option<Arc<dyn Send + Sync>>,
+    overload_guard: Option<Arc<dyn OverloadGuard>>,
+    overload_pause: Option<Duration>,
+    pub(super) overloaded_accounts: std::collections::HashSet<String>,
     caller_permit: Option<Arc<dyn Send + Sync>>,
     rebuild_abort: Option<Arc<AtomicBool>>,
     quota_account: Option<String>,
@@ -118,6 +132,7 @@ pub(super) struct RequestTracker {
 /// A selected candidate is not an upstream attempt until its transport starts.
 /// Keep its identity separate from the last real response while preparing it.
 struct PendingDispatch {
+    overload_guard: Option<Arc<dyn OverloadGuard>>,
     report: RequestReport,
     attempt: DiagnosticAttempt,
     transport_identity: Option<String>,
@@ -128,6 +143,8 @@ struct PendingDispatch {
 /// Only lightweight diagnostic positions are saved: request payload buffers
 /// must not be copied whenever a candidate starts connecting.
 struct DispatchCheckpoint {
+    overload_guard: Option<Arc<dyn OverloadGuard>>,
+    overload_pause: Option<Duration>,
     report: Option<RequestReport>,
     installation_profile: Option<crate::modules::codex_api_identity::InstallationProfile>,
     transport_identity: Option<String>,
@@ -144,7 +161,7 @@ struct DiagnosticCheckpoint {
     upstream_request_scoped: bool,
     failure_phase: Option<String>,
     first_response_ms: Option<u64>,
-    first_upstream_response_ms: Option<u64>,
+    response_timing: super::diagnostics::ResponseTiming,
     truncated: bool,
 }
 
@@ -164,10 +181,17 @@ enum DownstreamOutcome {
 /// Records the final adapter outcome after upstream inference has completed.
 /// This does not retain a request/account permit or block dispatch returning.
 pub(super) struct DownstreamOutcomeGuard {
-    sender: Option<oneshot::Sender<DownstreamOutcome>>,
+    pending: Option<(oneshot::Sender<DownstreamOutcome>, Arc<Activity>)>,
 }
 
 impl DownstreamOutcomeGuard {
+    fn new(activity: &Arc<Activity>) -> (Self, oneshot::Receiver<DownstreamOutcome>) {
+        let (sender, receiver) = oneshot::channel();
+        // complete() releases the request before the final frame reaches the client.
+        activity.downstream_pending.fetch_add(1, Ordering::SeqCst);
+        (Self { pending: Some((sender, activity.clone())) }, receiver)
+    }
+
     pub(super) fn success(&mut self) {
         self.settle(DownstreamOutcome::Success);
     }
@@ -182,8 +206,9 @@ impl DownstreamOutcomeGuard {
     }
 
     fn settle(&mut self, outcome: DownstreamOutcome) {
-        if let Some(sender) = self.sender.take() {
+        if let Some((sender, activity)) = self.pending.take() {
             let _ = sender.send(outcome);
+            activity.downstream_pending.fetch_sub(1, Ordering::SeqCst);
         }
     }
 }
@@ -192,6 +217,47 @@ impl Drop for DownstreamOutcomeGuard {
     fn drop(&mut self) {
         self.settle(DownstreamOutcome::Cancelled);
     }
+}
+
+#[test]
+fn desk_live_pause_waits_for_downstream_outcome_but_not_idle_websockets() {
+    let activity = Arc::new(Activity::default());
+    activity.tasks.store(1, Ordering::SeqCst); // An idle socket is still a task.
+    let paused = AtomicBool::new(false);
+    let pause = || super::desk_live::try_pause(&paused, || super::desk_live::busy(&activity));
+    activity.count.store(1, Ordering::SeqCst);
+    let (mut guard, mut result) = DownstreamOutcomeGuard::new(&activity);
+    assert!(!pause());
+    activity.count.store(0, Ordering::SeqCst);
+    assert!(!pause());
+    guard.success();
+    assert!(matches!(result.try_recv(), Ok(DownstreamOutcome::Success)));
+    assert!(pause());
+    drop(guard);
+    paused.store(false, Ordering::SeqCst);
+    let (cancelled, mut result) = DownstreamOutcomeGuard::new(&activity);
+    assert!(!pause());
+    drop(cancelled);
+    assert!(matches!(result.try_recv(), Ok(DownstreamOutcome::Cancelled)));
+    assert!(pause());
+}
+
+#[test]
+fn desk_speed_counts_unicode_text_only_and_preserves_zero_and_peak_intervals() {
+    use super::diagnostics::ResponseTiming;
+    use serde_json::json;
+    let count = RequestTracker::output_text_chars;
+    assert_eq!(count(&json!({"type":"response.output_text.delta", "delta":"文字🚀"})), 3);
+    for (kind, text) in [("output_text", ""), ("reasoning_text", "hidden"), ("function_call_arguments", "args")] {
+        assert_eq!(count(&json!({"type":format!("response.{kind}.delta"), "delta":text})), 0);
+    }
+    let mut timing: ResponseTiming = serde_json::from_value(json!({"firstTextMs":12})).unwrap();
+    assert!(timing.max_text_gap_ms.is_none());
+    timing.record_text_interval(Duration::ZERO);
+    assert_eq!(timing.max_text_gap_ms, Some(0));
+    for ms in [120, 350, 33] { timing.record_text_interval(Duration::from_millis(ms)); }
+    assert_eq!(timing.max_text_gap_ms, Some(350));
+    assert_eq!(timing.first_text_ms, Some(12));
 }
 
 impl RequestTracker {
@@ -211,7 +277,12 @@ impl RequestTracker {
             host,
             stop,
             started,
+            started_at_ms: chrono::Utc::now().timestamp_millis(),
+            live_id: None,
+            live_meter: None,
+            resend: None,
             response_started: started,
+            last_text_at: None,
             desktop_client: false,
             switch_activity: None,
             peer_ip: None,
@@ -220,6 +291,8 @@ impl RequestTracker {
             pending_dispatch: None,
             dispatch_count: 0,
             dispatch_open: false,
+            websocket_upgraded: false,
+            websocket_sent_at: None,
             dispatch_checkpoint: None,
             installation_profile: None,
             transport_identity: None,
@@ -246,6 +319,9 @@ impl RequestTracker {
             global_permit: permit,
             capacity,
             route_permit: None,
+            overload_guard: None,
+            overload_pause: None,
+            overloaded_accounts: Default::default(),
             caller_permit: None,
             rebuild_abort: None,
             quota_account: None,
@@ -257,13 +333,11 @@ impl RequestTracker {
     /// for a guard are harmless and cannot replace a still-pending result.
     pub(super) fn defer_downstream(&mut self) -> DownstreamOutcomeGuard {
         if self.downstream.is_some() {
-            return DownstreamOutcomeGuard { sender: None };
+            return DownstreamOutcomeGuard { pending: None };
         }
-        let (sender, receiver) = oneshot::channel();
+        let (guard, receiver) = DownstreamOutcomeGuard::new(&self.activity);
         self.downstream = Some(receiver);
-        DownstreamOutcomeGuard {
-            sender: Some(sender),
-        }
+        guard
     }
 
     pub(super) fn context(
@@ -275,12 +349,17 @@ impl RequestTracker {
     ) {
         self.dispatch_count = 0;
         self.dispatch_open = false;
+        self.websocket_sent_at = None;
         self.dispatch_checkpoint = None;
         self.pending_dispatch = None;
         self.quota_account = None;
         self.transport_identity = None;
         self.capture_payloads = capture_payloads;
+        self.last_text_at = None;
         self.overload = Default::default();
+        self.overload_guard = None;
+        self.overload_pause = None;
+        self.overloaded_accounts.clear();
         self.network_recovery = Default::default();
         self.stream_bootstrap_retries = 0;
         self.stream_metadata_retry = false;
@@ -308,7 +387,7 @@ impl RequestTracker {
             client_installation_id: identity.installation,
             client_chatgpt_account_id: identity.account,
             truncated: !identity.captured || !identity.metadata_captured,
-            started_at_ms: chrono::Utc::now().timestamp_millis(),
+            started_at_ms: self.started_at_ms,
             client_instance_id: [
                 "x-cockpit-instance-id",
                 "x-codex-instance-id",
@@ -477,10 +556,13 @@ impl RequestTracker {
             if self.overload.continuous() && context.attempts.len() >= 32 {
                 let removed = context.attempts.remove(0);
                 self.earlier_attempt_accounts.insert(removed.account_id);
+                context.attempts_truncated = true;
                 context.truncated = true;
             }
         }
         let mut checkpoint = Box::new(DispatchCheckpoint {
+            overload_guard: self.overload_guard.clone(),
+            overload_pause: self.overload_pause.take(),
             report: self.report.clone(),
             installation_profile: self.installation_profile.clone(),
             transport_identity: self.transport_identity.clone(),
@@ -493,7 +575,7 @@ impl RequestTracker {
                 upstream_request_scoped: context.upstream_request_scoped,
                 failure_phase: context.failure_phase.clone(),
                 first_response_ms: context.first_response_ms,
-                first_upstream_response_ms: context.first_upstream_response_ms,
+                response_timing: context.response_timing,
                 truncated: context.truncated,
             }),
             retry: None,
@@ -501,6 +583,7 @@ impl RequestTracker {
         let pending = self.pending_dispatch.take();
         let next = pending.as_ref().map(|pending| pending.attempt.clone());
         if let Some(pending) = pending {
+            self.overload_guard = pending.overload_guard;
             self.transport_identity = pending.transport_identity;
             self.quota_account = pending.quota_account;
             self.installation_profile = pending.attempt.account_identity;
@@ -512,7 +595,10 @@ impl RequestTracker {
         self.quota_started = Instant::now();
         self.overload_response_seen = false;
         self.dispatch_count += 1;
+        self.live_dispatch(self.report.as_ref().map(|report| report.account_id.clone()));
         self.dispatch_open = true;
+        self.websocket_upgraded = false;
+        self.websocket_sent_at = None;
         self.capture_request_fault(false);
         if let Some(report) = &mut self.report {
             report.credential_scope = false;
@@ -533,6 +619,7 @@ impl RequestTracker {
             attempt.request_size = self.request_size.clone();
             if let Some(trace) = self.pending_overload_retry.take() { attempt.overload_retry = Some(trace); }
             checkpoint.retry = Some(Box::new(PendingDispatch {
+                overload_guard: self.overload_guard.clone(),
                 report: report.clone(),
                 attempt: attempt.clone(),
                 transport_identity: self.transport_identity.clone(),
@@ -735,6 +822,9 @@ impl RequestTracker {
         };
         self.dispatch_open = false;
         self.dispatch_count = self.dispatch_count.saturating_sub(1);
+        self.live_stage(super::desk_live::Stage::Retrying);
+        self.overload_guard = checkpoint.overload_guard;
+        self.overload_pause = checkpoint.overload_pause;
         self.report = checkpoint.report;
         self.installation_profile = checkpoint.installation_profile;
         self.transport_identity = checkpoint.transport_identity;
@@ -749,7 +839,7 @@ impl RequestTracker {
             context.upstream_request_scoped = before.upstream_request_scoped;
             context.failure_phase = before.failure_phase;
             context.first_response_ms = before.first_response_ms;
-            context.first_upstream_response_ms = before.first_upstream_response_ms;
+            context.response_timing = before.response_timing;
             context.truncated = before.truncated;
         }
         true
@@ -760,6 +850,7 @@ impl RequestTracker {
     }
 
     pub(super) fn upstream_response_headers(&mut self, headers: &axum::http::HeaderMap) {
+        self.set_retry_after(super::events::retry_after_headers(headers));
         let request_id = ["x-request-id", "x-openai-request-id", "openai-request-id"]
             .iter().filter_map(|name| headers.get(*name).and_then(|value| value.to_str().ok()))
             .find(|value| !value.is_empty() && value.len() <= 256
@@ -824,6 +915,41 @@ impl RequestTracker {
         }
     }
 
+    // After HTTP upgrade the socket is no longer in reqwest's reusable pool.
+    // A failed upload must drop only this socket, not another turn's HTTP client.
+    pub(super) fn websocket_connected(&mut self) {
+        self.websocket_upgraded = true;
+    }
+
+    pub(super) fn websocket_uploaded(&mut self, started: Instant) {
+        let sent = Instant::now();
+        self.websocket_sent_at = Some(sent);
+        if let Some(attempt) = self.diagnostics.as_mut().and_then(|ctx| ctx.attempts.last_mut()) {
+            attempt.upload_ms = Some(sent.duration_since(started).as_millis() as u64);
+        }
+    }
+
+    pub(super) fn websocket_received(&mut self, event: &serde_json::Value) {
+        let Some(sent) = self.websocket_sent_at else { return };
+        if !Self::is_response_event(event) { return; }
+        self.websocket_sent_at = None;
+        if let Some(attempt) = self.diagnostics.as_mut().and_then(|ctx| ctx.attempts.last_mut()) {
+            attempt.upstream_wait_ms = Some(sent.elapsed().as_millis() as u64);
+        }
+    }
+
+    pub(super) fn continuation_source(&mut self, source: super::diagnostics::ContinuationSource) {
+        if let Some(attempt) = self.diagnostics.as_mut().and_then(|ctx| ctx.attempts.last_mut()) {
+            attempt.continuation_source = Some(source);
+        }
+    }
+
+    pub(super) fn checkpoint_state(&mut self, state: super::diagnostics::CheckpointState) {
+        if let Some(attempt) = self.diagnostics.as_mut().and_then(|ctx| ctx.attempts.last_mut()) {
+            attempt.checkpoint_state = Some(state);
+        }
+    }
+
     pub(super) fn upstream_identity(&mut self, identity: super::diagnostics::HeaderIdentity) {
         let Some(context) = &mut self.diagnostics else {
             return;
@@ -866,17 +992,20 @@ impl RequestTracker {
 
     pub(super) fn measure_initial_local_prepare(&mut self, elapsed: Duration) {
         if let Some(context) = &mut self.diagnostics {
-            context.initial_local_prepare_ms = Some(elapsed.as_millis() as u64);
+            context.response_timing.initial_local_prepare_ms = Some(elapsed.as_millis() as u64);
+        }
+    }
+
+    fn is_response_event(event: &serde_json::Value) -> bool {
+        match event["type"].as_str().unwrap_or_default() {
+            "" => super::events::response_terminal_kind(event).is_some(),
+            "keepalive" | "codex.rate_limits" => false,
+            _ => true,
         }
     }
 
     pub(super) fn first_response_event(&mut self, event: &serde_json::Value) {
-        let is_response = match event["type"].as_str().unwrap_or_default() {
-            "" => super::events::response_terminal_kind(event).is_some(),
-            "keepalive" | "codex.rate_limits" => false,
-            _ => true,
-        };
-        if is_response {
+        if Self::is_response_event(event) {
             self.first_response();
         }
     }
@@ -885,8 +1014,47 @@ impl RequestTracker {
         self.first_response_at(Instant::now());
     }
 
+    pub(super) fn response_stream(&mut self, stream: super::diagnostics::ResponseStream) {
+        // Adapters may consume Responses internally without delivering that
+        // stream to their client. Only time the public Responses endpoint.
+        if let Some(context) = self.diagnostics.as_mut().filter(|c| c.endpoint.ends_with("/responses")) {
+            context.response_timing.stream = Some(stream);
+        }
+    }
+
+    pub(super) fn output_text_chars(event: &serde_json::Value) -> usize {
+        if event["type"] != "response.output_text.delta" { return 0; }
+        event["delta"].as_str().map_or(0, |text| text.chars().count())
+    }
+
+    pub(super) fn text_forwarded(&mut self, chars: usize) {
+        if chars == 0 { return; }
+        let Some(context) = &mut self.diagnostics else { return };
+        let timing = &mut context.response_timing;
+        if timing.stream.is_none() { return; }
+        let now = Instant::now();
+        // The tracker can span several WebSocket turns. Each new response
+        // starts its own interval series, even on a long-lived connection.
+        if let Some(previous) = self.last_text_at.replace(now) {
+            timing.record_text_interval(now.duration_since(previous));
+        } else {
+            timing.first_text_ms = Some(now.duration_since(self.response_started).as_millis() as u64);
+            // begin_attempt resets the monotonic quota clock on every dispatch.
+            // A retry winner must not inherit earlier attempts or local preparation.
+            if self.dispatch_open {
+                if let Some(attempt) = context.attempts.last_mut() {
+                    attempt.first_text_ms = Some(now.duration_since(self.quota_started).as_millis() as u64);
+                }
+            }
+        }
+        self.live_text_forwarded(chars);
+    }
+
     pub(super) fn first_response_at(&mut self, received: Instant) {
         if let Some(activity) = &self.switch_activity { activity.clear(); }
+        if !self.overload_response_seen && self.last_text_at.is_none() {
+            self.live_stage(super::desk_live::Stage::Events);
+        }
         if let Some(context) = &mut self.diagnostics {
             if !self.overload_response_seen {
                 if let Some(trace) = context.attempts.last_mut().and_then(|attempt| attempt.overload_retry.as_mut()) {
@@ -901,7 +1069,7 @@ impl RequestTracker {
                     Some(received.saturating_duration_since(self.response_started).as_millis() as u64);
                 if self.dispatch_open {
                     // The quota clock starts at every dispatch, before proxy I/O.
-                    context.first_upstream_response_ms =
+                    context.response_timing.first_upstream_response_ms =
                         Some(received.saturating_duration_since(self.quota_started).as_millis() as u64);
                 }
             }
@@ -990,7 +1158,11 @@ impl RequestTracker {
             return;
         }
         self.dispatch_open = false;
+        self.websocket_sent_at = None;
         self.dispatch_checkpoint = None;
+        if !success {
+            self.live_stage(super::desk_live::Stage::Retrying);
+        }
         if let Some(report) = &mut self.report {
             report.status = status;
             report.success = success;
@@ -1000,13 +1172,101 @@ impl RequestTracker {
             if let Some(attempt) = context.attempts.last_mut().filter(|v| v.status.is_none()) {
                 attempt.status = Some(status);
                 attempt.success = success;
-                attempt.latency_ms = chrono::Utc::now()
-                    .timestamp_millis()
-                    .saturating_sub(attempt.started_at_ms)
-                    .max(0) as u64;
+                attempt.latency_ms = self.quota_started.elapsed().as_millis() as u64;
                 attempt.error_category = error.map(str::to_string);
                 attempt.failure_phase = (!success).then(|| "upstream".to_owned());
             }
+        }
+    }
+
+    /// Bound to the actual upstream dispatch. Repeated observations by an
+    /// adapter and the retry engine share the same admission and cooldown.
+    pub(super) fn reject_overload(
+        &mut self,
+        reason: Option<&'static str>,
+        wait: Option<Duration>,
+    ) -> Option<Duration> {
+        if let Some(pause) = self.overload_pause {
+            return Some(pause);
+        }
+        let reason = reason?;
+        // Generic 5xx recovery also calls observe_overload. Only the explicit
+        // admission classifier is evidence of an overloaded account.
+        if let Some(attempt) = self.diagnostics.as_mut().and_then(|c| c.attempts.last_mut()) {
+            attempt.overload_detected = true;
+        }
+        let guard = self.overload_guard.as_ref()?;
+        let report = self.report.as_ref()?;
+        let pause = guard.reject(reason, wait.max(report.retry_after))?;
+        let account = report.account_id.clone();
+        self.overload_guard = None;
+        self.overload_pause = Some(pause);
+        self.mark_failure_cooldown_recorded(&account);
+        self.overloaded_accounts.insert(account);
+        self.observe_overload();
+        Some(pause)
+    }
+
+    pub(super) fn fail_overload_trial(&mut self, status: u16, wait: Option<Duration>) -> bool {
+        if !self.overload_guard.as_ref().is_some_and(|guard| guard.is_trial()) {
+            return false;
+        }
+        if let Some(guard) = self.overload_guard.take() {
+            let wait = wait.max(self.report.as_ref().and_then(|report| report.retry_after));
+            Self::finish_admission(&*guard, status, false, wait);
+        }
+        if let Some(report) = &self.report {
+            self.overloaded_accounts.insert(report.account_id.clone());
+        }
+        true
+    }
+
+    fn finish_admission(guard: &dyn OverloadGuard, status: u16, success: bool, wait: Option<Duration>) {
+        if !success && status != 499 && guard.is_trial() && wait.is_some() {
+            guard.reject("trialFailed", wait);
+        }
+        guard.finish(status, success);
+    }
+
+    pub(super) fn observe_pool_event(&mut self, event: &serde_json::Value, wait: Option<Duration>) {
+        if self.overload_guard.is_none() || !self.dispatch_open
+            || !matches!(event["type"].as_str(), Some("error" | "response.error" | "response.failed"))
+        {
+            return;
+        }
+        let status = super::upstream_errors::chat_failure(event, 502).map_or(502, |error| error.status);
+        let reason = super::overload::pool_reason(status, "", Some(event));
+        self.reject_overload(reason, wait.max(super::events::retry_after_event(event)));
+    }
+
+    pub(super) fn switch_blocked(&mut self, reason: &'static str) {
+        if let Some(attempt) = self.diagnostics.as_mut().and_then(|c| c.attempts.last_mut()) {
+            attempt.switch_blocked_reason.get_or_insert_with(|| reason.into());
+        }
+    }
+
+    pub(super) fn route_rejected(&mut self, error: &ServiceError) {
+        self.switch_route_error(error.code);
+        if let (Some(counts), Some(context)) = (&error.availability, self.diagnostics.as_mut()) {
+            if self.dispatch_count == 0 {
+                context.availability = Some(counts.clone());
+            } else if !context.attempts_truncated {
+                if let Some(last) = context.attempts.last_mut() {
+                    last.availability = Some(counts.clone());
+                }
+            }
+        }
+    }
+
+    fn switch_route_error(&mut self, code: &str) {
+        match code {
+            "no_available_account" | "image_source_unavailable" | "usage_limit_reached"
+            | "account_cooling" | "quota_reserved" | "account_pool_blocked" => self.switch_blocked("no_alternative"),
+            "continuation_owner_unavailable" | "thread_account_history_required" => self.switch_blocked("unsafe_history"),
+            "overload_pool_full" => self.switch_blocked("pool_full"),
+            "reauthorization_required" => self.switch_blocked("reauthorization_required"),
+            "upstream_total_timeout" | "request_timeout" => self.switch_blocked("deadline"),
+            _ => {}
         }
     }
 
@@ -1025,7 +1285,8 @@ impl RequestTracker {
 
     fn finish_overload(&mut self, status: u16, success: bool) {
         self.overload.recovered();
-        if self.overload_seen {
+        // Protocol adapters can still reject or cancel the final frame.
+        if self.overload_seen && !(success && self.downstream.is_some()) {
             self.overload_seen = false;
             let outcome = if success { "recovered" } else if status == 499 { "cancelled" } else { "failed" };
             self.host.overload_outcome(self.diagnostic_request_id(), outcome,
@@ -1046,8 +1307,12 @@ impl RequestTracker {
         if let Some(details) = error.response_error.as_ref() {
             self.capture_official_authorization_error(error.status, details);
         }
+        if !error.upstream_not_sent && error.response_error.is_some() {
+            let reason = super::overload::pool_reason(error.status, error.code, error.response_error.as_ref());
+            self.reject_overload(reason, error.retry_after);
+        }
         let transport_failure = error.transport_failure_kind();
-        let retired = self.transport_identity.as_deref().and_then(|identity| {
+        let retired = self.transport_identity.as_deref().filter(|_| !self.websocket_upgraded).and_then(|identity| {
             match transport_failure {
                 Some(super::contract::TransportFailureKind::TlsDecryptHttp2) => Some(self.host.invalidate_http2_transport(identity)),
                 Some(super::contract::TransportFailureKind::TlsDecrypt | super::contract::TransportFailureKind::Network) => Some(self.host.invalidate_transport(identity)),
@@ -1108,6 +1373,12 @@ impl RequestTracker {
 
     pub(super) fn capture_upstream_error(&mut self, status: u16, value: &serde_json::Value) {
         if super::overload::event(value) { self.observe_overload(); }
+        if self.dispatch_open && self.overload_guard.is_some()
+            && (status >= 400 || value["error"].is_object() || value["response"]["error"].is_object())
+        {
+            let reason = super::overload::pool_reason(status, "", Some(value));
+            self.reject_overload(reason, super::events::retry_after_event(value));
+        }
         self.capture_transient_rate_limit(super::transient_rate_limit::applies(value));
         self.capture_official_authorization_error(status, value);
         let (message, scope) = super::diagnostics::upstream_error_metadata_status(status, value);
@@ -1128,8 +1399,15 @@ impl RequestTracker {
         error: Option<&str>,
     ) -> Option<DiagnosticContext> {
         self.switch_activity = None;
+        let attach_resend = |context: &mut DiagnosticContext, evidence: Option<Box<super::ResendEvidence>>| {
+            if let Some(mut evidence) = evidence {
+                evidence.finish(context, status, success);
+                context.resend = Some(*evidence);
+            }
+        };
         if self.dispatch_count == 0 {
             let mut context = self.diagnostics.take()?;
+            attach_resend(&mut context, self.resend.take());
             // Rejections retain correlation and typed connection metadata only.
             context.attempts.clear();
             context.payloads.clear();
@@ -1138,7 +1416,7 @@ impl RequestTracker {
             context.client_installation_id = None;
             context.client_chatgpt_account_id = None;
             context.first_response_ms = None;
-            context.first_upstream_response_ms = None;
+            context.response_timing = Default::default();
             context.output_generation_ms = None;
             context.failure_phase = Some(if context.connection_recovery.is_some() {
                 "connection"
@@ -1147,6 +1425,21 @@ impl RequestTracker {
         }
         self.attempt_result(status, success, error);
         let mut context = self.diagnostics.take()?;
+        if !success && status != 499 && !context.attempts_truncated {
+            if let Some(last) = context.attempts.last_mut().filter(|a| a.switch_blocked_reason.is_none()) {
+                if last.overload_detected || last.confirmed_quota_cooldown_recorded
+                    || matches!(error, Some("upstream_idle_timeout" | "websocket_initial_timeout" | "upstream_timeout"
+                        | "upstream_websocket_lost" | "websocket_send_failed" | "websocket_send_timeout"))
+                    || (last.upload_ms.is_some() && matches!(error, Some("incomplete_upstream_stream" | "upstream_stream_error")))
+                {
+                    last.switch_blocked_reason = Some(if context.response_timing.first_text_ms.is_some() {
+                        "output_started"
+                    } else {
+                        "execution_uncertain"
+                    }.into());
+                }
+            }
+        }
         context.output_generation_ms = context
             .first_response_ms
             .map(|first| (self.response_started.elapsed().as_millis() as u64).saturating_sub(first));
@@ -1165,11 +1458,12 @@ impl RequestTracker {
                 attempt.failure_phase = context.failure_phase.clone();
             }
         }
+        attach_resend(&mut context, self.resend.take());
         Some(context)
     }
 
     pub(super) fn start_turn(&mut self) -> Result<(), ServiceError> {
-        if self.stop.stopped() || !self.activity.accepting.load(Ordering::SeqCst) {
+        if self.stop.stopped() || !super::desk_live::accepting(&self.activity) {
             return Err(stopping_error());
         }
         if !self.busy {
@@ -1185,16 +1479,23 @@ impl RequestTracker {
             self.activity.count.fetch_add(1, Ordering::SeqCst);
             self.busy = true;
         }
-        if self.stop.stopped() || !self.activity.accepting.load(Ordering::SeqCst) {
+        if self.stop.stopped() || !super::desk_live::accepting(&self.activity) {
             self.idle();
             return Err(stopping_error());
         }
         self.started = Instant::now();
+        self.started_at_ms = chrono::Utc::now().timestamp_millis();
+        // A pre-opened socket may wait for its first turn. Later turns create
+        // their context after this call, using the same clock as report.elapsed.
+        if let Some(context) = self.diagnostics.as_mut() {
+            context.started_at_ms = self.started_at_ms;
+        }
         self.response_started = self.started;
         Ok(())
     }
 
     pub(super) fn idle(&mut self) {
+        self.end_turn_observation();
         if self.busy {
             self.activity.count.fetch_sub(1, Ordering::SeqCst);
             self.busy = false;
@@ -1210,6 +1511,15 @@ impl RequestTracker {
     }
 
     pub(super) fn routed(&mut self, caller: &Caller, route: &Route, model: &str) {
+        // A real failed trial can also switch via the existing quota or auth path.
+        // A transport refresh retaining the same admission is still the same trial.
+        if !self.dispatch_open && self.overload_pause.is_none() && self.overload_guard.as_ref().is_some_and(|guard|
+            guard.is_trial() && !route.overload.as_ref().is_some_and(|next| Arc::ptr_eq(guard, next)))
+        {
+            if let Some(report) = self.report.as_ref().filter(|report| !report.success && report.status != 499) {
+                self.fail_overload_trial(report.status, report.retry_after);
+            }
+        }
         self.route_permit = route.permit.clone();
         let attempt = DiagnosticAttempt {
             session_affinity: route.session_affinity,
@@ -1255,9 +1565,10 @@ impl RequestTracker {
                 .map(|snapshot| snapshot.summary().to_owned()),
         };
         self.pending_dispatch = Some(Box::new(PendingDispatch {
+            overload_guard: route.overload.clone(),
             report,
             attempt,
-            transport_identity: route.transport_identity.clone(),
+            transport_identity: route.transport_pool().map(str::to_owned),
             quota_account: (route.chatgpt && !route.chatgpt_plan).then(|| route.account_id.clone()),
             proxy_route: route.proxy_route.clone(),
         }));
@@ -1415,7 +1726,7 @@ impl RequestTracker {
             StopReason::Recovered
         } else {
             match error.as_deref() {
-                Some("client_cancelled") => StopReason::ClientCancelled,
+                Some("client_cancelled" | "client_disconnected" | "client_interrupted") => StopReason::ClientCancelled,
                 Some("service_stopping") => StopReason::ServiceStopping,
                 Some("request_timeout" | "upstream_total_timeout") => StopReason::RequestDeadline,
                 _ => StopReason::RequestFailed,
@@ -1425,8 +1736,22 @@ impl RequestTracker {
         // A later candidate may fail locally after a real upstream rejection.
         // Persist that real response under its original account, not the
         // unsent candidate or its preparation/cancellation error.
+        // Preserve the reason why no replacement was dispatched before the
+        // report below restores the last real upstream status and error.
+        if !success && status != 499 && self.dispatch_count > 0 {
+            match error.as_deref() {
+                Some(super::network_recovery::CODE) => {
+                    self.switch_blocked(match self.network_recovery.stop_reason() {
+                        StopReason::FailureLimit => "retry_limit",
+                        _ => "deadline",
+                    });
+                }
+                Some(code) => self.switch_route_error(code),
+                None => {}
+            }
+        }
         let network_exhausted = error.as_deref() == Some(super::network_recovery::CODE);
-        let (status, success, error) = if !network_exhausted && !self.dispatch_open && self.dispatch_count > 0 {
+        let (status, success, error) = if status != 499 && !network_exhausted && !self.dispatch_open && self.dispatch_count > 0 {
             self.report.as_ref().map(|report| (report.status, report.success, report.error.clone()))
                 .unwrap_or((status, success, error))
         } else {
@@ -1466,7 +1791,7 @@ impl RequestTracker {
     }
 
     fn persistence_task(
-        &self,
+        &mut self,
         mut report: Option<RequestReport>,
         mut diagnostics: Option<DiagnosticContext>,
         downstream: Option<oneshot::Receiver<DownstreamOutcome>>,
@@ -1484,6 +1809,8 @@ impl RequestTracker {
         let started = self.started;
         let response_started = self.response_started;
         let caller_permit = self.caller_permit.clone();
+        let overload_guard = self.overload_guard.take();
+        let deferred_overload = std::mem::take(&mut self.overload_seen);
         activity.tasks.fetch_add(1, Ordering::SeqCst);
         Some(runtime.spawn(async move {
             let _caller_permit = caller_permit;
@@ -1509,7 +1836,17 @@ impl RequestTracker {
                 DOWNSTREAM_OUTCOME_TIMEOUT,
             )
             .await;
+            if let (Some(guard), Some(report)) = (overload_guard, &report) {
+                let cancelled = report.error.as_deref() == Some("service_stopping")
+                    || diagnostics.as_ref().is_some_and(|context| context.failure_phase.as_deref() == Some("downstream"));
+                Self::finish_admission(&*guard, if cancelled { 499 } else { report.status },
+                    report.success, report.retry_after);
+            }
             if let (Some(context), Some(report)) = (&diagnostics, &report) {
+                if deferred_overload {
+                    let outcome = if report.success { "recovered" } else if report.status == 499 { "cancelled" } else { "failed" };
+                    host.overload_outcome(&context.request_id, outcome, Some(&report.account_id));
+                }
                 _guard.0.request_sizes.record(context, report.success, report.status);
             }
             let record = async {
@@ -1537,7 +1874,7 @@ impl RequestTracker {
     }
 
     async fn persist(
-        &self,
+        &mut self,
         report: Option<RequestReport>,
         diagnostics: Option<DiagnosticContext>,
         downstream: Option<oneshot::Receiver<DownstreamOutcome>>,
@@ -1549,6 +1886,16 @@ impl RequestTracker {
 
     pub(super) async fn fail(&mut self, error: &ServiceError) {
         let dispatched = self.dispatch_open;
+        let owner_quota_resend = error.code == "previous_response_not_found"
+            && error.owner_quota.is_some() && error.upstream_not_sent;
+        if owner_quota_resend {
+            if let Some(evidence) = self.resend.as_mut() {
+                evidence.full_input_requested = true;
+            }
+        }
+        if error.availability.is_some() {
+            self.route_rejected(error);
+        }
         self.attempt_error(error);
         if error.code == super::network_recovery::CODE {
             // Keep each attempt's original transport error, but expose the
@@ -1572,7 +1919,14 @@ impl RequestTracker {
         if dispatched && error.retry_after.is_some() {
             self.set_retry_after(error.retry_after);
         }
-        self.complete(error.status, false, None, Some(error.code.to_string()))
+        // Codex needs previous_response_not_found on the wire to resend input.
+        // Preserve the known local reason in the log without reclassifying a real dispatch.
+        let category = if self.dispatch_count == 0 && owner_quota_resend {
+            "owner_quota_resend_required"
+        } else {
+            error.code
+        };
+        self.complete(error.status, false, None, Some(category.to_string()))
             .await;
     }
 

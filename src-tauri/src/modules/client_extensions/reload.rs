@@ -1,8 +1,7 @@
 //! Reload only the running Codex backends belonging to an edited profile.
 //! Opening another app-server would acknowledge the RPC but leave the user's threads unchanged.
 
-use super::CODEX_DEFAULT_TARGET_ID;
-use crate::modules::{codex_app_injection, codex_cli_daemon, codex_instance, logger, process};
+use crate::modules::{codex_app_injection, codex_cli_daemon, logger, process};
 use futures_util::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -62,35 +61,23 @@ struct Profile {
 }
 
 // The frontend passes IDs, never a socket address, path or executable.
-fn profiles(ids: BTreeSet<String>) -> Vec<Profile> {
-    let store = ids
-        .iter()
-        .any(|id| id != CODEX_DEFAULT_TARGET_ID)
-        .then(codex_instance::load_instance_store)
-        .and_then(Result::ok);
+fn profiles(ids: BTreeSet<String>) -> Result<Vec<Profile>, String> {
+    let targets = super::discover_targets()?;
     let processes = process::collect_codex_process_entries();
     ids.into_iter()
-        .filter_map(|id| {
-            let (home, pid) = if id == CODEX_DEFAULT_TARGET_ID {
-                (
-                    codex_instance::get_default_codex_home().ok()?,
-                    process::resolve_codex_pid_from_entries(None, None, &processes),
-                )
-            } else {
-                let key = id.strip_prefix("codex:")?;
-                let profile = store.as_ref()?.instances.iter().find(|i| i.id == key)?;
-                let home = PathBuf::from(&profile.user_data_dir);
-                if !home.is_absolute() {
-                    return None;
-                }
-                let pid = process::resolve_codex_pid_from_entries(
-                    profile.last_pid,
-                    Some(&profile.user_data_dir),
-                    &processes,
-                );
-                (home, pid)
-            };
-            Some(Profile { id, home, pid })
+        .map(|id| {
+            let target = targets
+                .iter()
+                .find(|target| target.target_id == id)
+                .ok_or_else(|| format!("未找到 CodexDock 实例：{id}"))?;
+            let config = target.mcp_config_path.as_deref().ok_or("MCP path")?;
+            let home = std::path::Path::new(config).parent().ok_or("Codex home")?;
+            let pid = process::resolve_codex_pid_from_entries(None, home.to_str(), &processes);
+            Ok(Profile {
+                id,
+                home: home.to_path_buf(),
+                pid,
+            })
         })
         .collect()
 }
@@ -114,7 +101,7 @@ pub async fn reload(
     )
     .await
     .map_err(|_| "profile timeout")?
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())??;
     Ok(stream::iter(profiles)
         .map(|profile| async move {
             let (desktop, cli) = tokio::join!(

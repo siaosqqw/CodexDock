@@ -25,7 +25,7 @@ fn path() -> Result<PathBuf, String> {
     // OpenAI device identity. We neither read nor alter hardware/device identifiers.
     Ok(dirs::data_local_dir()
         .ok_or("CODEX_DEVICE_RESTRICTION_DIRECTORY")?
-        .join("cockpit-tools-local")
+        .join("codex-desk-local")
         .join("codex-device-restrictions.sqlite"))
 }
 
@@ -287,5 +287,20 @@ pub async fn codex_allow_device_restriction_retry(
     })
     .await?;
     notify();
+    Ok(())
+}
+
+// A machine-local suspension cannot be transferred by changing the account ID.
+pub(crate) fn check_merge_sources(ids: &[String]) -> Result<(), String> {
+    let file = path()?;
+    if !file.try_exists().map_err(|e| e.to_string())? { return Ok(()); }
+    let db = store::open(&file)?;
+    for id in ids {
+        for scope in [DESKTOP, QUOTA, API, OAUTH, TOKEN] {
+            if store::read(&db, id, scope)?.is_some_and(|restriction| restriction.suspended) {
+                return Err("待合并卡片存在设备暂停记录，请先处理该卡片的设备限制".into());
+            }
+        }
+    }
     Ok(())
 }

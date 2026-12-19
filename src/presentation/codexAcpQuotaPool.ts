@@ -1,3 +1,5 @@
+import type { CodexAccount } from '../types/codex';
+import { poolIdentity, mergeQuotaSnapshot } from '../components/codex/codexPoolCapacity';
 import type { Account } from '../types/account';
 import type { WorkbuddyAccount } from '../types/workbuddy';
 import type { CodexLocalAccessCollection } from '../types/codexLocalAccess';
@@ -19,14 +21,23 @@ export interface AcpQuotaPool {
 }
 
 export function serviceQuotaPools(
-  collection: Pick<CodexLocalAccessCollection, 'accountIds' | 'pausedAccountIds'> | null,
+  collection: Pick<CodexLocalAccessCollection, 'accountIds' | 'pausedAccountIds' | 'officialAccountBindings'> | null,
   context: NonNullable<Parameters<typeof summarizeCodexQuotaPool>[1]>,
   antigravity: readonly Account[],
   workbuddy: readonly WorkbuddyAccount[],
+  identityIds?: Record<string, string>,
 ) {
   // ACP picker rows use the API-key shape, but their balances live on the platform accounts.
   const ids = new Set(collection?.accountIds);
-  const codexMembers = context.sourceAccounts.filter(({ id }) => ids.has(id) && !isCodexApiServiceAcpMember(id));
+  const selected = new Map<string, CodexAccount>();
+  const now = Date.now();
+  for (const account of context.sourceAccounts) {
+    if (!ids.has(account.id) || isCodexApiServiceAcpMember(account.id)) continue;
+    const identity = poolIdentity(account, collection?.officialAccountBindings, identityIds);
+    const previous = selected.get(identity);
+    selected.set(identity, previous ? mergeQuotaSnapshot(previous, account, now) : account);
+  }
+  const codexMembers = [...selected.values()];
   return {
     ...summarizeCodexQuotaPool(codexMembers, context),
     codexMembers,

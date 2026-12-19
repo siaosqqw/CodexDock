@@ -296,7 +296,9 @@ async fn native_official_preflight_fallbacks(
         let Some(source) = raw.iter().find(|source| source.id == account.id) else {
             continue;
         };
-        if native_local_fallback_model(collection, key, plan, request, source).is_err() {
+        if host.credential_rejected(source)
+            || native_local_fallback_model(collection, key, plan, request, source).is_err()
+        {
             continue;
         }
         intents.insert(
@@ -344,6 +346,7 @@ async fn native_prepare_official_local_fallback(
     request: native_contract::RouteRequest,
     intent: NativeOfficialLocalIntent,
     scope: &str,
+    previous: Option<&native_contract::Route>,
 ) -> Result<native_contract::Route, native_contract::ServiceError> {
     let collection = host.collection().await?;
     let key = native_caller_key(&collection, caller).map_err(|_| {
@@ -399,6 +402,24 @@ async fn native_prepare_official_local_fallback(
         ));
     }
     let upstream = native_local_fallback_model(&collection, key, &plan, &request, &source)?;
+    check_budget_pricing(&collection, key, &upstream)?;
+    // A preflight fallback already holds the selecting route's admission.
+    // A later refresh/fallback must still respect any intervening quarantine.
+    let check_overload = || {
+        if let Some(pool) = previous.and_then(|_| host.overload_pool(caller)) {
+            match pool.status(&source.id) {
+                DeskOverloadStatus::Normal => {}
+                DeskOverloadStatus::Cooling { retry_at } => {
+                    return Err(overload_pool_exhausted_error(Some(retry_at)));
+                }
+                DeskOverloadStatus::Testing | DeskOverloadStatus::Ready { .. } => {
+                    return Err(overload_pool_exhausted_error(None));
+                }
+            }
+        }
+        Ok(())
+    };
+    check_overload()?;
     let cooldown = host
         .cooldowns
         .lock()
@@ -427,6 +448,7 @@ async fn native_prepare_official_local_fallback(
         request.requires_permit,
     )
     .await?;
+    check_overload()?;
     let route = native_route_for_reserved_account(
         host,
         &collection,
@@ -437,7 +459,11 @@ async fn native_prepare_official_local_fallback(
         request.auxiliary.as_deref() == Some("responses.websocket"),
     )
     .await?;
-    native_attach_official_fallback(host, caller, route, intent, scope).await
+    let mut route = native_attach_official_fallback(host, caller, route, intent, scope).await?;
+    if let Some(previous) = previous {
+        route.overload.clone_from(&previous.overload);
+    }
+    Ok(route)
 }
 
 async fn native_refresh_route(
@@ -496,6 +522,7 @@ async fn native_refresh_route(
             failure: failure.clone(),
         },
         scope,
+        Some(previous),
     )
     .await
 }
@@ -556,6 +583,7 @@ async fn native_fallback_to_local(
         request,
         NativeOfficialLocalIntent { snapshot, failure },
         scope,
+        Some(failed),
     )
     .await
     .map(Some)

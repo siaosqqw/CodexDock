@@ -290,6 +290,7 @@ interface GeneralConfig extends AntigravityDesktopSettings {
   auto_switch_account_scope_mode?: string;
   auto_switch_selected_account_ids?: string[];
   codex_auto_switch_enabled?: boolean;
+  codex_auto_switch_while_running?: boolean;
   codex_auto_switch_primary_threshold?: number;
   codex_auto_switch_secondary_threshold?: number;
   codex_auto_switch_account_scope_mode?: string;
@@ -781,6 +782,7 @@ export function useSettingsPageController() {
     useState<AutoSwitchAccountScopeMode>(AUTO_SWITCH_SCOPE_ALL_ACCOUNTS);
   const [autoSwitchSelectedAccountIds, setAutoSwitchSelectedAccountIds] = useState<string[]>([]);
   const [codexAutoSwitchEnabled, setCodexAutoSwitchEnabled] = useState(false);
+  const [codexAutoSwitchWhileRunning, setCodexAutoSwitchWhileRunning] = useState(false);
   const [codexAutoSwitchAccountScopeMode, setCodexAutoSwitchAccountScopeMode] =
     useState<AutoSwitchAccountScopeMode>(AUTO_SWITCH_SCOPE_ALL_ACCOUNTS);
   const [codexAutoSwitchSelectedAccountIds, setCodexAutoSwitchSelectedAccountIds] = useState<
@@ -1048,6 +1050,8 @@ export function useSettingsPageController() {
   }, []);
 
   useEffect(() => {
+    // StrictMode runs cleanup and setup again with the same ref.
+    mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       if (unlockFireworksTimerRef.current !== null) {
@@ -1329,6 +1333,7 @@ export function useSettingsPageController() {
       auto_switch_account_scope_mode: autoSwitchAccountScopeMode,
       auto_switch_selected_account_ids: autoSwitchSelectedAccountIds,
       codex_auto_switch_account_scope_mode: codexAutoSwitchAccountScopeMode,
+      codex_auto_switch_while_running: codexAutoSwitchWhileRunning,
       codex_auto_switch_selected_account_ids: codexAutoSwitchSelectedAccountIds,
       quota_alert_enabled: quotaAlertEnabled,
       quota_alert_threshold: Number.isNaN(parsedQuotaAlertThreshold)
@@ -1623,6 +1628,7 @@ export function useSettingsPageController() {
     autoSwitchAccountScopeMode,
     autoSwitchSelectedAccountIds,
     codexAutoSwitchAccountScopeMode,
+    codexAutoSwitchWhileRunning,
     codexAutoSwitchSelectedAccountIds,
     quotaAlertEnabled,
     quotaAlertThreshold,
@@ -2000,6 +2006,7 @@ export function useSettingsPageController() {
       );
       setAutoSwitchSelectedAccountIds(config.auto_switch_selected_account_ids ?? []);
       setCodexAutoSwitchEnabled(config.codex_auto_switch_enabled ?? false);
+      setCodexAutoSwitchWhileRunning(config.codex_auto_switch_while_running ?? false);
       setCodexAutoSwitchAccountScopeMode(
         normalizeAutoSwitchAccountScopeMode(config.codex_auto_switch_account_scope_mode),
       );
@@ -3496,6 +3503,7 @@ export function useSettingsPageController() {
     codexAutoRefreshCustomMode,
     codexAutoRefreshIsPreset,
     codexAutoSwitchAccountScopeMode,
+    codexAutoSwitchWhileRunning,
     codexAutoSwitchEnabled,
     codexAutoSwitchSelectedAccountIds,
     codexGroups,
@@ -3710,6 +3718,7 @@ export function useSettingsPageController() {
     setCodexAutoRefreshPlanTypes,
     setCodexAutoRefreshCustomMode,
     setCodexAutoSwitchAccountScopeMode,
+    setCodexAutoSwitchWhileRunning,
     setCodexAutoSwitchSelectedAccountIds,
     setCodexHideRelayQuota,
     setCodexLaunchCandidates,

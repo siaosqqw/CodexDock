@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Children, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { deferred, loadHookModule, settlePromises } from '../../../tests/helpers/reactHookHarness';
 import type { CodexLocalAccessRequestAttempt } from '../../types/codexLocalAccess';
@@ -7,6 +8,7 @@ import type { CodexLocalAccessRequestAttempt } from '../../types/codexLocalAcces
 async function mountRequest(
   attempts: CodexLocalAccessRequestAttempt[], tiers: Record<string, unknown> = {},
   clear?: (request: string, sequence: number) => Promise<void>,
+  writeText?: (value: string) => Promise<void>,
 ) {
   const t = (key: string) => key;
   const modal = loadHookModule(new URL('./CodexRequestDetailModal.tsx', import.meta.url), {
@@ -26,7 +28,7 @@ async function mountRequest(
     './CodexCapabilityFallbackTrace': { CodexCapabilityFallbackTrace: () => null },
     './CodexAuthorizationFallbackTrace': { CodexAuthorizationFallbackTrace: () => null },
     './CodexRequestIdentityHeaders': { CodexRequestIdentityHeaders: () => null },
-  }, { document: { body: {} } });
+  }, { document: { body: {} }, navigator: { clipboard: { writeText } } });
   modal.render(() => modal.exports.CodexRequestDetailModal({
     event: { requestId: 'example', success: true, ...tiers },
     maskAccountText: (name: string) => name,
@@ -49,6 +51,23 @@ function attempt(sequence: number, bytes?: number): CodexLocalAccessRequestAttem
     startedAtMs: 0, latencyMs: 1, success: true, upstreamRequestBytes: bytes,
   };
 }
+
+test('stream timing separates first event, text and upstream attempt without inferring old rows', async () => {
+  const timing = { stream: 'websocket', initialLocalPrepareMs: 0, firstUpstreamResponseMs: 11, firstTextMs: 45 };
+  const html = await renderRequest([attempt(1)], { firstResponseMs: 17, responseTiming: timing });
+  assert.match(html, /WebSocket/);
+  assert.match(html, /firstResponse<[^>]+><strong>17 ms/);
+  assert.match(html, /initialLocalPrepare<[^>]+><strong>0 ms/);
+  assert.match(html, /firstUpstreamResponse<[^>]+><strong>11 ms/);
+  assert.match(html, /firstText<[^>]+><strong>45 ms/);
+  assert.match(html, /codex-request-transport">http</);
+  const onlyTools = await renderRequest([attempt(1)], {
+    firstResponseMs: 12, responseTiming: { ...timing, stream: 'sse', firstTextMs: null },
+  });
+  assert.match(onlyTools, /HTTP SSE/);
+  assert.match(onlyTools, /firstText<[^>]+><strong>—/);
+  assert.doesNotMatch(await renderRequest([attempt(1)], { firstResponseMs: 12 }), /clientStream|firstText/);
+});
 
 test('shows recorded upstream sizes on their own attempts without a client size breakdown', async () => {
   const html = await renderRequest([attempt(1, 512), attempt(2, 2048), attempt(3), attempt(4, 0)]);
@@ -165,5 +184,56 @@ test('reports stale binding errors inside the modal without claiming a release',
   const html = renderToStaticMarkup(modal.flush());
   assert.match(html, /role="alert".*requestDetail\.affinityChanged/);
   assert.doesNotMatch(html, /affinity\.cleared/);
+  modal.unmount();
+});
+
+function findCopyAction(view: ReactNode, label: string): (() => void) | undefined {
+  for (const node of Children.toArray(view)) {
+    if (!isValidElement<{ children?: ReactNode; onClick?: () => void }>(node)) continue;
+    if (node.type === 'button' && Children.toArray(node.props.children).includes(label)) return node.props.onClick;
+    const action = findCopyAction(node.props.children, label);
+    if (action) return action;
+  }
+}
+
+test('the shared dialog copies only a sanitized report and shows feedback beside its button', async () => {
+  const copied: string[] = [];
+  const modal = await mountRequest([{ ...attempt(1), accountEmail: 'fake@example.test' }],
+    { latencyMs: 155, errorMessage: 'private-error' }, undefined, async value => {
+      copied.push(value);
+      if (copied.length > 1) throw new Error('private-clipboard-error');
+    });
+  const copyReport = findCopyAction(modal.flush(), '复制脱敏诊断');
+  assert.ok(copyReport);
+  assert.deepEqual(copied, []);
+  copyReport();
+  await settlePromises();
+  assert.equal(copied.length, 1);
+  assert.match(copied[0], /总耗时 155 ms[\s\S]*账号 A/);
+  assert.doesNotMatch(copied[0], /example|private|fake/);
+  assert.match(renderToStaticMarkup(modal.flush()), /复制脱敏诊断<\/button><span role="status">已复制脱敏诊断/);
+  copyReport();
+  await settlePromises();
+  const html = renderToStaticMarkup(modal.flush());
+  assert.match(html, /复制脱敏诊断<\/button><span role="alert">复制失败/);
+  assert.doesNotMatch(html, /private-clipboard-error|已复制脱敏诊断/);
+  modal.unmount();
+});
+
+test('copying a different field invalidates a pending sanitized clipboard notice', async () => {
+  const pending = deferred<void>();
+  const modal = await mountRequest([attempt(1)], { latencyMs: 20 }, undefined, async value => {
+    if (value !== 'example') await pending.promise;
+  });
+  const copyReport = findCopyAction(modal.flush(), '复制脱敏诊断');
+  const copyId = findCopyAction(modal.flush(), 'common.copy');
+  assert.ok(copyReport && copyId);
+  copyReport();
+  copyId();
+  pending.resolve();
+  await settlePromises();
+  const html = renderToStaticMarkup(modal.flush());
+  assert.match(html, /common.success/);
+  assert.doesNotMatch(html, /已复制脱敏诊断/);
   modal.unmount();
 });

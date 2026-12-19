@@ -35,6 +35,13 @@ test('a saved Codex account releases the list spinner and cannot be replaced by 
   assert.equal(store.getState().accounts[0].token_generation, 2);
   assert.equal(store.getState().currentAccount?.token_generation, 2);
 
+  const duplicate = { ...saved, desk_identity_id: 'another-card', user_id: 'member', account_id: 'workspace' };
+  store.setState({ accounts: [duplicate] });
+  store.getState().applyAccountSnapshot({ ...saved, user_id: 'member', account_id: 'workspace' });
+  assert.equal(store.getState().accounts[0].desk_identity_id, 'another-card');
+  store.getState().applyAccountSnapshot({ ...saved, user_id: 'member', account_id: 'different-workspace' });
+  assert.equal(store.getState().accounts[0].desk_identity_id, undefined);
+
   // A mutation during the very first load must still discover the other accounts.
   const first = deferred<CodexAccount[]>();
   const reloaded = deferred<CodexAccount[]>();
@@ -55,4 +62,22 @@ test('a saved Codex account releases the list spinner and cannot be replaced by 
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(store.getState().loading, false);
   assert.deepEqual(store.getState().accounts.map((a) => a.id), ['fixture', 'other']);
+
+  // IPC returns separate objects. A real change, even inside a nested field, must
+  // replace the snapshot, while repeated reads can keep the existing references.
+  const stable = store.getState().accounts;
+  const active = stable[0];
+  store.setState({ currentAccount: active });
+  let snapshot = structuredClone(stable);
+  mockIPC((command) => command === 'get_current_codex_account' ? structuredClone(snapshot[0]) : structuredClone(snapshot));
+  await Promise.all([store.getState().fetchAccounts(), store.getState().fetchCurrentAccount()]);
+  assert.equal(store.getState().accounts, stable);
+  assert.equal(store.getState().currentAccount, active);
+  snapshot = [{ ...active, tags: ['recent'] }, ...stable.slice(1)];
+  await Promise.all([store.getState().fetchAccounts(), store.getState().fetchCurrentAccount()]);
+  assert.deepEqual(store.getState().accounts[0].tags, ['recent']);
+  assert.deepEqual(store.getState().currentAccount?.tags, ['recent']);
+  snapshot.reverse();
+  await store.getState().fetchAccounts();
+  assert.deepEqual(store.getState().accounts.map(account => account.id), snapshot.map(account => account.id));
 });

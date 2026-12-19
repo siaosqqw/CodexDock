@@ -1,4 +1,4 @@
-import { Children, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Children, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Ellipsis, ListFilter } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -29,7 +29,6 @@ export function ResponsiveDisclosure({
   const id = useId();
   const internalPointer = useRef<PointerEvent | null>(null);
   const [open, setOpen] = useState(false);
-  const [rowPosition, setRowPosition] = useState<CSSProperties>();
   const name = label ?? t('common.moreActions');
   const toolbarActions = toolbarActionLimit !== null && variant === 'actions';
   const actionItems = toolbarActions ? Children.toArray(children).map((child, index) => (
@@ -76,7 +75,23 @@ export function ResponsiveDisclosure({
   }, [toolbarActions, overflow]);
 
   useLayoutEffect(() => {
-    if (!panelOpen || (!toolbarActions && variant !== 'settings')) return;
+    if (!panelOpen) return;
+    if (variant === 'row') {
+      const element = panel.current;
+      const rect = trigger.current?.getBoundingClientRect();
+      if (!element || !rect) return;
+      // Portaled actions can include account details. Measure the actual menu
+      // before choosing a side so the last actions stay in reach.
+      const below = window.innerHeight - rect.bottom - 14;
+      const above = rect.top - 14;
+      const openUp = below < element.offsetHeight && above > below;
+      element.style.right = `${Math.max(8, window.innerWidth - Math.max(rect.right, element.offsetWidth + 8))}px`;
+      element.style.maxHeight = `${Math.max(0, openUp ? above : below)}px`;
+      if (openUp) element.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+      else element.style.top = `${rect.bottom + 6}px`;
+      return;
+    }
+    if (!toolbarActions && variant !== 'settings') return;
     const element = panel.current;
     const anchor = trigger.current?.parentElement;
     if (!element || !anchor) return;
@@ -103,7 +118,13 @@ export function ResponsiveDisclosure({
 
     placePanel();
     window.addEventListener('resize', placePanel);
-    return () => window.removeEventListener('resize', placePanel);
+    return () => {
+      window.removeEventListener('resize', placePanel);
+      // The closed menu stays mounted for toolbar measurements. Restore its CSS anchor.
+      for (const property of ['left', 'right', 'top', 'bottom', 'max-height']) {
+        element.style.removeProperty(property);
+      }
+    };
   }, [panelOpen, toolbarActions, variant, toolbarActionLimit]);
 
   if (toolbarActionLimit !== null && variant === 'filters') return <>{children}</>;
@@ -116,7 +137,6 @@ export function ResponsiveDisclosure({
       className={portalOpen ? 'responsive-disclosure-row-popup' : 'responsive-disclosure-panel'}
       data-open={panelOpen}
       inert={toolbarActions && !panelOpen ? true : undefined}
-      style={portalOpen ? rowPosition : undefined}
       onClick={portalOpen ? (event) => {
         if (event.target instanceof Element && event.target.closest('button')) {
           event.stopPropagation();
@@ -141,19 +161,7 @@ export function ResponsiveDisclosure({
       title={name}
       aria-controls={id}
       aria-expanded={panelOpen}
-      onClick={(event) => {
-        if (variant === 'row' && !open) {
-          const rect = event.currentTarget.getBoundingClientRect();
-          const below = window.innerHeight - rect.bottom;
-          setRowPosition({
-            right: Math.max(8, window.innerWidth - Math.max(rect.right, 216)),
-            ...(below >= 220
-              ? { top: rect.bottom + 6, maxHeight: below - 14 }
-              : { bottom: window.innerHeight - rect.top + 6, maxHeight: rect.top - 14 }),
-          });
-        }
-        setOpen(value => !value);
-      }}
+      onClick={() => setOpen(value => !value)}
     >
       {icon ?? (variant === 'filters' ? <ListFilter size={16} /> : <Ellipsis size={16} />)}
       {showLabel && <span>{name}</span>}

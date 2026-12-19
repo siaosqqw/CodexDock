@@ -34,9 +34,9 @@ fn parse_persisted_enum<T: serde::de::DeserializeOwned>(value: String) -> Option
 }
 
 /// 默认 WebSocket 端口
-pub const DEFAULT_WS_PORT: u16 = 19528;
+pub const DEFAULT_WS_PORT: u16 = 21528;
 /// 默认网页查询服务端口
-pub const DEFAULT_REPORT_PORT: u16 = 18081;
+pub const DEFAULT_REPORT_PORT: u16 = 21081;
 
 /// 端口尝试范围（从配置端口开始，最多尝试 100 个）
 pub const PORT_RANGE: u16 = 100;
@@ -330,6 +330,8 @@ pub struct UserConfig {
     /// 是否启用自动切号
     #[serde(default = "default_auto_switch_enabled")]
     pub auto_switch_enabled: bool,
+    #[serde(default)]
+    pub auto_switch_weekly_reset_first: bool,
     /// 自动切号阈值（百分比），任意模型配额低于此值触发
     #[serde(default = "default_auto_switch_threshold")]
     pub auto_switch_threshold: i32,
@@ -348,6 +350,8 @@ pub struct UserConfig {
     /// 是否启用 Codex 自动切号
     #[serde(default = "default_codex_auto_switch_enabled")]
     pub codex_auto_switch_enabled: bool,
+    #[serde(default)]
+    pub codex_auto_switch_while_running: bool,
     /// Codex 短周期自动切号阈值；缺少时长时用于 primary_window（百分比）
     #[serde(default = "default_codex_auto_switch_primary_threshold")]
     pub codex_auto_switch_primary_threshold: i32,
@@ -542,7 +546,7 @@ fn default_codex_sync_wsl() -> bool {
     false
 }
 fn default_codex_app_ui_injection_enabled() -> bool {
-    true
+    false
 }
 fn default_codex_wsl_config_dir() -> String {
     String::new()
@@ -611,7 +615,7 @@ fn default_floating_card_confirm_on_close() -> bool {
     true
 }
 pub fn default_auto_backup_enabled() -> bool {
-    true
+    false
 }
 pub fn default_auto_backup_include_accounts() -> bool {
     true
@@ -714,10 +718,10 @@ fn default_openclaw_auth_overwrite_on_switch() -> bool {
     false
 }
 fn default_codex_launch_on_switch() -> bool {
-    true
+    false
 }
 fn default_codex_auto_restore_takeover_on_launch() -> bool {
-    true
+    false
 }
 fn default_antigravity_dual_switch_no_restart_enabled() -> bool {
     false
@@ -935,12 +939,14 @@ impl Default for UserConfig {
             antigravity_desktop_layout: AntigravityDesktopLayout::default(),
             antigravity_desktop_permission: AntigravityDesktopPermission::default(),
             auto_switch_enabled: default_auto_switch_enabled(),
+            auto_switch_weekly_reset_first: false,
             auto_switch_threshold: default_auto_switch_threshold(),
             auto_switch_scope_mode: default_auto_switch_scope_mode(),
             auto_switch_selected_group_ids: default_auto_switch_selected_group_ids(),
             auto_switch_account_scope_mode: default_auto_switch_account_scope_mode(),
             auto_switch_selected_account_ids: default_auto_switch_selected_account_ids(),
             codex_auto_switch_enabled: default_codex_auto_switch_enabled(),
+            codex_auto_switch_while_running: false,
             codex_auto_switch_primary_threshold: default_codex_auto_switch_primary_threshold(),
             codex_auto_switch_secondary_threshold: default_codex_auto_switch_secondary_threshold(),
             codex_auto_switch_account_scope_mode: default_codex_auto_switch_account_scope_mode(),

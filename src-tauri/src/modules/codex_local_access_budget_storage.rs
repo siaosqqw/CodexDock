@@ -1,5 +1,5 @@
 // Small per-key accounting snapshots are independent of display history and
-// collection settings. Reads happen on first API use, never on account listing.
+// collection settings. Only first use and explicit route previews read snapshots.
 static BUDGET_RESTORED: std::sync::LazyLock<Mutex<HashSet<String>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashSet::new()));
 static BUDGET_RESTORE_FLIGHTS: std::sync::LazyLock<
@@ -7,11 +7,14 @@ static BUDGET_RESTORE_FLIGHTS: std::sync::LazyLock<
 > = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn key_budget_path(id: &str) -> Result<PathBuf, String> {
+    Ok(key_budget_path_at(&account::get_data_dir()?, id))
+}
+
+pub(super) fn key_budget_path_at(root: &Path, id: &str) -> PathBuf {
     // File names never interpolate externally supplied account/key identifiers.
     use sha2::{Digest, Sha256};
-    Ok(account::get_data_dir()?
-        .join("codex_key_budgets")
-        .join(format!("{:x}.json", Sha256::digest(id.as_bytes()))))
+    root.join("codex_key_budgets")
+        .join(format!("{:x}.json", Sha256::digest(id.as_bytes())))
 }
 
 fn save_key_budget_to_path(path: &Path, usage: &CodexApiKeyBudgetUsage) -> Result<(), String> {
@@ -93,51 +96,18 @@ async fn persist_key_budget(id: String, usage: CodexApiKeyBudgetUsage) -> Result
     .map_err(|error| error.to_string())?
 }
 
-async fn restore_key_budget(
-    bridge: &NativeHostBridge,
-    caller: &native_contract::Caller,
-) -> Result<(), native_contract::ServiceError> {
-    if bridge.collection_override.is_some()
-        || matches!(
-            caller.id.as_str(),
-            NATIVE_INTERNAL_CALLER | NATIVE_PRIMARY_CALLER
-        )
-    {
-        return Ok(());
-    }
-    let restored = || {
-        BUDGET_RESTORED
-            .lock()
-            .is_ok_and(|keys| keys.contains(&caller.id))
-    };
-    if restored() {
-        return Ok(());
-    }
-    let flight = {
-        let mut flights = BUDGET_RESTORE_FLIGHTS.lock().map_err(|_| {
-            native_error(
-                503,
-                "budget_storage_unavailable",
-                "Budget accounting unavailable",
-            )
-        })?;
-        flights.retain(|_, value| value.strong_count() > 0);
-        let flight = flights
-            .get(&caller.id)
-            .and_then(std::sync::Weak::upgrade)
-            .unwrap_or_else(|| Arc::new(TokioMutex::new(())));
-        flights.insert(caller.id.clone(), Arc::downgrade(&flight));
-        flight
-    };
-    let _guard = tokio::time::timeout(Duration::from_secs(3), flight.lock())
-        .await
-        .map_err(|_| native_error(503, "budget_storage_unavailable", "Budget accounting busy"))?;
-    if restored() {
-        return Ok(());
-    }
-    let id = caller.id.clone();
+fn key_budget_needs_restore(bridge: &NativeHostBridge, id: &str) -> bool {
+    bridge.collection_override.is_none()
+        && !matches!(id, NATIVE_INTERNAL_CALLER | NATIVE_PRIMARY_CALLER)
+        && !BUDGET_RESTORED.lock().is_ok_and(|keys| keys.contains(id))
+}
+
+async fn read_key_budget_snapshot(
+    id: &str,
+) -> Result<Option<CodexApiKeyBudgetUsage>, native_contract::ServiceError> {
+    let id = id.to_owned();
     let task = tokio::task::spawn_blocking(move || {
-        let path = key_budget_path(&id)?;
+        let path = key_budget_path_at(&account::resolve_data_dir()?, &id);
         match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str::<CodexApiKeyBudgetUsage>(&text)
                 .map(Some)
@@ -146,7 +116,7 @@ async fn restore_key_budget(
             Err(error) => Err(error.to_string()),
         }
     });
-    let usage = tokio::time::timeout(Duration::from_secs(3), task)
+    tokio::time::timeout(Duration::from_secs(3), task)
         .await
         .map_err(|_| {
             native_error(
@@ -168,7 +138,39 @@ async fn restore_key_budget(
                 "budget_storage_unavailable",
                 "Budget accounting read failed",
             )
+        })
+}
+
+async fn restore_key_budget(
+    bridge: &NativeHostBridge,
+    caller: &native_contract::Caller,
+) -> Result<(), native_contract::ServiceError> {
+    if !key_budget_needs_restore(bridge, &caller.id) {
+        return Ok(());
+    }
+    let flight = {
+        let mut flights = BUDGET_RESTORE_FLIGHTS.lock().map_err(|_| {
+            native_error(
+                503,
+                "budget_storage_unavailable",
+                "Budget accounting unavailable",
+            )
         })?;
+        flights.retain(|_, value| value.strong_count() > 0);
+        let flight = flights
+            .get(&caller.id)
+            .and_then(std::sync::Weak::upgrade)
+            .unwrap_or_else(|| Arc::new(TokioMutex::new(())));
+        flights.insert(caller.id.clone(), Arc::downgrade(&flight));
+        flight
+    };
+    let _guard = tokio::time::timeout(Duration::from_secs(3), flight.lock())
+        .await
+        .map_err(|_| native_error(503, "budget_storage_unavailable", "Budget accounting busy"))?;
+    if !key_budget_needs_restore(bridge, &caller.id) {
+        return Ok(());
+    }
+    let usage = read_key_budget_snapshot(&caller.id).await?;
     if let Some(usage) = usage {
         let mut runtime = gateway_runtime().lock().await;
         if let Some(key) = runtime.collection.as_mut().and_then(|collection| {

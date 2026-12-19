@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { ResponsiveDisclosure } from '../ResponsiveDisclosure';
 import { useDurableUiSetting } from '../../hooks/useDurableUiSetting';
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -21,6 +22,10 @@ import type {
   CodexTrashedSessionRecord,
 } from '../../types/codex';
 import type { InstanceProfile } from '../../types/instance';
+import { readSessionIndex, useSessionJump } from './codexSessionNavigation';
+import {
+  findSessionRows, indexSessionLocations, searchSessionLocations, sessionInstanceLabel, type SessionTarget,
+} from './codexSessionSearch';
 import { useCodexInstanceStore } from '../../stores/useCodexInstanceStore';
 import { validateSessionImportPaths } from '../../services/codexInstanceService';
 import {
@@ -108,10 +113,6 @@ function buildGroups(sessions: CodexSessionRecord[]): SessionGroup[] {
     );
 }
 
-function buildDefaultExpandedGroups(_groups: SessionGroup[]): string[] {
-  return [];
-}
-
 function formatRelativeTime(value: number | null | undefined, isZh: boolean): string {
   if (!value) return isZh ? '时间未知' : 'Unknown';
   const diffSeconds = Math.max(0, Math.floor(Date.now() / 1000) - value);
@@ -157,6 +158,11 @@ function formatLargeNumber(value: number): string {
     return `${(value / 1_000).toFixed(1)}K`;
   }
   return value.toLocaleString();
+}
+
+// Token totals are keyed by session ID and cannot identify a specific copy.
+function canShowTokenStats(session: CodexSessionRecord, target: SessionTarget | null): boolean {
+  return target?.sessionId !== session.sessionId || session.locations.length === 1;
 }
 
 function formatTokenStats(stats?: CodexSessionTokenStats): string {
@@ -238,7 +244,9 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
   const refreshInstances = useCodexInstanceStore((state) => state.refreshInstances);
   const syncThreadsAcrossInstances = useCodexInstanceStore((state) => state.syncThreadsAcrossInstances);
   const syncSessionsToInstance = useCodexInstanceStore((state) => state.syncSessionsToInstance);
-  const listSessionsAcrossInstances = useCodexInstanceStore((state) => state.listSessionsAcrossInstances);
+  const jump = useSessionJump();
+  const openedFromSearch = useRef(jump !== null);
+  const locatedRow = useRef<HTMLDivElement>(null);
   const getSessionTokenStatsAcrossInstances = useCodexInstanceStore(
     (state) => state.getSessionTokenStatsAcrossInstances,
   );
@@ -303,10 +311,10 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
   const [message, setMessage] = useState<MessageState | null>(null);
   const [copiedSessionId, setCopiedSessionId] = useState<string | null>(null);
   const [tokenStatsBySessionId, setTokenStatsBySessionId] = useState<SessionTokenStatsMap>({});
-  const [loadingTokenGroupCwds, setLoadingTokenGroupCwds] = useState<string[]>([]);
-  const [loadedTokenGroupCwds, setLoadedTokenGroupCwds] = useState<string[]>([]);
-  const [titleSearchInput, setTitleSearchInput] = useState('');
-  const [appliedTitleSearch, setAppliedTitleSearch] = useState('');
+  const [loadingTokenIds, setLoadingTokenIds] = useState<string[]>([]);
+  const [loadedTokenIds, setLoadedTokenIds] = useState<string[]>([]);
+  const [searchInput, setSearchInput] = useState('');
+  const [target, setTarget] = useState<SessionTarget | null>(null);
   const [sessionKindFilter, setSessionKindFilter] = useState<CodexSessionKindFilter>('conversation');
   const [sessionView, setSessionView] = useState<SessionManagerView>(initialView);
   const [sessionLocationTarget, setSessionLocationTarget] = useState<{
@@ -348,17 +356,23 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
     scrollKey: sessionLocationErrorScrollKey,
     set: setSessionLocationError,
   } = useModalErrorState();
-  const hasInitializedExpandedGroupsRef = useRef(false);
   const loadSessionsPromiseRef = useRef<Promise<void> | null>(null);
   const copyResetTimerRef = useRef<number | null>(null);
   const tokenStatsVersionRef = useRef(0);
   const transferTaskIdRef = useRef<string | null>(null);
   const isZh = i18n.resolvedLanguage?.toLowerCase().startsWith('zh') ?? true;
 
-  const visibleSessions = useMemo(
-    () => filterCodexSessionsByKind(sessions, sessionKindFilter),
-    [sessionKindFilter, sessions],
-  );
+  const hasAppliedSearch = Boolean(searchInput.trim());
+  const searchIndex = useMemo(() => {
+    if (!hasAppliedSearch) return null;
+    return indexSessionLocations(target ? sessions.filter(row => row.sessionId === target.sessionId) : sessions);
+  }, [hasAppliedSearch, sessions, target]);
+  const visibleSessions = useMemo(() => {
+    const rows = searchIndex
+      ? findSessionRows(sessions, searchSessionLocations(searchIndex, searchInput), target)
+      : sessions;
+    return filterCodexSessionsByKind(rows, sessionKindFilter);
+  }, [searchIndex, searchInput, sessionKindFilter, sessions, target]);
   const groupedSessions = useMemo(() => buildGroups(visibleSessions), [visibleSessions]);
   const allSessionIds = useMemo(
     () => Array.from(new Set(visibleSessions.map((session) => session.sessionId))),
@@ -369,8 +383,8 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
   const selectedExportIdSet = useMemo(() => new Set(selectedExportIds), [selectedExportIds]);
   const removedExportIdSet = useMemo(() => new Set(removedExportIds), [removedExportIds]);
   const selectedImportIdSet = useMemo(() => new Set(selectedImportIds), [selectedImportIds]);
-  const loadingTokenGroupSet = useMemo(() => new Set(loadingTokenGroupCwds), [loadingTokenGroupCwds]);
-  const loadedTokenGroupSet = useMemo(() => new Set(loadedTokenGroupCwds), [loadedTokenGroupCwds]);
+  const loadingTokenSet = useMemo(() => new Set(loadingTokenIds), [loadingTokenIds]);
+  const loadedTokenSet = useMemo(() => new Set(loadedTokenIds), [loadedTokenIds]);
   const trashTotalSizeBytes = useMemo(
     () => trashedSessions.reduce((sum, session) => sum + (session.sizeBytes ?? 0), 0),
     [trashedSessions],
@@ -547,8 +561,6 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
     trashedSessions.every((session) => selectedTrashIdSet.has(session.sessionId));
   const trashBusy = restoring || purgingTrash || loadingTrash;
   const instanceCount = instances.length;
-  const hasAppliedSearch = Boolean(appliedTitleSearch);
-  const hasSearchInput = Boolean(titleSearchInput.trim());
   const transferProgress = transferTask?.progress ?? null;
   const transferPercent = clampPercent(transferProgress?.percent);
   const transferRunning = transferTask?.status === 'running';
@@ -581,6 +593,14 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
     [t, transferTask?.operation],
   );
 
+  const replaceSessions = useCallback((items: CodexSessionRecord[]) => {
+    tokenStatsVersionRef.current += 1;
+    setSessions(items);
+    setTokenStatsBySessionId({});
+    setLoadingTokenIds([]);
+    setLoadedTokenIds([]);
+  }, []);
+
   const loadSessions = useCallback(async () => {
     if (loadSessionsPromiseRef.current) {
       return await loadSessionsPromiseRef.current;
@@ -589,27 +609,11 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
     const task = (async () => {
       setLoading(true);
       try {
-        const nextSessions = await listSessionsAcrossInstances({
-          titleQuery: appliedTitleSearch || null,
-        });
-        const nextGroups = buildGroups(nextSessions);
-        const hasInitializedExpandedGroups = hasInitializedExpandedGroupsRef.current;
-        tokenStatsVersionRef.current += 1;
-        setSessions(nextSessions);
-        setTokenStatsBySessionId({});
-        setLoadingTokenGroupCwds([]);
-        setLoadedTokenGroupCwds([]);
-        setSelectedIds((prev) => prev.filter((id) => nextSessions.some((item) => item.sessionId === id)));
-        setExpandedGroups((prev) => {
-          const valid = prev.filter((cwd) => nextGroups.some((group) => group.cwd === cwd));
-
-          if (prev.length === 0) {
-            return hasInitializedExpandedGroups ? [] : buildDefaultExpandedGroups(nextGroups);
-          }
-
-          return valid.length > 0 ? valid : buildDefaultExpandedGroups(nextGroups);
-        });
-        hasInitializedExpandedGroupsRef.current = true;
+        const nextSessions = await readSessionIndex();
+        replaceSessions(nextSessions);
+        // A located copy may be grouped under a different project from the original.
+        const paths = new Set(nextSessions.flatMap(row => row.locations.map(location => location.cwd)));
+        setExpandedGroups(prev => prev.filter(cwd => paths.has(cwd)));
       } catch (error) {
         setMessage({ text: String(error), tone: 'error' });
       } finally {
@@ -625,23 +629,12 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
         loadSessionsPromiseRef.current = null;
       }
     }
-  }, [appliedTitleSearch, listSessionsAcrossInstances]);
+  }, [replaceSessions]);
 
-  const loadTokenStatsForGroups = useCallback(
-    async (groups: SessionGroup[]) => {
-      if (groups.length === 0) {
-        return;
-      }
-
-      const groupCwds = groups.map((group) => group.cwd);
-      const sessionIds = Array.from(new Set(groups.flatMap((group) => group.sessions.map((session) => session.sessionId))));
-      if (sessionIds.length === 0) {
-        setLoadedTokenGroupCwds((prev) => Array.from(new Set([...prev, ...groupCwds])));
-        return;
-      }
-
+  const loadTokenStats = useCallback(
+    async (sessionIds: string[]) => {
       const requestVersion = tokenStatsVersionRef.current;
-      setLoadingTokenGroupCwds((prev) => Array.from(new Set([...prev, ...groupCwds])));
+      setLoadingTokenIds((prev) => Array.from(new Set([...prev, ...sessionIds])));
 
       try {
         const stats = await getSessionTokenStatsAcrossInstances(sessionIds);
@@ -664,8 +657,9 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
         if (tokenStatsVersionRef.current !== requestVersion) {
           return;
         }
-        setLoadingTokenGroupCwds((prev) => prev.filter((cwd) => !groupCwds.includes(cwd)));
-        setLoadedTokenGroupCwds((prev) => Array.from(new Set([...prev, ...groupCwds])));
+        const completed = new Set(sessionIds);
+        setLoadingTokenIds((prev) => prev.filter(id => !completed.has(id)));
+        setLoadedTokenIds((prev) => Array.from(new Set([...prev, ...sessionIds])));
       }
     },
     [getSessionTokenStatsAcrossInstances],
@@ -689,8 +683,30 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
   }, [listTrashedSessionsAcrossInstances, setRestoreModalError]);
 
   useEffect(() => {
-    void loadSessions();
+    if (!openedFromSearch.current) void loadSessions();
   }, [loadSessions]);
+
+  useEffect(() => {
+    if (!jump) return;
+    useSessionJump.setState(null, true);
+    replaceSessions(jump.sessions);
+    setSessionView('list');
+    setSessionKindFilter('all');
+    setSelectedIds([]);
+    setMessage(null);
+    setSearchInput(jump.target.sessionId);
+    setTarget(jump.target);
+    setExpandedGroups([jump.target.cwd]);
+  }, [jump, replaceSessions]);
+
+  useEffect(() => {
+    if (!target) return;
+    const frame = window.requestAnimationFrame(() => {
+      locatedRow.current?.focus({ preventScroll: true });
+      locatedRow.current?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [target]);
 
   useEffect(() => {
     if (exportSourceFilter === 'all') return;
@@ -699,30 +715,13 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
   }, [exportSourceFilter, exportSourceOptions]);
 
   useEffect(() => {
-    const nextTitleQuery = titleSearchInput.trim();
-    const timer = window.setTimeout(() => {
-      setMessage(null);
-      setAppliedTitleSearch((current) => (current === nextTitleQuery ? current : nextTitleQuery));
-    }, 300);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [titleSearchInput]);
-
-  useEffect(() => {
-    const groupsToLoad = groupedSessions.filter(
-      (group) =>
-        expandedGroups.includes(group.cwd) &&
-        !loadingTokenGroupSet.has(group.cwd) &&
-        !loadedTokenGroupSet.has(group.cwd),
-    );
-    if (groupsToLoad.length === 0) {
-      return;
-    }
-
-    void loadTokenStatsForGroups(groupsToLoad);
-  }, [expandedGroups, groupedSessions, loadedTokenGroupSet, loadTokenStatsForGroups, loadingTokenGroupSet]);
+    const ids = groupedSessions.filter(group => expandedGroups.includes(group.cwd))
+      .flatMap(group => group.sessions)
+      .filter(session => canShowTokenStats(session, target))
+      .map(session => session.sessionId)
+      .filter(id => !loadingTokenSet.has(id) && !loadedTokenSet.has(id));
+    if (ids.length) void loadTokenStats(ids);
+  }, [expandedGroups, groupedSessions, loadedTokenSet, loadTokenStats, loadingTokenSet, target]);
 
   useEffect(() => {
     return () => {
@@ -947,15 +946,58 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
     }
   };
 
-  const handleClearSearch = () => {
-    setTitleSearchInput('');
+  const updateSearch = (query: string) => {
+    setSearchInput(query);
+    setTarget(null);
     setMessage(null);
+  };
 
-    if (!appliedTitleSearch) {
-      return;
+  const checkCompatibility = async () => {
+    setRepairingVisibility(true);
+    setMessage(null);
+    const results: string[] = [];
+    let failed = false;
+    try {
+      const targets = new Map<string, { name: string; sessionIds: string[] }>();
+      for (const session of selectedSessions) {
+        for (const location of session.locations) {
+          const target = targets.get(location.instanceId) ?? { name: location.instanceName, sessionIds: [] };
+          target.sessionIds.push(session.sessionId);
+          targets.set(location.instanceId, target);
+        }
+      }
+      for (const [instanceId, { name, sessionIds }] of targets) {
+        const check = (apply: boolean) => invoke<{
+          database_count: number; updated_item_count: number; changed_thread_count: number;
+        }>('desk_check_session_compatibility', { instanceId, sessionIds, apply });
+        try {
+          const preview = await check(false);
+          if (!preview.updated_item_count) {
+            results.push(name + (preview.database_count ? ' 未发现兼容问题' : ' 未找到 SQLite 历史库'));
+            continue;
+          }
+          const confirmed = await confirmDialog([
+            '「' + name + '」中有 ' + preview.changed_thread_count + ' 个所选会话包含 ' +
+              preview.updated_item_count + ' 条可能导致切回官方后请求失败的推理记录。',
+            '请先退出这个实例。将先在实例目录的 cockpit-history-sanitize-backup 中备份原始记录，再整理不兼容的推理字段。原始会话文件保持不变。',
+          ].join('\n\n'), {
+            title: '修复所选会话的兼容性', kind: 'warning', okLabel: '备份并修复', cancelLabel: '暂不修复',
+          });
+          if (!confirmed) {
+            results.push(name + ' 有 ' + preview.updated_item_count + ' 条待修复');
+            continue;
+          }
+          const repaired = await check(true);
+          results.push(name + ' 已修复 ' + repaired.updated_item_count + ' 条记录');
+        } catch (error) {
+          failed = true;
+          results.push(name + ' 检查或修复失败，' + String(error));
+        }
+      }
+      setMessage({ text: results.join('。'), tone: failed ? 'error' : undefined });
+    } finally {
+      setRepairingVisibility(false);
     }
-
-    setAppliedTitleSearch('');
   };
 
   const handleOpenRepair = (kind: 'visibility' | 'history') => {
@@ -1591,6 +1633,10 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
     event.preventDefault();
     event.stopPropagation();
     setMessage(null);
+    if (target?.sessionId === session.sessionId) {
+      void openSessionAtInstance(session, action, target.instanceId, false);
+      return;
+    }
     if (session.locations.length > 1) {
       // Require explicit choice when ambiguous (#1510); use an in-app picker so the
       // instance name shown in the location column is directly selectable (#2129).
@@ -1685,9 +1731,10 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
               <Search size={14} />
               <input
                 type="text"
-                value={titleSearchInput}
-                onChange={(event) => setTitleSearchInput(event.target.value)}
-                placeholder={t('codex.sessionManager.search.titlePlaceholder', '按标题搜索')}
+                value={searchInput}
+                onChange={(event) => updateSearch(event.target.value)}
+                aria-label="筛选会话"
+                placeholder="标题、项目、目录、实例或 ID"
                 disabled={loading}
               />
             </div>
@@ -1695,8 +1742,8 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
           <button
             className="btn btn-secondary codex-session-manager__search-button"
             type="button"
-            onClick={handleClearSearch}
-            disabled={loading || (!hasSearchInput && !hasAppliedSearch)}
+            onClick={() => updateSearch('')}
+            disabled={loading || !searchInput}
           >
             <X size={14} />
             {t('codex.sessionManager.search.clear', '清空')}
@@ -1706,7 +1753,10 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
             value={sessionKindFilter}
             disabled={loading}
             options={sessionKindOptions}
-            onChange={(value) => setSessionKindFilter(value as CodexSessionKindFilter)}
+            onChange={(value) => {
+              if (target) updateSearch('');
+              setSessionKindFilter(value as CodexSessionKindFilter);
+            }}
             ariaLabel={t('codex.sessionManager.kindFilter', '会话类型')}
             menuWidth={160}
             menuMaxHeight={220}
@@ -1830,6 +1880,15 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
                   </span>
                 </button>
                 <button
+                  className="btn btn-secondary codex-session-manager__action-button"
+                  type="button"
+                  title="检查第三方会话切回官方后可能出现的兼容问题"
+                  onClick={() => void checkCompatibility()}
+                  disabled={deleting || loading || syncing || syncingToInstance || repairingVisibility || exporting || importing || !selectedSessions.length}
+                >
+                  <Wrench size={14} />检查兼容性
+                </button>
+                <button
                   className="btn btn-danger codex-session-manager__action-button"
                   type="button"
                   onClick={() => void handleMoveToTrash()}
@@ -1901,7 +1960,7 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
           </h3>
           <p>
             {hasAppliedSearch
-              ? t('codex.sessionManager.empty.searchDesc', '请调整标题关键词后再试。')
+              ? target ? '所选实例中的会话已不存在，请清空搜索或重新定位。' : '请调整关键词或会话类型后再试。'
               : t('codex.sessionManager.empty.desc', '当前实例集合中还没有发现会话记录。')}
           </p>
         </div>
@@ -1913,7 +1972,6 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
             const groupSessionIds = group.sessions.map((item) => item.sessionId);
             const allSelected = groupSessionIds.every((id) => selectedIdSet.has(id));
             const isExpanded = expandedGroups.includes(group.cwd);
-            const isTokenStatsLoading = loadingTokenGroupSet.has(group.cwd);
             return (
               <section className="codex-session-folder" key={group.cwd}>
                 <div className="codex-session-folder__row">
@@ -1953,10 +2011,19 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
                 {isExpanded ? (
                   <div className="codex-session-folder__children">
                     {group.sessions.map((session) => {
-                      const hasRunningLocation = session.locations.some((location) => location.running);
-                      const tokenText = formatTokenStats(tokenStatsBySessionId[session.sessionId]);
+                      const located = target?.sessionId === session.sessionId
+                        ? session.locations.find(location => location.instanceId === target.instanceId)
+                        : undefined;
+                      const locationLabels = session.locations.map(location =>
+                        sessionInstanceLabel(location) + (location.running ? '（运行中）' : ''),
+                      ).join(' / ');
+                      const showTokenStats = canShowTokenStats(session, target);
+                      const isTokenStatsLoading = showTokenStats && loadingTokenSet.has(session.sessionId);
+                      const tokenText = showTokenStats && formatTokenStats(tokenStatsBySessionId[session.sessionId]);
                       return (
-                        <div className="codex-session-row" key={session.sessionId}>
+                        <div className="codex-session-row" key={session.sessionId}
+                          data-located-instance={located?.instanceId} tabIndex={located ? -1 : undefined}
+                          ref={located ? locatedRow : undefined}>
                           <label className="codex-session-row__left">
                             <input
                               className="codex-session-row__checkbox"
@@ -1968,12 +2035,11 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
                               <span className="codex-session-row__title" title={session.title}>
                                 {session.title || t('codex.sessionManager.untitled', '未命名会话')}
                               </span>
-                              <span className="codex-session-row__meta">
-                                {session.locations.map((location) => location.instanceName).join(' / ')}
-                                {hasRunningLocation
-                                  ? t('codex.sessionManager.locationRunning', '（运行中）')
-                                  : ''}
+                              <span className="codex-session-row__meta" title={locationLabels}>
+                                {located ? <strong>已定位到 {sessionInstanceLabel(located)}{located.running && '（运行中）'}</strong> : locationLabels}
                               </span>
+                              {located && session.locations.length > 1 &&
+                                <span className="codex-session-row__meta">共 {session.locations.length} 个实例有此会话，批量操作仍按会话 ID 处理。</span>}
                               <span className="codex-session-row__meta codex-session-row__session-id" title={session.sessionId}>
                                 {t('codex.sessionManager.labels.sessionId', '会话 ID')}: {formatSessionId(session.sessionId)}
                               </span>

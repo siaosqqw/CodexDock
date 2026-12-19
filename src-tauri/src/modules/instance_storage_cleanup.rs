@@ -171,52 +171,11 @@ pub(super) fn registered_instance_paths(data: &Path) -> Result<Vec<PathBuf>, Str
 }
 
 fn roots_and_defaults() -> Result<(Vec<PlatformRoot>, Vec<PathBuf>), String> {
-    let mut roots = Vec::new();
-    let mut defaults = Vec::new();
-    macro_rules! platform {
-        ($name:expr, $module:ident) => {{
-            let value = modules::$module::get_instance_defaults()?;
-            roots.push(PlatformRoot {
-                platform: $name.into(),
-                root: PathBuf::from(value.root_dir),
-            });
-            defaults.push(path_key(Path::new(&value.default_user_data_dir)));
-        }};
-    }
-    platform!("antigravity", instance);
-    platform!("antigravity-legacy", antigravity_legacy_instance);
-    platform!("codex", codex_instance);
-    platform!("claude", claude_instance);
-    platform!("github_copilot", github_copilot_instance);
-    platform!("windsurf", windsurf_instance);
-    platform!("cursor", cursor_instance);
-    platform!("kiro", kiro_instance);
-    platform!("codebuddy", codebuddy_instance);
-    platform!("codebuddy_cn", codebuddy_cn_instance);
-    platform!("qoder", qoder_instance);
-    platform!("workbuddy", workbuddy_instance);
-    platform!("minimax_code", minimax_code_instance);
-    platform!("zcode", zcode_instance);
-    platform!("t3code", t3code_instance);
-    platform!("grok", grok_instance);
-    use modules::trae_account::TraePlatformKind;
-    for (name, kind) in [
-        ("trae", TraePlatformKind::Trae),
-        ("trae-solo", TraePlatformKind::TraeSolo),
-        ("trae-cn", TraePlatformKind::TraeCn),
-        ("trae-solo-cn", TraePlatformKind::TraeSoloCn),
-    ] {
-        roots.push(PlatformRoot {
-            platform: name.into(),
-            root: modules::trae_instance::get_default_instances_root_dir_for_platform(kind)?,
-        });
-        defaults.push(path_key(
-            &modules::trae_instance::get_default_trae_user_data_dir_for_platform(kind)?,
-        ));
-    }
-    defaults.push(path_key(
-        &modules::claude_instance::get_default_claude_cli_config_dir()?,
-    ));
+    let mut roots = vec![PlatformRoot {
+        platform: "codex".into(),
+        root: modules::codex_instance::get_default_instances_root_dir()?,
+    }];
+    let mut defaults = vec![path_key(&modules::codex_instance::get_default_codex_home()?)];
     // The host itself can inherit a managed CODEX_HOME; the official desktop's
     // default home remains protected independently of that environment override.
     if let Some(home) = dirs::home_dir() {
@@ -229,8 +188,7 @@ fn roots_and_defaults() -> Result<(Vec<PlatformRoot>, Vec<PathBuf>), String> {
     for root in &mut roots {
         root.root = modules::data_paths::without_compatibility_alias(&root.root);
     }
-    // Several legacy platform getters still resolve production paths even in a dev
-    // process. Never use a dev registry to authorize deletion in production data.
+    // Never use a dev registry to authorize deletion in production data.
     let data = modules::account::get_data_dir()?;
     roots.retain(|root| root_is_in_data_dir(root, &data));
     Ok((roots, defaults))

@@ -146,14 +146,17 @@ fn check_key_budget(
     Ok(())
 }
 
+fn key_requires_pricing(key: &CodexLocalAccessApiKey) -> bool {
+    key.budget.limit_microusd.is_some() || key.budget.daily_limit_microusd.is_some()
+}
+
 fn check_budget_pricing(
     collection: &CodexLocalAccessCollection,
     key: Option<&CodexLocalAccessApiKey>,
     model: &str,
 ) -> Result<(), native_contract::ServiceError> {
-    if key.is_some_and(|key| {
-        key.budget.limit_microusd.is_some() || key.budget.daily_limit_microusd.is_some()
-    }) && resolve_effective_model_pricing(Some(collection), Some(model), None, None).is_none()
+    if key.is_some_and(key_requires_pricing)
+        && resolve_effective_model_pricing(Some(collection), Some(model), None, None).is_none()
     {
         return Err(native_error(
             403,
@@ -162,6 +165,42 @@ fn check_budget_pricing(
         ));
     }
     Ok(())
+}
+
+// Check actual model prices only after member and model authorization, before
+// deduplication, trial selection and permits. A fixed owner cannot be replaced.
+fn native_filter_budget_pricing(
+    collection: &CodexLocalAccessCollection,
+    key: Option<&CodexLocalAccessApiKey>,
+    accounts: &mut Vec<CodexAccount>,
+    owner: Option<&str>,
+    upstream: impl Fn(&CodexAccount) -> Option<String>,
+) -> Result<Vec<DeskPricingExclusion>, native_contract::ServiceError> {
+    let mut excluded = Vec::new();
+    if !key.is_some_and(key_requires_pricing) { return Ok(excluded); }
+    let mut priced = HashSet::new();
+    let mut eligible = Vec::with_capacity(accounts.len());
+    let mut missing_price = None;
+    for account in accounts.drain(..) {
+        let Some(model) = upstream(&account) else { continue };
+        if !priced.contains(&model) {
+            if let Err(error) = check_budget_pricing(collection, key, &model) {
+                if error.code != "budget_pricing_unavailable" || owner == Some(account.id.as_str()) {
+                    return Err(error);
+                }
+                missing_price = Some(error);
+                excluded.push(DeskPricingExclusion { account_id: account.id, model });
+                continue;
+            }
+            priced.insert(model);
+        }
+        eligible.push(account);
+    }
+    if eligible.is_empty() {
+        if let Some(error) = missing_price { return Err(error); }
+    }
+    *accounts = eligible;
+    Ok(excluded)
 }
 
 fn record_key_budget_usage(
@@ -200,7 +239,7 @@ fn record_key_budget_usage(
     }
 }
 
-fn merge_key_budget_usage(target: &mut CodexApiKeyBudgetUsage, current: &CodexApiKeyBudgetUsage) {
+pub(super) fn merge_key_budget_usage(target: &mut CodexApiKeyBudgetUsage, current: &CodexApiKeyBudgetUsage) {
     target.lifetime_microusd = target.lifetime_microusd.max(current.lifetime_microusd);
     target.unmetered_requests = target.unmetered_requests.max(current.unmetered_requests);
     for (target, current) in [

@@ -88,6 +88,8 @@ export interface CodexAppSpeedConfig {
 
 /** Codex 账号数据 */
 export interface CodexAccount {
+  /** 仅用于本机列表汇总，不能用于授权或请求路由。 */
+  desk_identity_id?: string;
   /** Fixed error code on a safe proxy target projection; never a credential URL. */
   egress_proxy_error?: string | null;
   egress_proxy_legacy_bound?: boolean;
@@ -508,6 +510,10 @@ export interface CodexSessionLocation {
   instanceId: string;
   instanceName: string;
   running: boolean;
+  title: string;
+  cwd: string;
+  projectName: string | null;
+  updatedAt: number | null;
 }
 
 export interface CodexSessionRecord {

@@ -131,10 +131,14 @@ async fn stop_gateway_sidecar_child(child: &mut Child) -> Result<(), String> {
 }
 
 async fn stop_gateway() -> Option<GatewayBindEndpoint> {
+    stop_gateway_checked().await.0
+}
+
+async fn stop_gateway_checked() -> (Option<GatewayBindEndpoint>, Result<(), String>) {
     let _stop_request_guard = GatewayStopRequestGuard::begin();
     advance_gateway_lifecycle_generation();
     let _lifecycle_guard = gateway_lifecycle_lock().lock().await;
-    stop_gateway_locked().await
+    stop_gateway_locked_checked("explicit_stop_or_app_shutdown").await
 }
 
 async fn stop_gateway_and_wait_for_release(bind_host: &str, port: u16) -> Result<(), String> {
@@ -153,10 +157,6 @@ async fn stop_gateway_and_wait_for_release(bind_host: &str, port: u16) -> Result
         (Err(error), _) | (_, Err(error)) => Err(error),
         (Ok(()), Ok(())) => Ok(()),
     }
-}
-
-async fn stop_gateway_locked() -> Option<GatewayBindEndpoint> {
-    stop_gateway_locked_for_reason("explicit_stop_or_app_shutdown").await
 }
 
 async fn stop_gateway_locked_for_reason(reason: &str) -> Option<GatewayBindEndpoint> {
@@ -494,6 +494,12 @@ fn upsert_api_key_usage_stats(
 }
 
 fn build_account_health_snapshot(runtime: &GatewayRuntime) -> Vec<CodexLocalAccessAccountHealth> {
+    let mut snapshot = gateway_account_availability(runtime);
+    desk_apply_performance(runtime, &mut snapshot);
+    snapshot
+}
+
+fn gateway_account_availability(runtime: &GatewayRuntime) -> Vec<CodexLocalAccessAccountHealth> {
     let now = now_ms();
     let Some(collection) = runtime.collection.as_ref() else {
         return Vec::new();
@@ -519,14 +525,14 @@ fn build_account_health_snapshot(runtime: &GatewayRuntime) -> Vec<CodexLocalAcce
             });
         }
     }
+    let projected = duplicate_quota_snapshot(runtime, collection, now);
     let mut snapshot: Vec<_> = service_health_account_ids(collection)
         .into_iter()
         .map(|account_id| {
             let health = runtime.account_health.get(account_id);
             let mut cooldowns = by_account.remove(account_id.as_str()).unwrap_or_default();
-            let quota_cooldown = runtime
-                .account_quota_cooldowns
-                .get(account_id)
+            let quota_cooldown = projected.get(account_id)
+                .or_else(|| runtime.account_quota_cooldowns.get(account_id))
                 .filter(|quota| quota.active(now));
             if let Some(quota) = quota_cooldown {
                 let next_retry_at = quota.reset_at_ms.unwrap_or_default();
@@ -550,6 +556,7 @@ fn build_account_health_snapshot(runtime: &GatewayRuntime) -> Vec<CodexLocalAcce
                     .unwrap_or_default()
             };
             CodexLocalAccessAccountHealth {
+                performance: None,
                 account_id: account_id.clone(),
                 email: health
                     .and_then(|item| {
@@ -651,6 +658,7 @@ struct RequestStatsMeta<'a> {
     /// 实际发送给上游的模型。
     upstream_model: Option<&'a str>,
     first_response_ms: Option<u64>,
+    response_timing: Option<native_api::diagnostics::ResponseTiming>,
     output_generation_ms: Option<u64>,
     input_text_characters: Option<u64>,
 }
@@ -811,9 +819,11 @@ async fn record_request_stats_with_meta(
         event.output_generation_ms = meta.output_generation_ms;
         event.input_text_characters = meta.input_text_characters;
         event.first_response_ms = meta.first_response_ms.or(event.first_response_ms);
+        event.response_timing = meta.response_timing;
         if let Some(recent) = runtime.stats.events.last_mut() {
             recent.connection_source = event.connection_source;
             recent.first_response_ms = event.first_response_ms;
+            recent.response_timing = event.response_timing;
             recent.output_generation_ms = event.output_generation_ms;
             recent.input_text_characters = event.input_text_characters;
             recent.authorization_route = event.authorization_route.clone();
@@ -866,6 +876,7 @@ fn prepare_state_snapshot(
     runtime: &GatewayRuntime,
 ) -> impl FnOnce(&Path) -> CodexLocalAccessState + Send + 'static {
     let collection = runtime.collection.clone();
+    let overload_pool = runtime.desk_pool.snapshot();
     let health = runtime.account_health.clone();
     let running = runtime.running;
     let stats_snapshot_pending = runtime.stats_snapshot_pending;
@@ -890,7 +901,7 @@ fn prepare_state_snapshot(
             .map(|(account_id, _)| account_id.clone())
             .collect::<Vec<_>>()
     };
-    let quota_reserve_status = collection.as_ref().and_then(build_quota_reserve_status);
+    let quota_reserve_status = collection.as_ref().and_then(|c| build_quota_reserve_status(c, &runtime.desk_pool));
     let service_enabled = collection
         .as_ref()
         .is_some_and(|collection| collection.enabled);
@@ -932,6 +943,7 @@ fn prepare_state_snapshot(
             })
             .unwrap_or_else(supported_codex_model_ids);
         CodexLocalAccessState {
+            overload_pool,
             project_state_deferred: false,
             terminal_launch_error: None,
             service_members: collection.as_ref().map(service_member_snapshot).unwrap_or_default(),
@@ -974,6 +986,8 @@ async fn snapshot_state_without_gateway_reload() -> Result<CodexLocalAccessState
 
 async fn read_gateway_state(check_process: bool) -> Result<CodexLocalAccessState, String> {
     ensure_runtime_loaded_without_start().await?;
+    let pool = gateway_runtime().lock().await.desk_pool.clone();
+    pool.ensure_duplicate_index(None).await.map_err(|e| e.message)?;
     snapshot_loaded_gateway(gateway_runtime(), check_process, codex_account::get_codex_home).await
 }
 
@@ -1231,7 +1245,6 @@ pub(crate) async fn activate_local_access_for_dir(
     write_local_access_profile_takeover_with_provider_name(
         profile_dir, collection, None, true, None, oauth.as_ref(),
     ).await?;
-    crate::modules::t3code_provider_bindings::schedule_codex_proxy_sync();
     Ok(())
 }
 
@@ -1242,6 +1255,24 @@ pub(crate) async fn running_api_service_connection() -> Option<(String, String)>
         return None;
     }
     Some((build_collection_base_url(collection), collection.api_key.clone()))
+}
+
+/// Observe the existing listener without loading, normalizing or starting the gateway.
+pub(crate) async fn running_gateway_port() -> Option<u16> {
+    let runtime = gateway_runtime().lock().await;
+    runtime.actual_port.filter(|_| runtime.running)
+}
+
+pub(crate) async fn official_codex_connection() -> Option<(String, Option<String>, bool)> {
+    let runtime = gateway_runtime().lock().await;
+    let collection = runtime.collection.as_ref()
+        .filter(|c| c.enabled && runtime.running && runtime.actual_port == Some(c.port))?;
+    let key = collection.api_keys.iter().find(|item| item.enabled && item.key == collection.api_key);
+    Some((
+        build_collection_base_url(collection),
+        key.map(|item| item.key.clone()),
+        profile_api_key_supports_websockets(collection, &collection.api_key),
+    ))
 }
 
 pub(crate) const SERVICE_ENABLE_REQUIRED: &str = "CODEX_API_SERVICE_ENABLE_REQUIRED";
@@ -1318,6 +1349,7 @@ fn new_empty_local_access_collection() -> Result<CodexLocalAccessCollection, Str
         chatgpt_plan_codex_image_policies: HashMap::new(),
         chatgpt_plan_service_revision: 0,
         paused_account_ids: Vec::new(),
+        manual_paused_account_ids: Vec::new(),
         official_account_source_ids: HashMap::new(),
             official_account_bindings: HashMap::new(),
         service_account_identity_fingerprints: HashMap::new(),

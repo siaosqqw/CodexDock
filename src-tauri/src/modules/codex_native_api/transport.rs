@@ -154,7 +154,7 @@ pub(super) async fn connect_websocket_tracked(
         }
         return Err(ServiceError::new(
             status,
-            if !header_challenge && super::quota_exhaustion::code(&body).is_none()
+            if !header_challenge && super::quota_exhaustion::with_status(status, &body).is_none()
                 && super::upstream_errors::request_fault(status, &body) {
                 super::upstream_errors::REQUEST_SCOPED
             } else if super::upstream_errors::model_unavailable(status, &body, &route.model) {

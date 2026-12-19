@@ -22,7 +22,7 @@ mod sources;
 use sources::discover_targets;
 
 /// 内置技能 ID。
-pub const BUILTIN_SKILL_ID: &str = "cockpit-local";
+pub const BUILTIN_SKILL_ID: &str = "codex-desk-local";
 
 const MAX_SKILL_BYTES: u64 = 20 * 1024 * 1024;
 const BUILTIN_SKILL_MD: &str = include_str!("../../../../skills/cockpit-local/SKILL.md");
@@ -163,12 +163,15 @@ fn validate_skill_id(skill_id: &str) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 fn find_skill_md(skill_dir: &Path) -> Option<PathBuf> {
+    if skill_dir.is_symlink() {
+        return None;
+    }
     let entries = fs::read_dir(skill_dir).ok()?;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.eq_ignore_ascii_case("skill.md") {
             let path = entry.path();
-            if path.is_file() {
+            if entry.file_type().is_ok_and(|ty| ty.is_file()) {
                 return Some(path);
             }
         }
@@ -198,7 +201,9 @@ fn scan_skills_dir(dir: &Path, warnings: &mut Vec<String>) -> Vec<ScannedSkill> 
             }
         };
         let path = entry.path();
-        if entry.file_name().to_string_lossy().starts_with('.') || !path.is_dir() {
+        if entry.file_name().to_string_lossy().starts_with('.')
+            || !entry.file_type().is_ok_and(|ty| ty.is_dir())
+        {
             continue;
         }
         match index::scan_one(&path) {
@@ -358,7 +363,7 @@ fn builtin_skill_meta() -> (String, String) {
 // ---------------------------------------------------------------------------
 
 pub fn build_snapshot() -> Result<SkillsSnapshot, String> {
-    let (targets, warnings) = discover_targets();
+    let (targets, warnings) = discover_targets()?;
     rebuild_snapshot(targets, warnings)
 }
 
@@ -524,25 +529,16 @@ fn visibility_policy(target: &ExtensionClientTarget) -> Result<Option<Visibility
                     let disabled = entry.get("enabled").and_then(|x| x.as_bool()) == Some(false);
                     if let Some(p) = entry.get("path").and_then(|x| x.as_str()) {
                         let p = PathBuf::from(p);
-                        let path = p.canonicalize().unwrap_or(p);
+                        let path = if p.starts_with(Path::new(
+                            target.skills_dir_path.as_deref().ok_or("Skills path")?,
+                        )) {
+                            p.canonicalize().unwrap_or(p)
+                        } else {
+                            p
+                        };
                         policy.paths.insert(path, (order, disabled));
                     } else if let Some(n) = entry.get("name").and_then(|x| x.as_str()) {
                         policy.names.insert(n.to_owned(), (order, disabled));
-                    }
-                }
-            }
-        }
-        "qoder" | "qoder_cn" | "gemini_cli" => {
-            let doc = super::config_file::JsonFile::load(path, true)?.value;
-            if let Some(disabled) = doc.pointer("/skills/disabled").and_then(|v| v.as_array()) {
-                for name in disabled.iter().filter_map(|v| v.as_str()) {
-                    policy.names.insert(name.to_owned(), (0, true));
-                }
-            }
-            if let Some(flags) = doc.get("skillOverrides").and_then(|v| v.as_object()) {
-                for (name, flag) in flags {
-                    if flag == "off" {
-                        policy.names.insert(name.clone(), (1, true));
                     }
                 }
             }
@@ -584,16 +580,8 @@ pub(crate) fn collect_skill_entries(
         };
         target.read_error = read_errors.get(resolved_dir).cloned();
         let is_shared_link = resolved_dir != configured_dir;
-        if !scanned.is_empty()
-            && !matches!(
-                target.platform_key.as_str(),
-                "vscode" | "zed" | "trae" | "trae_cn" | "trae_solo" | "trae_solo_cn"
-            )
-        {
+        if !scanned.is_empty() {
             target.detected = true;
-        }
-        if !scanned.is_empty() && !target.detected {
-            continue;
         }
         for skill in scanned {
             let placement = SkillTargetPlacement {
@@ -684,7 +672,7 @@ pub fn skill_detail(
         let dir = library::skills_dir()?.join(&skill_id);
         return read_skill_detail(&skill_id, SOURCE_ID, &dir);
     }
-    let (targets, _warnings) = discover_targets();
+    let (targets, _) = discover_targets()?;
     skill_detail_for_targets(&skill_id, source_target_id.as_deref(), &targets)
 }
 
@@ -715,7 +703,7 @@ pub(crate) fn skill_detail_for_targets(
         return Err(format!("{} 未解析到 Skills 目录", target.display_name));
     };
     let skill_dir = Path::new(resolved_dir).join(skill_id);
-    if !skill_dir.is_dir() {
+    if skill_dir.is_symlink() || !skill_dir.is_dir() {
         return Err(format!("{} 未安装技能 {skill_id}", target.display_name));
     }
     read_skill_detail(skill_id, source_target_id, &skill_dir)
@@ -743,7 +731,7 @@ fn read_skill_detail(
 // ---------------------------------------------------------------------------
 
 pub fn sync_skill(requests: Vec<SyncSkillRequest>) -> Result<SkillsSnapshot, String> {
-    let (targets, mut warnings) = discover_targets();
+    let (targets, mut warnings) = discover_targets()?;
     let mut errors = Vec::new();
     let mut changed = BTreeSet::new();
     for request in requests {
@@ -772,6 +760,23 @@ fn skill_destination(target: &ExtensionClientTarget, skill_id: &str) -> Option<P
     Some(Path::new(root).join(skill_id))
 }
 
+fn writable_skill_destination(
+    targets: &[ExtensionClientTarget],
+    id: &str,
+    skill_id: &str,
+) -> Result<PathBuf, String> {
+    let target = targets.iter().find(|target| target.target_id == id)
+        .ok_or_else(|| format!("{id}: Skills path"))?;
+    let destination = skill_destination(target, skill_id)
+        .ok_or_else(|| format!("{id}: Skills path"))?;
+    // 只有官方默认目录及确认与其共享的实例可写入默认 Skills，插件和系统源始终只读。
+    if target.shared_skills_target_ids.iter().any(|id| id == super::CODEX_DEFAULT_TARGET_ID) {
+        super::unlinked_path(destination)
+    } else {
+        super::private_path(destination)
+    }
+}
+
 pub(crate) fn sync_skill_to_targets(
     request: &SyncSkillRequest,
     targets: &[ExtensionClientTarget],
@@ -785,11 +790,7 @@ pub(crate) fn sync_skill_to_targets(
     let mut errors = Vec::new();
     let mut fingerprint = None;
     for id in &request.target_ids {
-        let result = targets
-            .iter()
-            .find(|t| &t.target_id == id)
-            .and_then(|target| skill_destination(target, &request.skill_id))
-            .ok_or_else(|| format!("{id}: Skills path"))
+        let result = writable_skill_destination(targets, id, &request.skill_id)
             .and_then(|destination| {
                 if installed.contains(&destination) {
                     return Ok(());
@@ -850,7 +851,7 @@ fn resolve_sync_source(
     if request.source_target_id.as_deref() == Some(SOURCE_ID) {
         let source = library::skills_dir()?.join(&request.skill_id);
         if find_skill_md(&source).is_none() {
-            return Err("技能已从 Cockpit 库移除".to_owned());
+            return Err("技能已从 CodexDock 库移除".to_owned());
         }
         return Ok(SkillSourceKind::Directory(source));
     }
@@ -993,7 +994,7 @@ fn remove_skill_dir(destination: &Path) -> Result<(), String> {
         .tempdir_in(parent)
         .map_err(|e| e.to_string())?;
     crate::modules::atomic_write::with_path_write_lock(destination, || {
-        if find_skill_md(destination).is_none() {
+        if !destination.is_symlink() && find_skill_md(destination).is_none() {
             return Err(format!("{}: missing SKILL.md", destination.display()));
         }
         fs::rename(destination, staging.path().join("removed")).map_err(|e| e.to_string())
@@ -1020,11 +1021,7 @@ fn remove_skill_from_targets(
     let mut done = std::collections::HashSet::new();
     let mut errors = vec![];
     for id in &request.target_ids {
-        let removal = targets
-            .iter()
-            .find(|t| &t.target_id == id)
-            .and_then(|target| skill_destination(target, &request.skill_id))
-            .ok_or_else(|| format!("{id}: Skills path"))
+        let removal = writable_skill_destination(targets, id, &request.skill_id)
             .and_then(|destination| {
                 if !done.insert(destination.clone()) {
                     return Ok(());
@@ -1044,7 +1041,7 @@ fn remove_skill_from_targets(
 }
 
 pub fn remove_skill(request: RemoveSkillTargetsRequest) -> Result<SkillsSnapshot, String> {
-    let (targets, warnings) = discover_targets();
+    let (targets, warnings) = discover_targets()?;
     let mut changed = BTreeSet::new();
     let errors = remove_skill_from_targets(&request, &targets, &mut changed)?;
     let mut snapshot = rebuild_snapshot(targets, warnings)?;
@@ -1058,7 +1055,7 @@ pub fn import_skill_from_target(
     source_target_id: String,
 ) -> Result<SkillsSnapshot, String> {
     validate_library_skill_id(&skill_id)?;
-    let (targets, _) = discover_targets();
+    let (targets, _) = discover_targets()?;
     let source = resolve_sync_source(
         &SyncSkillRequest {
             install_only: true,
@@ -1079,7 +1076,7 @@ pub fn import_skill_from_target(
 
 pub fn remove_library_skill(skill_id: &str) -> Result<SkillsSnapshot, String> {
     validate_library_skill_id(skill_id)?;
-    remove_skill_dir(&library::skills_dir()?.join(skill_id))?;
+    remove_skill_dir(&super::private_path(library::skills_dir()?.join(skill_id))?)?;
     super::with_extension_write_lock(|| {
         let mut library = ExtensionLibrary::load()?;
         library.remove_entry(ExtensionKind::Skill, skill_id);
@@ -1091,7 +1088,7 @@ pub fn remove_library_skill(skill_id: &str) -> Result<SkillsSnapshot, String> {
 fn validate_library_skill_id(skill_id: &str) -> Result<(), String> {
     validate_skill_id(skill_id)?;
     if skill_id == BUILTIN_SKILL_ID {
-        return Err("内置技能由 Cockpit 管理".to_owned());
+        return Err("内置技能由 CodexDock 管理".to_owned());
     }
     Ok(())
 }
@@ -1343,7 +1340,7 @@ mod tests {
     #[test]
     fn detects_shared_skills_directories_across_instances() {
         let home = tempfile::tempdir().unwrap();
-        let default_home = home.path().join(".codex");
+        let default_home = home.path().join("codex-home");
         let default_skills = default_home.join("skills");
         fs::create_dir_all(&default_skills).unwrap();
         let instance_dir = home.path().join("instance-a");
@@ -1351,7 +1348,7 @@ mod tests {
         std::os::unix::fs::symlink(&default_skills, instance_dir.join("skills")).unwrap();
 
         let roots = vec![instance_root("a", "A", &instance_dir)];
-        let targets = discover_targets_with_instance_roots(home.path(), &default_home, &roots);
+        let targets = discover_targets_with_instance_roots(&default_home, &roots).unwrap();
 
         let default_target = targets
             .iter()
@@ -1381,33 +1378,41 @@ mod tests {
     #[test]
     fn syncs_skill_across_directories_and_removes() {
         let home = tempfile::tempdir().unwrap();
-        let default_home = home.path().join(".codex");
+        let default_home = home.path().join("codex-home");
         let source_skills = default_home.join("skills");
         write_skill(&source_skills, "my-skill", "---\nname: my-skill\n---\n");
         fs::create_dir_all(source_skills.join("my-skill/scripts")).unwrap();
         fs::write(source_skills.join("my-skill/scripts/run.sh"), "echo hi\n").unwrap();
 
-        let cursor_skills = home.path().join(".cursor/skills");
-        fs::create_dir_all(&cursor_skills).unwrap();
+        let second_skills = home.path().join("second/skills");
+        fs::create_dir_all(&second_skills).unwrap();
 
-        let targets = discover_targets_with_instance_roots(home.path(), &default_home, &[]);
+        let targets = discover_targets_with_instance_roots(
+            &default_home,
+            &[instance_root(
+                "second",
+                "Second",
+                &home.path().join("second"),
+            )],
+        )
+        .unwrap();
         let request = SyncSkillRequest {
             install_only: true,
             skill_id: "my-skill".to_string(),
             source_target_id: Some("codex:__default__".to_string()),
-            target_ids: vec!["cursor".to_string()],
+            target_ids: vec!["codex:second".to_string()],
         };
         let mut warnings = Vec::new();
         sync_skill_to_targets(&request, &targets, &mut warnings, &mut BTreeSet::new()).unwrap();
         assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
 
-        let destination = cursor_skills.join("my-skill");
+        let destination = second_skills.join("my-skill");
         assert!(destination.join("SKILL.md").is_file());
         assert!(destination.join("scripts/run.sh").is_file());
 
         let remove = RemoveSkillTargetsRequest {
             skill_id: "my-skill".to_string(),
-            target_ids: vec!["cursor".to_string()],
+            target_ids: vec!["codex:second".to_string()],
         };
         assert!(
             remove_skill_from_targets(&remove, &targets, &mut BTreeSet::new())
@@ -1420,28 +1425,36 @@ mod tests {
     #[test]
     fn installs_builtin_skill_from_embedded_content() {
         let home = tempfile::tempdir().unwrap();
-        let default_home = home.path().join(".codex");
+        let default_home = home.path().join("codex-home");
         fs::create_dir_all(&default_home).unwrap();
-        let cursor_skills = home.path().join(".cursor/skills");
-        fs::create_dir_all(&cursor_skills).unwrap();
+        let second_skills = home.path().join("second/skills");
+        fs::create_dir_all(&second_skills).unwrap();
 
-        let targets = discover_targets_with_instance_roots(home.path(), &default_home, &[]);
+        let targets = discover_targets_with_instance_roots(
+            &default_home,
+            &[instance_root(
+                "second",
+                "Second",
+                &home.path().join("second"),
+            )],
+        )
+        .unwrap();
         let request = SyncSkillRequest {
             install_only: true,
             skill_id: BUILTIN_SKILL_ID.to_string(),
             source_target_id: None,
-            target_ids: vec!["cursor".to_string()],
+            target_ids: vec!["codex:second".to_string()],
         };
         let mut warnings = Vec::new();
         sync_skill_to_targets(&request, &targets, &mut warnings, &mut BTreeSet::new()).unwrap();
 
         let installed =
-            fs::read_to_string(cursor_skills.join(BUILTIN_SKILL_ID).join("SKILL.md")).unwrap();
-        assert!(installed.contains("cockpit-local"));
+            fs::read_to_string(second_skills.join(BUILTIN_SKILL_ID).join("SKILL.md")).unwrap();
+        assert!(installed.contains(BUILTIN_SKILL_ID));
 
         let detail = skill_detail_for_targets(BUILTIN_SKILL_ID, None, &targets).unwrap();
         assert_eq!(detail.files, vec!["SKILL.md".to_string()]);
-        assert!(detail.skill_md_content.contains("cockpit-local"));
+        assert!(detail.skill_md_content.contains(BUILTIN_SKILL_ID));
     }
 
     #[test]
@@ -1459,11 +1472,19 @@ mod tests {
     #[test]
     fn skips_writing_back_to_the_source_directory() {
         let home = tempfile::tempdir().unwrap();
-        let default_home = home.path().join(".codex");
+        let default_home = home.path().join("codex-home");
         let skills = default_home.join("skills");
         write_skill(&skills, "shared-skill", "---\nname: shared-skill\n---\n");
 
-        let targets = discover_targets_with_instance_roots(home.path(), &default_home, &[]);
+        let targets = discover_targets_with_instance_roots(
+            &default_home,
+            &[instance_root(
+                "second",
+                "Second",
+                &home.path().join("second"),
+            )],
+        )
+        .unwrap();
         let request = SyncSkillRequest {
             install_only: true,
             skill_id: "shared-skill".to_string(),
@@ -1479,67 +1500,52 @@ mod tests {
     }
 
     #[test]
-    fn active_skill_source_paths_and_codex_disable_precedence_are_preserved() {
+    fn managed_skill_source_paths_and_codex_disable_precedence_are_preserved() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
-        let codex = home.join(".codex");
+        let codex = home.join("codex-home");
         fs::create_dir(&codex).unwrap();
-        write_skill(
-            &home.join(".agents/skills"),
-            "docs",
-            "---\nname: docs\n---\nbody",
-        );
-        let md = home.join(".agents/skills/docs/SKILL.md");
+        write_skill(&codex.join("skills"), "docs", "---\nname: docs\n---\nbody");
+        let md = codex.join("skills/docs/SKILL.md");
         fs::write(codex.join("config.toml"),format!("[[skills.config]]\nname='docs'\nenabled=true\n[[skills.config]]\npath={}\nenabled=false\n",toml_edit::Value::from(md.to_string_lossy().as_ref()))).unwrap();
-        let mut targets = discover_targets_with_instance_roots(home, &codex, &[]);
-        targets.retain(|t| matches!(t.platform_key.as_str(), "codex" | "agents"));
+        let mut targets = discover_targets_with_instance_roots(&codex, &[]).unwrap();
         let mut warnings = vec![];
         let mut entries = collect_skill_entries(&mut targets, &mut warnings);
         apply_visibility(&mut entries, &targets, &mut warnings);
         assert!(warnings.is_empty(), "{warnings:?}");
         let docs = entries.iter().find(|e| e.skill_id == "docs").unwrap();
-        assert_eq!(docs.placements.len(), 2);
-        let site = docs
-            .placements
-            .iter()
-            .find(|p| p.target_id.starts_with("codex"))
-            .unwrap();
-        assert_eq!(site.inherited_from.as_deref(), Some("agents"));
-        assert!(site.disabled);
-        assert!(
-            !docs
-                .placements
-                .iter()
-                .find(|p| p.target_id == "agents")
-                .unwrap()
-                .disabled
-        );
+        assert_eq!(docs.placements.len(), 1);
+        assert!(docs.placements[0].disabled);
     }
 
     #[test]
     fn install_only_preserves_variants_while_explicit_sync_replaces_the_selected_skill() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
-        let codex = home.join(".codex");
+        let codex = home.join("codex-home");
         write_skill(&codex.join("skills"), "docs", "original");
-        write_skill(&home.join(".cursor/skills"), "docs", "local");
-        let targets = discover_targets_with_instance_roots(home, &codex, &[]);
+        write_skill(&home.join("second/skills"), "docs", "local");
+        let targets = discover_targets_with_instance_roots(
+            &codex,
+            &[instance_root("second", "Second", &home.join("second"))],
+        )
+        .unwrap();
         let mut req = SyncSkillRequest {
             install_only: true,
             skill_id: "docs".into(),
             source_target_id: Some("codex:__default__".into()),
-            target_ids: vec!["cursor".into(), "unknown".into()],
+            target_ids: vec!["codex:second".into(), "unknown".into()],
         };
         let mut changed = BTreeSet::new();
         let errors = sync_skill_to_targets(&req, &targets, &mut vec![], &mut changed).unwrap();
         assert!(changed.is_empty());
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].target_id, "unknown");
-        let target = home.join(".cursor/skills/docs/SKILL.md");
+        let target = home.join("second/skills/docs/SKILL.md");
         assert_eq!(fs::read_to_string(&target).unwrap(), "local");
         req.install_only = false;
         sync_skill_to_targets(&req, &targets, &mut vec![], &mut changed).unwrap();
-        assert_eq!(changed, BTreeSet::from(["cursor".to_owned()]));
+        assert_eq!(changed, BTreeSet::from(["codex:second".to_owned()]));
         assert_eq!(fs::read_to_string(&target).unwrap(), "original");
         fs::remove_file(&target).unwrap();
         fs::write(target.with_file_name("important"), "keep").unwrap();

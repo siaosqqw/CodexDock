@@ -509,9 +509,10 @@ export function filterAndSortCodexOverviewAccounts({
 }: FilterCodexOverviewAccountsOptions): CodexAccount[] {
   let result = [...accounts];
   if (searchQuery.trim()) {
-    const query = searchQuery.toLowerCase();
+    const query = searchQuery.trim().toLowerCase();
     result = result.filter((account) =>
-      resolveDisplayName(account).toLowerCase().includes(query),
+      [resolveDisplayName(account), account.email, account.account_name, account.account_note,
+        account.api_provider_name, ...(account.tags ?? [])].some(value => value?.toLowerCase().includes(query)),
     );
   }
   if (filterTypes.length > 0) {

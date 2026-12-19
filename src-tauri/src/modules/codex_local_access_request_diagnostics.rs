@@ -24,6 +24,7 @@ static REQUEST_LOG_RECORDS_CLEARED_BEFORE: std::sync::atomic::AtomicI64 =
 static REQUEST_PAYLOAD_LOGGING_ENABLED: AtomicBool = AtomicBool::new(false);
 include!("codex_local_access_request_identity.rs");
 include!("codex_local_access_session_index.rs");
+include!("codex_local_access_desk_resends.rs");
 static REQUEST_FIRST_RESPONSE_CACHE: std::sync::LazyLock<Mutex<HashMap<String, (u64, i64)>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 static REQUEST_PAYLOAD_SETTING_WRITE_LOCK: std::sync::LazyLock<TokioMutex<()>> =
@@ -213,27 +214,52 @@ fn create_request_diagnostics_table(conn: &Connection) -> Result<(), SqliteError
             failure_phase TEXT,
             attempts_json TEXT NOT NULL DEFAULT '[]',
             connection_recovery_json TEXT,
+            availability_json TEXT,
+            resend_json TEXT,
             payloads_json TEXT NOT NULL DEFAULT '[]',
             payload_bytes INTEGER NOT NULL DEFAULT 0,
+            attempts_truncated INTEGER,
             truncated INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS idx_request_diagnostics_captured_at
             ON request_diagnostics(captured_at_ms);
     "#,
     )?;
-    let has_connection_recovery = conn.prepare("PRAGMA table_info(request_diagnostics)")?
+    let columns = conn.prepare("PRAGMA table_info(request_diagnostics)")?
         .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<Vec<_>, _>>()?
-        .iter().any(|name| name == "connection_recovery_json");
-    if !has_connection_recovery {
+        .collect::<Result<Vec<_>, _>>()?;
+    if !columns.iter().any(|name| name == "availability_json") {
+        conn.execute("ALTER TABLE request_diagnostics ADD COLUMN availability_json TEXT", [])?;
+    }
+    if !columns.iter().any(|name| name == "attempts_truncated") {
+        conn.execute("ALTER TABLE request_diagnostics ADD COLUMN attempts_truncated INTEGER", [])?;
+    }
+    if !columns.iter().any(|name| name == "connection_recovery_json") {
         conn.execute("ALTER TABLE request_diagnostics ADD COLUMN connection_recovery_json TEXT", [])?;
     }
+    if !columns.iter().any(|name| name == "resend_json") {
+        conn.execute("ALTER TABLE request_diagnostics ADD COLUMN resend_json TEXT", [])?;
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_request_diagnostics_resend
+         ON request_diagnostics(json_extract(resend_json, '$.scope'), captured_at_ms, request_id)
+         WHERE resend_json IS NOT NULL"
+    )?;
     ensure_request_identity_columns(conn)?;
     ensure_session_query_index(conn)
 }
 
 fn diagnostics_table_exists(conn: &Connection) -> Result<bool, SqliteError> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_diagnostics')", [], |row| row.get(0))
+}
+
+// Read-only reports can open an older database before the first write migrates it.
+fn diagnostic_attempt_truncation_sql(conn: &Connection) -> Result<&'static str, String> {
+    let separate: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('request_diagnostics') WHERE name='attempts_truncated')",
+        [], |row| row.get(0),
+    ).map_err(|error| error.to_string())?;
+    Ok(if separate { "COALESCE(attempts_truncated, truncated)" } else { "truncated" })
 }
 
 fn diagnostic_truncate(value: &str, limit: usize) -> String {
@@ -311,12 +337,15 @@ fn normalize_rejection_diagnostics(
     // must opt in explicitly before being retained for a request that never sent.
     normalize_request_diagnostics(CodexLocalAccessRequestDetail {
         request_id: detail.request_id,
+        resend: detail.resend,
         client_identity_captured: detail.client_identity_captured,
         client_session_id: detail.client_session_id,
         client_thread_id: detail.client_thread_id,
         captured_at_ms: detail.captured_at_ms,
         failure_phase: detail.failure_phase,
         connection_recovery: detail.connection_recovery,
+        availability: detail.availability,
+        attempts_truncated: detail.attempts_truncated,
         truncated: detail.truncated,
         ..Default::default()
     })
@@ -342,7 +371,10 @@ fn normalize_request_diagnostics(
         &mut detail.client_installation_id,
         &mut detail.client_chatgpt_account_id,
     );
-    detail.truncated |= detail.attempts.len() > REQUEST_DIAGNOSTICS_MAX_ATTEMPTS;
+    if detail.attempts.len() > REQUEST_DIAGNOSTICS_MAX_ATTEMPTS {
+        detail.attempts_truncated = Some(true);
+    }
+    detail.truncated |= detail.attempts_truncated == Some(true);
     detail.attempts.sort_by_key(|attempt| attempt.sequence);
     detail.attempts.truncate(REQUEST_DIAGNOSTICS_MAX_ATTEMPTS);
     for attempt in &mut detail.attempts {
@@ -513,6 +545,16 @@ fn request_diagnostic_from_row(
         SqliteError::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
     };
     // An absent legacy column is different from corrupt/unsupported evidence.
+    let availability = match row.get::<_, Option<String>>("availability_json") {
+        Ok(value) => value.map(|raw| serde_json::from_str(&raw).map_err(parse_error)).transpose()?,
+        Err(SqliteError::InvalidColumnName(_)) => None,
+        Err(error) => return Err(error),
+    };
+    let attempts_truncated = match row.get::<_, Option<bool>>("attempts_truncated") {
+        Ok(value) => value,
+        Err(SqliteError::InvalidColumnName(_)) => None,
+        Err(error) => return Err(error),
+    };
     let connection_recovery_json = match row.get::<_, Option<String>>("connection_recovery_json") {
         Ok(value) => value,
         Err(SqliteError::InvalidColumnName(_)) => None,
@@ -528,6 +570,9 @@ fn request_diagnostic_from_row(
     }).transpose()?;
     Ok(CodexLocalAccessRequestDetail {
         request_id: row.get("request_id")?,
+        resend: diagnostic_identity_text_column(row, "resend_json")?
+            .map(|raw| serde_json::from_str(&raw).map_err(parse_error)).transpose()?,
+        resend_chain: None,
         client_identity_captured: diagnostic_identity_bool_column(row, "client_identity_captured")?,
         client_session_id: diagnostic_identity_text_column(row, "client_session_id")?,
         client_thread_id: diagnostic_identity_text_column(row, "client_thread_id")?,
@@ -545,7 +590,9 @@ fn request_diagnostic_from_row(
         failure_phase: row.get("failure_phase")?,
         attempts: serde_json::from_str(&attempts).map_err(parse_error)?,
         connection_recovery,
+        availability,
         payloads: serde_json::from_str(&payloads).map_err(parse_error)?,
+        attempts_truncated,
         truncated: row.get::<_, i64>("truncated")? != 0,
     })
 }
@@ -573,6 +620,9 @@ fn merge_request_diagnostics(
     incoming: CodexLocalAccessRequestDetail,
 ) -> CodexLocalAccessRequestDetail {
     let newer = incoming.captured_at_ms >= previous.captured_at_ms;
+    if incoming.resend.is_some() && (newer || previous.resend.is_none()) {
+        previous.resend = incoming.resend;
+    }
     if incoming.client_identity_metadata_captured
         && (!previous.client_identity_metadata_captured || newer)
     {
@@ -593,7 +643,14 @@ fn merge_request_diagnostics(
         previous.failure_phase = incoming.failure_phase;
     }
     previous.captured_at_ms = previous.captured_at_ms.max(incoming.captured_at_ms);
+    previous.attempts_truncated = Some(
+        previous.attempts_truncated.unwrap_or(previous.truncated)
+            || incoming.attempts_truncated.unwrap_or(incoming.truncated),
+    );
     previous.truncated |= incoming.truncated;
+    if incoming.availability.is_some() && (newer || previous.availability.is_none()) {
+        previous.availability = incoming.availability;
+    }
     if let Some(mut recovery) = incoming.connection_recovery {
         if let Some(old) = previous.connection_recovery.as_mut() {
             old.total_attempts = old.total_attempts.max(recovery.total_attempts);
@@ -644,6 +701,12 @@ fn merge_request_diagnostics(
                 // A later completion snapshot may omit optional provenance.
                 // Retain it only for the very same account/model/attempt.
                 if same_attempt && old.model_id == attempt.model_id {
+                    attempt.first_text_ms = attempt.first_text_ms.or(old.first_text_ms);
+                    attempt.upload_ms = attempt.upload_ms.or(old.upload_ms);
+                    attempt.upstream_wait_ms = attempt.upstream_wait_ms.or(old.upstream_wait_ms);
+                    attempt.continuation_source = attempt.continuation_source.or(old.continuation_source);
+                    attempt.checkpoint_state = attempt.checkpoint_state.or(old.checkpoint_state);
+                    attempt.workload = attempt.workload.or(old.workload);
                     attempt.client_reasoning = attempt.client_reasoning.or(old.client_reasoning);
                     attempt.upstream_reasoning = attempt.upstream_reasoning.or(old.upstream_reasoning);
                     attempt.session_affinity = attempt.session_affinity.or(old.session_affinity);
@@ -698,6 +761,10 @@ fn insert_request_diagnostic(
     };
     let attempts = serde_json::to_string(&detail.attempts).map_err(|error| error.to_string())?;
     let payloads = serde_json::to_string(&detail.payloads).map_err(|error| error.to_string())?;
+    let availability = detail.availability.as_ref()
+        .map(serde_json::to_string).transpose().map_err(|error| error.to_string())?;
+    let resend = detail.resend.as_ref()
+        .map(serde_json::to_string).transpose().map_err(|error| error.to_string())?;
     let connection_recovery = detail.connection_recovery.as_ref()
         .map(serde_json::to_string).transpose().map_err(|error| error.to_string())?;
     let payload_bytes: usize = detail
@@ -706,17 +773,18 @@ fn insert_request_diagnostic(
         .map(|payload| payload.body.len())
         .sum();
     conn.execute(r#"INSERT INTO request_diagnostics
-        (request_id,captured_at_ms,first_response_ms,failure_phase,attempts_json,payloads_json,payload_bytes,truncated,client_identity_captured,client_session_id,client_thread_id,client_identity_metadata_captured,client_installation_id,client_chatgpt_account_id,connection_recovery_json)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15) ON CONFLICT(request_id) DO UPDATE SET
+        (request_id,captured_at_ms,first_response_ms,failure_phase,attempts_json,payloads_json,payload_bytes,truncated,client_identity_captured,client_session_id,client_thread_id,client_identity_metadata_captured,client_installation_id,client_chatgpt_account_id,connection_recovery_json,availability_json,attempts_truncated,resend_json)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18) ON CONFLICT(request_id) DO UPDATE SET
         captured_at_ms=excluded.captured_at_ms,first_response_ms=excluded.first_response_ms,
-        failure_phase=excluded.failure_phase,attempts_json=excluded.attempts_json,connection_recovery_json=excluded.connection_recovery_json,
-        payloads_json=excluded.payloads_json,payload_bytes=excluded.payload_bytes,truncated=excluded.truncated,
+        resend_json=excluded.resend_json,
+        failure_phase=excluded.failure_phase,attempts_json=excluded.attempts_json,connection_recovery_json=excluded.connection_recovery_json,availability_json=excluded.availability_json,
+        payloads_json=excluded.payloads_json,payload_bytes=excluded.payload_bytes,truncated=excluded.truncated,attempts_truncated=excluded.attempts_truncated,
         client_identity_captured=excluded.client_identity_captured,client_session_id=excluded.client_session_id,client_thread_id=excluded.client_thread_id,
         client_identity_metadata_captured=excluded.client_identity_metadata_captured,client_installation_id=excluded.client_installation_id,client_chatgpt_account_id=excluded.client_chatgpt_account_id"#,
         params![detail.request_id,detail.captured_at_ms,detail.first_response_ms.map(|value| value.min(i64::MAX as u64) as i64),
             detail.failure_phase,attempts,payloads,payload_bytes as i64,bool_to_db_value(detail.truncated),
             bool_to_db_value(detail.client_identity_captured),detail.client_session_id,detail.client_thread_id,
-            bool_to_db_value(detail.client_identity_metadata_captured),detail.client_installation_id,detail.client_chatgpt_account_id,connection_recovery])
+            bool_to_db_value(detail.client_identity_metadata_captured),detail.client_installation_id,detail.client_chatgpt_account_id,connection_recovery,availability,detail.attempts_truncated,resend])
         .map_err(|error| format!("写入请求诊断失败: {error}"))?;
     // This updates metadata only; usage events and aggregate statistics are never replayed.
     if request_logs_has_column(conn, "first_response_ms").unwrap_or(false) {
@@ -804,6 +872,7 @@ fn apply_request_diagnostic_write(
         RequestDiagnosticWrite::Usage(event, epoch) => {
             if epoch == REQUEST_LOG_WRITE_EPOCH.load(Ordering::SeqCst) {
                 insert_live_local_access_usage_event(conn, &event)?;
+                notify_request_logs_committed(!event.local_rejection && !event.account_id.is_empty());
             }
         }
         RequestDiagnosticWrite::Detail(mut detail, payload_epoch, log_epoch) => {
@@ -816,6 +885,7 @@ fn apply_request_diagnostic_write(
             let request_id = detail.request_id.clone();
             insert_request_diagnostic(conn, *detail)?;
             refresh_live_request_summary(conn, &request_id);
+            notify_request_logs_committed(false);
         }
     }
     Ok(())
@@ -880,10 +950,16 @@ async fn load_local_access_request_detail(
             .map_err(|error| format!("打开请求诊断失败: {error}"))?;
         conn.busy_timeout(Duration::from_millis(250))
             .map_err(|error| error.to_string())?;
-        let detail = read_request_diagnostic(&conn, &request_id)?;
-        Ok(detail.filter(|detail| {
-            now_ms().saturating_sub(detail.captured_at_ms) <= REQUEST_DIAGNOSTICS_RETENTION_MS
-        }))
+        let snapshot = conn.unchecked_transaction().map_err(|error| error.to_string())?;
+        let oldest = now_ms().saturating_sub(REQUEST_DIAGNOSTICS_RETENTION_MS);
+        let mut detail = read_request_diagnostic(&snapshot, &request_id)?
+            .filter(|detail| detail.captured_at_ms >= oldest);
+        if let Some(detail) = &mut detail {
+            detail.resend_chain = read_desk_resend_chain(&snapshot, detail, oldest)
+                .map_err(|error| format!("读取请求重发链路失败: {error}"))?;
+        }
+        snapshot.commit().map_err(|error| error.to_string())?;
+        Ok(detail)
     })
     .await
     .map_err(|error| format!("读取请求诊断任务失败: {error}"))?
@@ -1055,4 +1131,80 @@ pub async fn clear_local_access_request_payloads() -> Result<u64, String> {
     })
     .await
     .map_err(|error| format!("清除请求正文任务失败: {error}"))?
+}
+
+#[cfg(test)]
+mod desk_route_diagnostic_tests {
+    use super::*;
+
+    #[test]
+    fn gateway_timing_and_checkpoint_evidence_survive_only_same_attempt_updates() {
+        use crate::modules::codex_native_api::diagnostics::{CheckpointState, ContinuationSource, DiagnosticAttempt};
+        let db = Connection::open_in_memory().unwrap();
+        let context = NativeDiagnosticContext {
+            request_id: "timed".into(),
+            started_at_ms: 10,
+            attempts: vec![DiagnosticAttempt {
+                sequence: 1,
+                account_id: "a".into(),
+                model_id: "test-model".into(),
+                transport: "websocket".into(),
+                started_at_ms: 12,
+                upload_ms: Some(0),
+                upstream_wait_ms: Some(95),
+                continuation_source: Some(ContinuationSource::Socket),
+                checkpoint_state: Some(CheckpointState::SocketOnly),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let initial = native_diagnostic_detail(context, false);
+        insert_request_diagnostic(&db, initial.clone()).unwrap();
+        let mut followup = initial;
+        followup.captured_at_ms += 1;
+        let attempt = &mut followup.attempts[0];
+        attempt.upload_ms = None;
+        attempt.upstream_wait_ms = None;
+        attempt.continuation_source = None;
+        attempt.checkpoint_state = None;
+        insert_request_diagnostic(&db, followup.clone()).unwrap();
+        let detail = read_request_diagnostic(&db, "timed").unwrap().unwrap();
+        let item = serde_json::to_value(&detail.attempts[0]).unwrap();
+        assert_eq!(item["uploadMs"], 0);
+        assert_eq!(item["upstreamWaitMs"], 95);
+        assert_eq!(item["continuationSource"], "socket");
+        assert_eq!(item["checkpointState"], "socket_only");
+        assert!(detail.payloads.is_empty());
+        followup.attempts[0].account_id = "b".into();
+        insert_request_diagnostic(&db, followup).unwrap();
+        let detail = read_request_diagnostic(&db, "timed").unwrap().unwrap();
+        let item = &detail.attempts[0];
+        assert!(item.upload_ms.is_none() && item.upstream_wait_ms.is_none());
+        assert!(item.continuation_source.is_none() && item.checkpoint_state.is_none());
+    }
+
+    #[test]
+    fn migrates_legacy_rows_and_retains_rejection_counts_without_attempts() {
+        let conn = Connection::open_in_memory().unwrap();
+        create_request_diagnostics_table(&conn).unwrap();
+        conn.execute_batch("ALTER TABLE request_diagnostics DROP COLUMN availability_json;
+            INSERT INTO request_diagnostics (request_id,captured_at_ms) VALUES ('old',1);").unwrap();
+        assert!(read_request_diagnostic(&conn, "old").unwrap().unwrap().availability.is_none());
+        let counts = Box::new(native_contract::RouteAvailability {
+            eligible: 3, quota: 1, overloaded: 1, unauthorized: 1,
+            retry_at_ms: Some(123456), ..Default::default()
+        });
+        let rejection = normalize_rejection_diagnostics(CodexLocalAccessRequestDetail {
+            request_id: "blocked".into(),
+            captured_at_ms: 2,
+            availability: Some(counts.clone()),
+            attempts: vec![CodexLocalAccessRequestAttempt::default()],
+            ..Default::default()
+        });
+        insert_request_diagnostic(&conn, rejection).unwrap();
+        let detail = read_request_diagnostic(&conn, "blocked").unwrap().unwrap();
+        assert_eq!(detail.availability, Some(counts));
+        assert!(detail.attempts.is_empty() && detail.payloads.is_empty());
+        assert!(read_request_diagnostic(&conn, "old").unwrap().unwrap().availability.is_none());
+    }
 }

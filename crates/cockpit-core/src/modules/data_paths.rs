@@ -1,44 +1,43 @@
-//! Shared desktop/CLI storage paths. Upgrade by adding an alias, never by moving
-//! live profiles: their canonical paths also identify Codex window storage.
-use std::collections::HashSet;
+//! CodexDock uses a separate data root for each profile, shared by its desktop and CLI.
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::OnceLock;
 
-pub const DATA_DIR: &str = ".cockpit_tools";
-pub const DEV_DATA_DIR: &str = ".cockpit_tools_dev";
-const LEGACY_DATA_DIR: &str = ".antigravity_cockpit";
-const LEGACY_DEV_DATA_DIR: &str = ".antigravity_cockpit_dev";
-static DATA_ROOT: OnceLock<PathBuf> = OnceLock::new();
-static DEV_ROOT: OnceLock<PathBuf> = OnceLock::new();
+pub const DATA_DIR: &str = ".codex_desk";
+pub const DEV_DATA_DIR: &str = ".codex_desk_dev";
 static DATA_ROOT_PREFERENCE: OnceLock<Result<Option<PathBuf>, String>> = OnceLock::new();
 static DEV_ROOT_PREFERENCE: OnceLock<Result<Option<PathBuf>, String>> = OnceLock::new();
-#[cfg(target_os = "windows")]
-static WINDOWS_INSTANCE_ROOT: OnceLock<PathBuf> = OnceLock::new();
-static COMPATIBILITY_TASKS: LazyLock<Mutex<HashSet<PathBuf>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
 
 pub fn is_dev_profile() -> bool {
-    std::env::var("COCKPIT_TOOLS_PROFILE")
-        .map(|value| value.trim().eq_ignore_ascii_case("dev"))
-        .unwrap_or(false)
+    std::env::var("CODEX_DESK_PROFILE")
+        .is_ok_and(|value| value.trim().eq_ignore_ascii_case("dev"))
 }
 
 pub fn environment_data_dir() -> Option<PathBuf> {
-    std::env::var("COCKPIT_TOOLS_DATA_DIR")
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
+    // Test fixtures from upstream run in private temporary directories. Production
+    // must never inherit the original application's storage overrides.
+    let keys = [
+        "CODEX_DESK_DATA_DIR",
+        #[cfg(test)]
+        "COCKPIT_TOOLS_TEST_DATA_DIR",
+        #[cfg(test)]
+        "COCKPIT_TEST_DATA_DIR",
+        #[cfg(test)]
+        "COCKPIT_TOOLS_DATA_DIR",
+    ];
+    keys.into_iter().find_map(|key| {
+        let value = std::env::var(key).ok()?;
+        let value = value.trim();
+        (!value.is_empty()).then(|| PathBuf::from(value))
+    })
 }
 
 fn data_dir_preference_path(home: &Path, dev: bool) -> PathBuf {
     home.join(if dev {
-        ".cockpit_tools_dev-data-root.json"
+        ".codex_desk_dev-data-root.json"
     } else {
-        ".cockpit_tools-data-root.json"
+        ".codex_desk-data-root.json"
     })
 }
 
@@ -72,9 +71,8 @@ fn active_data_dir_preference() -> Result<Option<PathBuf>, String> {
 
 pub fn save_data_dir_preference(selected: Option<&Path>) -> Result<(), String> {
     if let Some(directory) = selected {
-        if !directory.is_absolute() {
-            return Err("数据目录必须是绝对路径".into());
-        }
+        validate_desk_path(directory)?;
+        validate_desk_path(&directory.join("codex-home"))?;
         let metadata = fs::metadata(directory).map_err(|error| {
             format!("无法访问数据目录 ({}): {error}", directory.display())
         })?;
@@ -97,286 +95,175 @@ pub fn active_custom_data_dir() -> Result<Option<PathBuf>, String> {
     active_data_dir_preference()
 }
 
+fn default_data_dir(home: &Path, dev: bool) -> PathBuf {
+    home.join(if dev { DEV_DATA_DIR } else { DATA_DIR })
+}
+
+// New profiles can be nested in directories that don't exist yet. Resolve their
+// nearest existing parent so an alias cannot silently redirect into another app.
+fn resolved_path(path: &Path) -> Result<PathBuf, String> {
+    if !path.is_absolute() || path.components().any(|c| c == std::path::Component::ParentDir) {
+        return Err(format!("请使用不含 .. 的绝对目录路径: {}", path.display()));
+    }
+    for ancestor in path.ancestors() {
+        let resolved = match fs::canonicalize(ancestor) {
+            Ok(resolved) => resolved,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if fs::symlink_metadata(ancestor).is_ok() {
+                    return Err(format!("数据目录链接不可用: {}", ancestor.display()));
+                }
+                continue;
+            }
+            Err(error) => return Err(format!("无法访问目录 ({}): {error}", ancestor.display())),
+        };
+        let target = resolved.join(path.strip_prefix(ancestor).expect("ancestor of path"));
+        return Ok(target);
+    }
+    Err(format!("找不到可用的父目录: {}", path.display()))
+}
+
+fn resolved_desk_path(path: &Path) -> Result<PathBuf, String> {
+    let target = resolved_path(path)?;
+    if path.components().chain(target.components()).any(|part| {
+        matches!(
+            part.as_os_str().to_string_lossy().to_ascii_lowercase().as_str(),
+            ".codex" | ".cockpit_tools" | ".cockpit_tools_dev" | ".antigravity_cockpit"
+                | ".antigravity_cockpit_dev" | "com.antigravity.cockpit-tools"
+        )
+    }) {
+        return Err(format!("不能将原 Codex 或 Cockpit 目录用作 CodexDock 数据目录: {}", path.display()));
+    }
+    Ok(target)
+}
+
+pub fn validate_desk_path(path: &Path) -> Result<(), String> {
+    resolved_desk_path(path).map(|_| ())
+}
+
+pub fn validate_instance_directory(path: &Path, default: &Path) -> Result<(), String> {
+    let target = resolved_desk_path(path)?;
+    let default = resolved_path(default)?;
+    if target.starts_with(&default) || default.starts_with(&target) {
+        return Err("请为新实例选择独立于默认实例的目录".to_string());
+    }
+    Ok(())
+}
+
 pub fn resolve_data_dir() -> Result<PathBuf, String> {
     if let Some(path) = active_custom_data_dir()? {
+        validate_desk_path(&path)?;
         return Ok(path);
     }
     let home = dirs::home_dir().ok_or("无法获取用户主目录")?;
-    let dev = is_dev_profile();
-    resolve_cached_root(if dev { &DEV_ROOT } else { &DATA_ROOT }, &home, dev)
+    let root = default_data_dir(&home, is_dev_profile());
+    validate_desk_path(&root)?;
+    Ok(root)
 }
 
 pub fn fallback_data_dir() -> PathBuf {
-    if let Ok(path) = resolve_data_dir() {
-        return path;
-    }
-    let base = dirs::home_dir().unwrap_or_default();
-    let dev = is_dev_profile();
-    let legacy = base.join(if dev {
-        LEGACY_DEV_DATA_DIR
-    } else {
-        LEGACY_DATA_DIR
-    });
-    // A failed read must not redirect a legacy installation into an empty store.
-    match fs::symlink_metadata(&legacy) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            base.join(if dev { DEV_DATA_DIR } else { DATA_DIR })
-        }
-        _ => legacy,
-    }
+    resolve_data_dir().expect("CodexDock 数据目录不可用，已停止访问")
 }
 
-/// Keep the historical Windows Roaming location for these platform profiles.
-/// Custom/development storage is isolated beneath its explicitly selected root.
-pub fn managed_instances_root_dir(platform: &str) -> Result<PathBuf, String> {
-    #[cfg(target_os = "windows")]
-    let root = if active_custom_data_dir()?.is_some() || is_dev_profile() {
-        resolve_data_dir()?
-    } else {
-        let roaming = std::env::var_os("APPDATA").ok_or("无法获取 APPDATA 环境变量")?;
-        resolve_cached_root(&WINDOWS_INSTANCE_ROOT, Path::new(&roaming), false)?
+// A shell inside a managed client inherits CODEX_HOME. Never turn that
+// profile into the official default just because it launched CodexDock.
+fn inherited_profile(path: &Path, app_data: Option<&Path>, root: &Path) -> bool {
+    let within = |candidate: &Path, parent: &Path| {
+        candidate.starts_with(parent)
+            || fs::canonicalize(candidate).is_ok_and(|resolved| {
+                fs::canonicalize(parent).is_ok_and(|base| resolved.starts_with(base))
+            })
     };
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    let root = resolve_data_dir()?;
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    return Ok(root.join("instances").join(platform));
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    Err(format!("不支持的平台实例目录: {platform}"))
+    ["instances/codex", "codex-home", "codex-temp-login"]
+        .iter()
+        .any(|dir| within(path, &root.join(dir)))
+        || app_data.is_some_and(|dir| within(dir, &root.join("instances/codex-app-data")))
 }
 
-struct RootSelection {
-    path: PathBuf,
-    compatibility: Option<(PathBuf, PathBuf)>,
-}
-
-fn metadata_if_present(path: &Path) -> Result<Option<fs::Metadata>, String> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => Ok(Some(metadata)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!(
-            "读取数据目录状态失败 ({}): {error}",
-            path.display()
-        )),
-    }
-}
-
-fn same_directory(left: &Path, right: &Path) -> bool {
-    match (fs::canonicalize(left), fs::canonicalize(right)) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => false,
-    }
-}
-
-fn is_directory_link(metadata: &fs::Metadata) -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(target_os = "windows"))]
-    metadata.file_type().is_symlink()
-}
-
-/// Remove only our verified public alias prefix for fail-closed cleanup checks.
-/// Never canonicalize the remainder: linked profiles/ancestors must stay visible.
-pub fn without_compatibility_alias(path: &Path) -> PathBuf {
-    // Custom roots keep their existing fail-closed link policy. A matching
-    // directory name inside a profile is never enough to authorize cleanup.
-    if !matches!(active_custom_data_dir(), Ok(None)) {
-        return path.to_path_buf();
-    }
-    if let Some(home) = dirs::home_dir() {
-        let resolved = without_compatibility_alias_at(path, &home);
-        if resolved != path {
-            return resolved;
-        }
-    }
-    #[cfg(target_os = "windows")]
-    if let Some(roaming) = std::env::var_os("APPDATA") {
-        return without_compatibility_alias_at(path, Path::new(&roaming));
-    }
-    path.to_path_buf()
-}
-
-fn without_compatibility_alias_at(path: &Path, base: &Path) -> PathBuf {
-    for (current_name, legacy_name) in [
-        (DATA_DIR, LEGACY_DATA_DIR),
-        (DEV_DATA_DIR, LEGACY_DEV_DATA_DIR),
-    ] {
-        let alias = base.join(current_name);
-        let Ok(relative) = path.strip_prefix(&alias) else {
-            continue;
-        };
-        let legacy = base.join(legacy_name);
-        let (Ok(alias_metadata), Ok(legacy_metadata)) =
-            (fs::symlink_metadata(&alias), fs::symlink_metadata(&legacy))
-        else {
-            continue;
-        };
-        if is_directory_link(&alias_metadata)
-            && legacy_metadata.is_dir()
-            && !is_directory_link(&legacy_metadata)
-            && same_directory(&alias, &legacy)
+pub fn default_codex_home() -> PathBuf {
+    let home = dirs::home_dir().expect("无法获取用户主目录");
+    if let Ok(raw) = std::env::var("CODEX_HOME") {
+        let path = Path::new(raw.trim().trim_matches(['"', '\'']).trim());
+        let app_data = std::env::var_os("CODEX_ELECTRON_USER_DATA_PATH");
+        if path.is_absolute()
+            && !inherited_profile(path, app_data.as_deref().map(Path::new), &fallback_data_dir())
         {
-            return legacy.join(relative);
+            return path.to_owned();
         }
     }
+    home.join(".codex")
+}
+
+pub fn managed_instances_root_dir(platform: &str) -> Result<PathBuf, String> {
+    Ok(resolve_data_dir()?.join("instances").join(platform))
+}
+
+/// CodexDock has no legacy directory alias. Preserve links for ownership checks.
+pub fn without_compatibility_alias(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-fn select_root(base: &Path, dev: bool) -> Result<RootSelection, String> {
-    let current = base.join(if dev { DEV_DATA_DIR } else { DATA_DIR });
-    let legacy = base.join(if dev {
-        LEGACY_DEV_DATA_DIR
-    } else {
-        LEGACY_DATA_DIR
-    });
-    // symlink_metadata also detects dangling aliases; they must never be
-    // mistaken for fresh installs or overwritten with an empty directory.
-    let current_metadata = metadata_if_present(&current)?;
-    let legacy_metadata = metadata_if_present(&legacy)?;
-    if legacy_metadata.is_some() {
-        if !legacy.is_dir() {
-            return Err(format!("旧数据目录不可用: {}", legacy.display()));
+#[cfg(test)]
+mod desk_path_tests {
+    use super::*;
+
+    #[test]
+    fn desk_profiles_and_preferences_are_distinct_from_original_stores() {
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path();
+        for old in [".codex", ".cockpit_tools", ".antigravity_cockpit"] {
+            fs::create_dir(home.join(old)).unwrap();
+            assert!(validate_desk_path(&home.join(old).join("instances/missing/profile")).is_err());
         }
-        if current_metadata.is_some() && same_directory(&current, &legacy) {
-            return Ok(RootSelection {
-                path: current,
-                compatibility: None,
-            });
+        let production = default_data_dir(home, false);
+        let development = default_data_dir(home, true);
+        assert_ne!(production, development);
+        assert_ne!(data_dir_preference_path(home, true), data_dir_preference_path(home, false));
+        assert!(validate_desk_path(&production.join("codex-home")).is_ok());
+        assert!(validate_desk_path(&development.join("instances/codex/test")).is_ok());
+        assert!(!production.exists());
+        assert!(!development.exists());
+    }
+
+    #[test]
+    fn instances_cannot_overlap_the_default_profile() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("desk");
+        let default = root.join("codex-home");
+        let nested = default.join("other");
+        for path in [fixture.path(), &root, &default, &nested] {
+            assert!(validate_instance_directory(path, &default).is_err());
         }
-        // Even when both independent directories exist, retain the established
-        // store and let the background task report the conflict without merging.
-        return Ok(RootSelection {
-            path: legacy.clone(),
-            compatibility: Some((current, legacy)),
-        });
+        assert!(validate_instance_directory(&root.join("instances/codex/profile"), &default).is_ok());
+        assert!(validate_instance_directory(&fixture.path().join("external"), &default).is_ok());
     }
-    if current_metadata.is_some() && !current.is_dir() {
-        return Err(format!("数据目录不可用: {}", current.display()));
-    }
-    Ok(RootSelection {
-        path: current,
-        compatibility: None,
-    })
-}
 
-fn resolve_cached_root(
-    cache: &OnceLock<PathBuf>,
-    base: &Path,
-    dev: bool,
-) -> Result<PathBuf, String> {
-    if let Some(path) = cache.get() {
-        return Ok(path.clone());
-    }
-    // Cache only successful choices, so a transient filesystem failure can be
-    // retried instead of making this session permanently unable to load accounts.
-    let selection = select_root(base, dev)?;
-    if cache.set(selection.path).is_ok() {
-        if let Some((alias, legacy)) = selection.compatibility {
-            schedule_compatibility_link(alias, legacy);
+    #[test]
+    fn desk_official_home_cannot_be_used_as_an_extra_instance() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("desk");
+        let default = fixture.path().join(".codex");
+        assert!(validate_instance_directory(&root.join("codex-home"), &default).is_ok());
+        for path in [&default, &default.join("sessions"), &fixture.path().to_owned()] {
+            assert!(validate_instance_directory(path, &default).is_err());
         }
-    }
-    // Concurrent callers always return the winning choice. Open log files and
-    // cached absolute paths remain stable until the next process adopts the alias.
-    Ok(cache.get().expect("successful root initialization").clone())
-}
-
-#[cfg(unix)]
-fn create_directory_link(target: &Path, alias: &Path) -> io::Result<()> {
-    std::os::unix::fs::symlink(target, alias)
-}
-
-#[cfg(target_os = "windows")]
-fn create_directory_link(target: &Path, alias: &Path) -> io::Result<()> {
-    // Junctions do not require Windows Developer Mode or elevated privileges.
-    junction::create(target, alias)
-}
-
-#[cfg(not(any(unix, target_os = "windows")))]
-fn create_directory_link(_target: &Path, _alias: &Path) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "directory links unavailable",
-    ))
-}
-
-fn ensure_compatibility_link(alias: &Path, legacy: &Path) -> Result<(), String> {
-    ensure_compatibility_link_with(alias, legacy, create_directory_link)
-}
-
-fn ensure_compatibility_link_with(
-    alias: &Path,
-    legacy: &Path,
-    create: impl FnOnce(&Path, &Path) -> io::Result<()>,
-) -> Result<(), String> {
-    if metadata_if_present(alias)?.is_some() {
-        return if same_directory(alias, legacy) {
-            Ok(())
-        } else {
-            Err(format!("新目录已被占用，保留旧目录: {}", alias.display()))
-        };
-    }
-    let target =
-        fs::canonicalize(legacy).map_err(|error| format!("解析旧数据目录失败: {error}"))?;
-    if !target.is_dir() {
-        return Err("旧数据目录不可用".to_owned());
-    }
-    // Creating a directory link is exclusive. Another desktop/CLI process may
-    // win the race, but an independently occupied destination is never replaced.
-    let result = create(&target, alias);
-    if same_directory(alias, legacy) {
-        return Ok(());
-    }
-    Err(format!(
-        "创建数据目录兼容链接失败 ({}): {}",
-        alias.display(),
-        result
-            .err()
-            .map(|error| error.to_string())
-            .unwrap_or_else(|| "链接目标不一致".into())
-    ))
-}
-
-fn claim_compatibility_task(alias: &Path) -> bool {
-    COMPATIBILITY_TASKS
-        .lock()
-        .map(|mut tasks| tasks.insert(alias.to_path_buf()))
-        .unwrap_or(false)
-}
-
-fn schedule_compatibility_link(alias: PathBuf, legacy: PathBuf) {
-    if !claim_compatibility_task(&alias) {
-        return;
-    }
-    let task_alias = alias.clone();
-    let result = std::thread::Builder::new()
-        .name("cockpit-data-path-compat".into())
-        .spawn(move || {
-            for attempt in 0..3 {
-                match ensure_compatibility_link(&task_alias, &legacy) {
-                    Ok(()) => {
-                        crate::modules::logger::log_info(&format!(
-                            "[DataPaths] 新目录入口已就绪，保留现有数据与实例路径: {}",
-                            task_alias.display()
-                        ));
-                        return;
-                    }
-                    Err(error) => {
-                        if attempt == 2 {
-                            crate::modules::logger::log_warn(&format!(
-                                "[DataPaths] 静默兼容未完成，继续使用旧目录，下次启动重试: {error}"
-                            ));
-                            return;
-                        }
-                    }
-                }
-                std::thread::sleep(Duration::from_secs(1 << attempt));
-            }
-        });
-    if result.is_err() {
-        if let Ok(mut tasks) = COMPATIBILITY_TASKS.lock() {
-            tasks.remove(&alias);
+        assert!(!inherited_profile(&default, None, &root));
+        for dir in ["codex-home", "instances/codex/a", "codex-temp-login/a"] {
+            assert!(inherited_profile(&root.join(dir), None, &root));
         }
+        let app = root.join("instances/codex-app-data/hash");
+        assert!(inherited_profile(&fixture.path().join("custom"), Some(&app), &root));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn desk_rejects_paths_redirected_into_upstream_profiles() {
+        let fixture = tempfile::tempdir().unwrap();
+        let old = fixture.path().join(".codex");
+        fs::create_dir(&old).unwrap();
+        let alias = fixture.path().join("alias");
+        std::os::unix::fs::symlink(&old, &alias).unwrap();
+        assert!(validate_desk_path(&alias).is_err());
+        assert!(validate_desk_path(&alias.join("missing/subdirectory")).is_err());
+        assert!(fs::read_dir(&old).unwrap().next().is_none());
     }
 }

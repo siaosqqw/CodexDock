@@ -18,7 +18,7 @@ import { isCodexApiKeyAccount, isCodexAgentIdentityAccount, isCodexWebSessionAcc
 import { isCodexOAuthBindingEligibleAccount, resolveImportedCodexAccountIdsForLocalAccess } from "../utils/codexLocalAccessAccounts";
 import { buildCodexLocalImportInstanceOptions, type CodexLocalImportInstanceOption } from "../utils/codexLocalImportInstances";
 import { buildCodexAccountPresentation } from "../presentation/platformAccountPresentation";
-import { recoverCodexBatchImportStartFromPreview } from "../utils/codexBatchImportQueue";
+import { mergeCodexBatchImportDefaultSelection, recoverCodexBatchImportStartFromPreview } from "../utils/codexBatchImportQueue";
 import { CodexSwitchAccountError } from "../utils/codexSwitchAuthFailure";
 import { requestCodexOpenAddAccount } from "../utils/codexAddAccountRequest";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -62,7 +62,7 @@ import { DEFAULT_OAUTH_HOURLY_QUOTA_RESERVE_PERCENT, DEFAULT_OAUTH_WEEKLY_QUOTA_
 import { useCodexAccountSync } from "../hooks/useCodexAccountSync";
 
 /** 封装 useCodexAccountsPageController 的 useCodexAccountsAccessController 业务域状态与动作。 */
-export function useCodexAccountsAccessController(context: CodexAccountsAccessControllerContext) {
+export function useCodexAccountsAccessController(context: CodexAccountsAccessControllerContext, overviewVisible: boolean) {
   const accountsLoaded = useCodexAccountStore((state) => state.accountsLoaded);
   const {
     accounts,
@@ -104,7 +104,6 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
     defaultApiProviderPresetId,
     editingApiKeyNameId,
     editingApiKeyNameValue,
-    ensureLocalAccessEntryVisible,
     fetchAccounts,
     fetchCurrentAccount,
     formatDate,
@@ -171,7 +170,6 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
     setEditingApiKeyCredentialsId,
     setEditingApiKeyNameId,
     setEditingApiKeyNameValue,
-    setImportApiServiceGuideCount,
     setImporting,
     setLocalAccessLaunchCurrent,
     setLocalAccessSaving,
@@ -575,7 +573,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         .map((instance) => ({
           value: instance.id,
           label: instance.isDefault
-            ? t("instances.defaultName", "默认实例")
+            ? t("instances.codexDefaultName", "默认实例（官方 Codex）")
             : instance.name || instance.id,
           isDefault: Boolean(instance.isDefault),
         }))
@@ -589,7 +587,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
       if (!values.some((item) => item.value === DEFAULT_CODEX_INSTANCE_ID)) {
         values.unshift({
           value: DEFAULT_CODEX_INSTANCE_ID,
-          label: t("instances.defaultName", "默认实例"),
+          label: t("instances.codexDefaultName", "默认实例（官方 Codex）"),
         });
       }
       return values;
@@ -599,7 +597,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
       () =>
         launchPreviewInstanceOptions.find(
           (item) => item.value === launchPreviewInstanceId,
-        )?.label || t("instances.defaultName", "默认实例"),
+        )?.label || t("instances.codexDefaultName", "默认实例（官方 Codex）"),
      [launchPreviewInstanceId, launchPreviewInstanceOptions, t],
    );
 
@@ -1701,19 +1699,9 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
                     }
                   : current,
               );
-              setBatchImportSelectedIds((prev) => {
-                const next = new Set(prev);
-                for (const item of event.payload.items) {
-                  if (
-                    item.defaultSelected &&
-                    item.selectable &&
-                    (item.status === "ready" || item.status === "existing")
-                  ) {
-                    next.add(item.itemId);
-                  }
-                }
-                return Array.from(next);
-              });
+              setBatchImportSelectedIds((prev) =>
+                mergeCodexBatchImportDefaultSelection(prev, event.payload.items),
+              );
               setBatchImportBusy(false);
             },
           );
@@ -1726,19 +1714,9 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
               }
               setBatchImportPreview(event.payload);
               setBatchImportCheckQuota(event.payload.checkQuota);
-              setBatchImportSelectedIds((prev) => {
-                const next = new Set(prev);
-                for (const item of event.payload.items) {
-                  if (
-                    item.defaultSelected &&
-                    item.selectable &&
-                    (item.status === "ready" || item.status === "existing")
-                  ) {
-                    next.add(item.itemId);
-                  }
-                }
-                return Array.from(next);
-              });
+              setBatchImportSelectedIds((prev) =>
+                mergeCodexBatchImportDefaultSelection(prev, event.payload.items),
+              );
             },
           );
         batchImportUnlistenersRef.current = [
@@ -1903,7 +1881,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         .filter(
           (item) =>
             batchImportSelectableIdSet.has(item.itemId) &&
-            (item.status === "ready" || item.status === "existing"),
+            item.status === "ready",
         )
         .map((item) => item.itemId);
       setBatchImportFilter("ready");
@@ -1980,14 +1958,9 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           try {
             const grants = result.imported.some(canChooseCodexServiceAuthorization) ? await listChatGptPlanAccounts() : [];
             const prepared = await prepareCodexServiceJoins(result.imported, grants, localAccessCollection?.accountIds ?? [], setLocalAccessState);
-            if (prepared.resumedIds.length) { await ensureLocalAccessEntryVisible(); setImportApiServiceGuideCount(prepared.resumedIds.length); }
             if (prepared.localIds.length > 0) {
               const appended = await codexLocalAccessService.appendCodexLocalAccessAccounts(prepared.localIds);
               setLocalAccessState(appended.state);
-              if (appended.syncedAccountIds.length > 0) {
-                await ensureLocalAccessEntryVisible();
-                setImportApiServiceGuideCount(appended.syncedAccountIds.length);
-              }
             }
             window.dispatchEvent(new Event("codex-local-access-state-updated"));
             if (prepared.failures.length) throw new Error(prepared.failures.map(({ accountId, error }) => {
@@ -2590,7 +2563,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           )}${
             Object.keys(parsedWindows.windows).length > 0 ||
             apiSyncModelCatalogToCodex
-              ? ` ${t("codex.api.modelCatalog.launchHint", "请在 Cockpit 中用此账号启动 Codex，以应用已保存的模型设置。")}`
+              ? ` ${t("codex.api.modelCatalog.launchHint", "请在 CodexDock 中用此账号启动 Codex，以应用已保存的模型设置。")}`
               : ""
           }`,
         );
@@ -3118,6 +3091,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
     }, [apiKeyUsageMap]);
 
     useEffect(() => {
+      if (!overviewVisible) return;
       let active = true;
       let running = false;
       const refresh = async () => {
@@ -3134,9 +3108,11 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           }));
         } finally { running = false; }
       };
-      const timer = window.setInterval(() => { void refresh().catch(() => {}); }, 30_000);
+      const timer = window.setInterval(() => {
+        void refresh().catch(error => console.warn("刷新远程账号余额失败", error));
+      }, 30_000);
       return () => { active = false; window.clearInterval(timer); };
-    }, [accounts, refreshApiKeyUsage]);
+    }, [accounts, refreshApiKeyUsage, overviewVisible]);
 
     useEffect(() => {
       for (const account of accounts) {

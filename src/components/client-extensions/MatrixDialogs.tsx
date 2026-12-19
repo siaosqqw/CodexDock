@@ -90,7 +90,7 @@ export function PlatformLayout({
                   if (isPinned) setPinned(toggle(pinned, col.key));
                 }}
               />
-              <PlatformIcon name={col.key} />
+              <PlatformIcon />
               <span className="cx-wide cx-truncate" title={col.title}>
                 {col.title}
               </span>
@@ -191,7 +191,7 @@ export function DestinationPicker({
                 )
               }
             >
-              <PlatformIcon name={item.platformKey} />
+              <PlatformIcon />
               <span className="cx-wide">
                 <span className="cx-truncate">{name}</span>
                 <small className="cx-truncate">
@@ -387,7 +387,7 @@ export function RemoveDialog({
           </p>
           {affected.map((a) => (
             <div className="cx-config-line" key={a.targetId}>
-              <PlatformIcon name={a.platformKey} />
+              <PlatformIcon />
               <span className="cx-wide">{targetName(a, columns)}</span>
             </div>
           ))}

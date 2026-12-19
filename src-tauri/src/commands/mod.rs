@@ -24,7 +24,6 @@ pub mod chatgpt_plan;
 pub mod chatgpt_plan_service;
 pub mod codex_proxy_engine;
 pub mod codex_unified_proxy;
-pub mod codex_pelican;
 pub mod codex_instance;
 pub mod codex_session_usage;
 mod codex_instance_app_exit;

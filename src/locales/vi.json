@@ -113,168 +113,6 @@
     "switchedTerminalFailed": "Đã đổi tài khoản nhưng không mở được cửa sổ dòng lệnh. {{error}}",
     "quickSwitchSetting": "Áp dụng khi đổi nhanh tài khoản Antigravity IDE. Trong hộp thoại tài khoản, bạn có thể chọn có mở ứng dụng ở mỗi lần đổi."
   },
-  "pelican": {
-    "caseKinds": {
-      "mathExact": "Toán · xác suất chính xác",
-      "codeTrace": "Mã · truy vết biên",
-      "contextLedger": "Văn bản dài · sổ sự kiện",
-      "multiStep": "Suy luận · lập kế hoạch phụ thuộc",
-      "simpleIce": "Thường thức · băng tan",
-      "simpleBalls": "Thường thức · thứ tự chuyển động",
-      "simpleLiars": "Logic · người nói dối",
-      "simpleFruits": "Suy luận · bảo toàn số lượng",
-      "json": "Đầu ra JSON",
-      "bullets": "Số mục",
-      "placeholders": "Chỗ điền",
-      "noComma": "Không dấu phẩy",
-      "zebra2": "Zebra · 2 người",
-      "zebra5": "Zebra · 5 người",
-      "triangle": "Cắt tam giác",
-      "square": "Cắt hình vuông"
-    },
-    "gradeRules": {
-      "jsonFields": "Đáp án JSON chính xác",
-      "json": "JSON hợp lệ",
-      "noComma": "Không có dấu phẩy ASCII",
-      "bullets": "Đúng {{count}} mục",
-      "placeholders": "Ít nhất {{count}} chỗ điền",
-      "choice": "Lựa chọn cuối",
-      "boldInteger": "Số nguyên in đậm cuối",
-      "solution": "Từng câu trả lời"
-    },
-    "grading": {
-      "formatPassed": "Đúng định dạng",
-      "formatFailed": "Sai định dạng",
-      "answerPassed": "Đáp án đúng",
-      "answerPartial": "Đúng một phần",
-      "answerFailed": "Đáp án sai",
-      "answerUnavailable": "Chưa chấm đáp án",
-      "formatOnly": "Chỉ kiểm tra định dạng; cần tự đánh giá nội dung.",
-      "answerScope": "Chỉ đối chiếu đáp án cuối, không tự động xác minh quá trình suy luận. Bài mã đối chiếu kết quả thực thi, không chạy mã được tạo.",
-      "checkPassed": "Đạt",
-      "checkFailed": "Không đạt",
-      "passed": "Đạt",
-      "failed": "Không đạt",
-      "partial": "Đạt một phần",
-      "invalid": "Sai định dạng",
-      "tooLong": "Trả lời quá dài; chưa chấm",
-      "waiting": "Đang chờ trả lời đầy đủ",
-      "manual": "Đánh giá thủ công",
-      "expected": "Đáp án: {{value}}",
-      "actual": "Thực tế: {{value}}"
-    },
-    "originalCase": "Bài cố định tự soạn",
-    "legacyCase": "Bài trước đây",
-    "license": "Giấy phép và tác giả",
-    "caseNumber": "Câu {{number}}",
-    "scoringHint": "Định dạng và đáp án được chấm riêng; đúng định dạng không có nghĩa là đúng nội dung. Bài khách quan cố định được đối chiếu với đáp án tham khảo, không phải điểm bảng xếp hạng chính thức. Hãy tự so sánh hoạt ảnh, lời giải bài kẹo và bài tùy chỉnh.",
-    "candyReference": "21 viên kẹo: lấy 12 ngôi sao rồi 9 hình tròn. Các ngôi sao chắc chắn có táo và đào; các hình tròn có táo hoặc đào. 20 viên không bảo đảm. Có thể chọn hình dạng, không chọn được vị.",
-    "reference": "Lời giải tham khảo",
-    "benchmarks": {
-      "animation": "Hoạt ảnh bồ nông",
-      "candy": "Suy luận kẹo",
-      "custom": "Tùy chỉnh"
-    },
-    "benchmark": "Đề kiểm tra",
-    "results": "Kết quả kiểm thử",
-    "usageTokens": "{{tokens}} token",
-    "quotaUsed": "5h đã dùng {{percent}}%",
-    "quotaLeft": "5h còn lại {{percent}}%",
-    "openBrowser": "Mở trong trình duyệt",
-    "error": {
-      "stateUnavailable": "Không có trạng thái tác vụ. Hãy thử lại.",
-      "accountsRequired": "Chọn ít nhất một tài khoản.",
-      "invalidAccount": "Mã tài khoản không hợp lệ.",
-      "invalidRequest": "Tham số thử không hợp lệ.",
-      "invalidConcurrency": "Tác vụ song song · 1–200",
-      "invalidRetention": "Thời gian lưu giữ phải từ 1 đến 3650 ngày.",
-      "alreadyRunning": "Hãy đóng lần thử đang hoạt động trước.",
-      "artifactMissing": "Không tìm thấy kết quả đã tạo.",
-      "cancelTimeout": "Dừng tác vụ quá thời gian chờ. Hãy thử lại.",
-      "stillRunning": "Lần thử vẫn đang chạy.",
-      "workerFailed": "Tác vụ thử bị gián đoạn ngoài dự kiến.",
-      "storageTimeout": "Lưu hoặc đọc quá thời gian chờ. Hãy thử lại.",
-      "accountUnavailable": "Tài khoản không khả dụng.",
-      "storage": "Không thể đọc hoặc lưu lịch sử thử.",
-      "unsafePath": "Đường dẫn kết quả không an toàn.",
-      "historyMissing": "Không tìm thấy bản ghi lần thử.",
-      "invalidId": "Mã bản ghi không hợp lệ.",
-      "providerUnavailable": "Nhà cung cấp hoặc khóa API đã lưu không khả dụng.",
-      "providerChanged": "Địa chỉ hoặc giao thức đã thay đổi. Hãy tạo phép thử mới."
-    },
-    "title": "Kiểm tra tài khoản",
-    "description": "So sánh tài khoản song song với cùng lời nhắc. Một câu không chứng minh sự giảm năng lực.",
-    "model": "Mô hình",
-    "effort": "Mức suy luận",
-    "concurrency": "Tác vụ song song",
-    "prompt": "Lời nhắc",
-    "pinPrompt": "Ghim câu hỏi tùy chỉnh",
-    "replacePinnedPrompt": "Thay thế câu hỏi đã ghim",
-    "unpinPrompt": "Bỏ ghim câu hỏi",
-    "savePromptFailed": "Không thể lưu câu hỏi tùy chỉnh. Vui lòng thử lại.",
-    "accounts": "Tài khoản thử",
-    "accountHelp": "Các lần thử gửi lời nhắc và dùng hạn mức của từng tài khoản. Không áp dụng cho tài khoản dùng khóa API hoặc chỉ có phiên web.",
-    "emptyAccounts": "Không có tài khoản phù hợp",
-    "start": "Bắt đầu thử",
-    "history": "Lịch sử thử",
-    "current": "Lần thử hiện tại",
-    "minimize": "Thu nhỏ",
-    "stop": "Dừng",
-    "close": "Đóng tác vụ",
-    "confirmStop": "Dừng lần thử này?",
-    "confirmClose": "Đóng lần thử này?",
-    "stopHelp": "Hủy các tác vụ đang chờ và ngắt các yêu cầu đang chạy. Kết quả đã tạo được giữ lại.",
-    "closeHelp": "Dừng các tác vụ đang chạy và xóa lối vào tác vụ đang hoạt động. Lịch sử và kết quả vẫn được giữ lại.",
-    "queued": "Đang chờ",
-    "running": "Đang tạo",
-    "completed": "Hoàn tất",
-    "failed": "Thất bại",
-    "cancelled": "Đã dừng",
-    "interrupted": "Bị gián đoạn",
-    "cancelling": "Đang dừng",
-    "progress": "Đã xử lý {{done}} / {{total}}",
-    "preview": "Xem trước",
-    "rawReply": "Phản hồi gốc",
-    "htmlSource": "Mã HTML",
-    "noHtml": "Không có nội dung để hiển thị",
-    "export": "Xuất HTML",
-    "previewHelp": "Bản xem trước chạy trong cửa sổ riêng, hạn chế kết nối mạng và không có giao diện liên lạc với ứng dụng chủ. Nội dung phụ thuộc bên ngoài có thể không hiển thị. Khi mở kết quả thứ ba, cửa sổ xem trước cũ nhất sẽ tự động được thay thế.",
-    "newTest": "Lần thử mới",
-    "loadMore": "Tải thêm",
-    "historyEmpty": "Chưa có lịch sử thử",
-    "confirmDelete": "Xóa bản ghi lần thử này?",
-    "deleteHelp": "Bản ghi lần thử và kết quả đã tạo sẽ bị xóa vĩnh viễn. Không thể hoàn tác.",
-    "group": "Chuyển nhóm",
-    "groupHelp": "Mỗi tài khoản chỉ thuộc một nhóm. Khi chuyển, tài khoản sẽ rời nhóm cũ.",
-    "tag": "Thêm nhãn",
-    "tagPlaceholder": "Nhập một nhãn",
-    "saved": "Đã lưu",
-    "missingAccount": "Tài khoản gốc không còn tồn tại; không thể đổi nhãn hoặc nhóm.",
-    "required": "Hãy điền mục này trước",
-    "selectAccounts": "Chọn ít nhất một tài khoản",
-    "exportWarning": "HTML xuất ra là đầu ra gốc của mô hình. Khi mở bên ngoài ứng dụng, tệp không được bảo vệ bằng cơ chế cô lập của bản xem trước.",
-    "deliveryHelp": "Theo định dạng yêu cầu: HTML độc lập cho hoạt ảnh, văn bản cho suy luận. Không cung cấp tìm kiếm hay công cụ bên ngoài.",
-    "errorTimeout": "Yêu cầu hết thời gian chờ. Bạn có thể bắt đầu lần thử mới.",
-    "errorStream": "Phản hồi chưa hoàn tất. Nội dung đã nhận được giữ lại.",
-    "errorLimit": "Phản hồi vượt giới hạn dung lượng; đã dừng nhận.",
-    "errorPreviewLimit": "Hãy đóng một cửa sổ xem trước trước.",
-    "retention": "Tự động dọn dẹp",
-    "retentionHelp": "Xóa bản ghi kiểm thử và tệp đã tạo sau số ngày này. Mặc định: 7 ngày.",
-    "days": "ngày",
-    "clearAll": "Dọn dẹp tất cả",
-    "confirmClearAll": "Xóa mọi lần kiểm tra tài khoản?",
-    "clearAllHelp": "Toàn bộ lịch sử kiểm thử và tệp đã tạo sẽ bị xóa vĩnh viễn. Không thể hoàn tác.",
-    "search": "Tìm tài khoản",
-    "viewError": "Xem lỗi",
-    "providers": "Nhà cung cấp",
-    "providerDescription": "So sánh tài khoản song song với cùng lời nhắc. Một câu không chứng minh sự giảm năng lực.",
-    "providerHelp": "Chọn nhà cung cấp, khóa đã lưu và mô hình. Yêu cầu đi qua cổng tạm riêng; thông tin xác thực được đọc lại khi thử lại.",
-    "providerRequired": "Hãy chọn nhà cung cấp, khóa API và mô hình hợp lệ.",
-    "providerModelMismatch": "Mô hình khác: yêu cầu {{requested}}, nhận {{responded}}.",
-    "providerSearch": "Tìm nhà cung cấp hoặc tên khóa",
-    "providerEmpty": "Không có nhà cung cấp phù hợp",
-    "providerClear": "Bỏ chọn"
-  },
   "proxyManagement": {
     "subtitle": "Quản lý proxy dùng chung, tuyến mặc định và liên kết tài khoản.",
     "defaultProxy": "Proxy mặc định",
@@ -291,6 +129,7 @@
     "inheritsPlatformHint": "Dùng proxy nền tảng khi được bật, nếu không sẽ theo cài đặt proxy mặc định."
   },
   "common": {
+    "weeklyResetSoonFirst": "Đặt lại tuần sớm nhất",
     "remainingQuota": "Hạn mức còn lại",
     "secondUnit": "giây",
     "diagnosticOriginal": "Thông báo lỗi gốc",
@@ -1373,7 +1212,9 @@
         "restartRollbackFailed": "Không thể khởi động tuyến mới và không thể khởi động lại cấu hình gốc: ",
         "restartRolledBack": "Không thể khởi động tuyến mới. Cấu hình gốc đã được khôi phục và Codex đã khởi động lại: {{error}}"
       },
-      "copyTimeout": "Giới hạn thời gian sao chép"
+      "copyTimeout": "Giới hạn thời gian sao chép",
+      "wslCommand": "Lệnh WSL",
+      "wslCommandHint": "Sao chép lệnh để chạy Codex qua WSL."
     },
     "quota": {
       "unbound": "Tài khoản chưa liên kết",
@@ -1512,7 +1353,8 @@
       "command": "Lệnh khởi chạy",
       "hint": "Sao chép lệnh để chạy thủ công hoặc chạy trực tiếp trong terminal.",
       "runInTerminal": "Chạy trong terminal"
-    }
+    },
+    "codexDefaultName": "Mặc định (Codex chính thức)"
   },
   "settings": {
     "storageOverview": {
@@ -3185,6 +3027,20 @@
       "profileOutdated": "Hồ sơ này đã lỗi thời. Hãy xóa và khởi chạy lại để tạo hồ sơ mới.",
       "managedKeyRotation": "Codex quản lý khóa của kết nối này. Bạn không thể thay riêng khóa này."
     },
+    "activeSwitch": {
+      "deferFailed": "Không thể tạm dừng chuyển đổi. Đồng hồ vẫn đếm ngược. Hãy thử lại.",
+      "enable": "Cho phép tự động chuyển tài khoản khi tác vụ đang chạy",
+      "hint": "Sau khi khởi động lại phiên bản máy tính mặc định, chỉ tiếp tục các tác vụ bị gián đoạn do lần chuyển này. Dùng lời nhắc tiếp tục phiên nếu đã bật, nếu không thì dùng lời nhắc mặc định.",
+      "needsRestart": "Trước tiên, hãy bật tùy chọn khởi chạy Codex khi chuyển tài khoản. Nếu không, CodexDock sẽ đợi đến khi các tác vụ kết thúc.",
+      "prompt": "Kiểm tra tiến độ hiện tại rồi tiếp tục tác vụ bị gián đoạn do chuyển tài khoản. Tránh lặp lại các thao tác đã hoàn tất.",
+      "countdown": "Đã đạt ngưỡng hạn mức. Codex sẽ khởi động lại sau {{seconds}} giây và tiếp tục các tác vụ bị gián đoạn.",
+      "wait": "Đợi tác vụ kết thúc",
+      "results": "Kết quả khôi phục phiên",
+      "native": "Codex đã tiếp tục tác vụ hoặc tác vụ vẫn đang chạy",
+      "started": "CodexDock đã bắt đầu lượt mới",
+      "skipped": "Đã bỏ qua vì không cần tiếp tục",
+      "pending": "Chờ xác nhận"
+    },
     "desktopResume": {
       "cancel": "Hủy tiếp tục",
       "cancelled": "Ứng dụng đã khởi chạy. Đã hủy việc tiếp tục phiên.",
@@ -3478,6 +3334,8 @@
         "weekly": "Tuần"
       },
       "sessionResume": {
+        "allRunning": "Tất cả phiên đang chạy trước khi dừng",
+        "allRunningHint": "Chỉ dành cho phiên bản máy tính. Sau khi đợi Codex tự khôi phục, gửi lời nhắc bên dưới một lần đến mỗi phiên vẫn bị gián đoạn do lần dừng này.",
         "title": "Tiếp tục phiên",
         "enabled": "Gửi lời nhắc tiếp tục khi phiên bản này khởi động",
         "cliHint": "Chạy trong thiết bị đầu cuối sẽ gửi lời nhắc đã cấu hình. Xem trước, sao chép và lệnh tùy chỉnh vẫn hoạt động như cũ. Nếu thao tác chuyển đổi được đặt để khởi động phiên bản này, lời nhắc sẽ được gửi trong nền.",
@@ -3489,7 +3347,8 @@
         "threadId": "ID phiên",
         "prompt": "Lời nhắc tiếp tục",
         "invalidId": "Nhập UUID phiên hợp lệ.",
-        "promptRequired": "Nhập lời nhắc tiếp tục."
+        "promptRequired": "Nhập lời nhắc tiếp tục.",
+        "waitSeconds": "Thời gian chờ chuẩn bị tiếp tục (giây)"
       },
       "syncAllRecords": {
         "action": "Đồng bộ tất cả bản ghi phiên bản",
@@ -3584,7 +3443,8 @@
       "forceRefreshRunning": "Đang làm mới Token…",
       "forceRefreshSuccess": "Đã làm mới Token thành công",
       "forceRefreshRetry": "Kiểm tra lại",
-      "advancedMaintenanceTitle": "Bảo trì & Chẩn đoán"
+      "advancedMaintenanceTitle": "Bảo trì & Chẩn đoán",
+      "switchOnly": "Chỉ chuyển đổi"
     },
     "switch": "Chuyển",
     "switched": "Đã chuyển sang {{email}}",
@@ -4133,7 +3993,8 @@
         "affinityChanged": "Ưu tiên của phiên đã thay đổi hoặc hết hạn. Hãy làm mới để kiểm tra.",
         "invalidRequestId": "ID yêu cầu không hợp lệ.",
         "settingsChanged": "Cài đặt đã được thay đổi bởi thao tác khác. Hãy thử lại."
-      }
+      },
+      "selectInstanceLaunch": "Chọn phiên bản để khởi chạy"
     },
     "local": {
       "desc": "Nhập tài khoản hiện tại từ ~/.codex/auth.json",
@@ -5981,7 +5842,10 @@
         "progress": "Đang khôi phục cấu hình tài khoản ({{attempt}}/{{total}})",
         "partialUnavailable": "Một số tài khoản không khả dụng. Các tài khoản khác vẫn có thể xử lý yêu cầu. Kiểm tra liên kết tài khoản với Key.",
         "unavailable": "Cần khôi phục cấu hình tài khoản. Kiểm tra liên kết tài khoản với Key rồi thử lại."
-      }
+      },
+      "defaultBound": "Đã liên kết phiên bản mặc định",
+      "defaultSwitchHint": "Phiên bản mặc định là ứng dụng Codex chính thức. Ở chế độ máy tính, “Chỉ chuyển đổi” sẽ đóng ứng dụng, còn “Chuyển đổi và khởi động” sẽ mở lại.",
+      "switchOnlyHint": "Chuyển phiên bản đã chọn sang dịch vụ API. Nếu đang chạy, phiên bản sẽ dừng và giữ trạng thái đóng."
     },
     "apiKey": {
       "renameSuccess": "Đã đổi tên",
@@ -7163,7 +7027,12 @@
         "officialPreflight": "Kiểm tra trước của tuyến chính thức thất bại; không có yêu cầu nào được gửi đến dịch vụ chính thức.",
         "officialSkipped": "Yêu cầu này bỏ qua tuyến chính thức; lý do tạm dừng ban đầu được hiển thị bên dưới.",
         "localPreflight": "Kiểm tra cục bộ thất bại (chưa gửi)"
-      }
+      },
+      "clientStream": "Giao thức máy khách",
+      "initialLocalPrepare": "Chuẩn bị ban đầu",
+      "firstUpstreamResponse": "Sự kiện đầu tiên có thể chuyển tiếp",
+      "firstText": "Văn bản đầu tiên",
+      "firstTextHint": "Văn bản đầu tiên tính từ lúc xử lý lượt đến delta văn bản không rỗng đầu tiên được cổng chuyển tiếp gửi đi. Không tính lời gọi công cụ, suy luận và hiển thị trên máy khách. Thời gian sự kiện gồm bộ đệm proxy và bắt tay. Các mốc bắt đầu khác nhau nên không cộng các khoảng thời gian."
     },
     "experimentalModels": {
       "defaultReasoning": "Mức mặc định",
@@ -11062,7 +10931,8 @@
       "sync": "Đồng bộ",
       "warningsTitle": "Cảnh báo",
       "resetFilters": "Đặt lại bộ lọc",
-      "noMatchingTitle": "Không có kết quả"
+      "noMatchingTitle": "Không có kết quả",
+      "scope": "Quản lý ứng dụng Codex chính thức và các phiên bản bổ sung"
     },
     "mcp": {
       "addServer": "Thêm máy chủ",
@@ -11091,7 +10961,8 @@
       "syncTargets": "Mục tiêu đồng bộ",
       "serversTab": "Máy chủ",
       "configSectionTitle": "Cấu hình kết nối",
-      "builtinUnavailableHint": "Cài Cockpit CLI trước để bật máy chủ MCP tích hợp."
+      "builtinUnavailableHint": "Cài Cockpit CLI trước để bật máy chủ MCP tích hợp.",
+      "unsupportedSse": "Codex không hỗ trợ SSE. Hãy dùng STDIO hoặc HTTP."
     },
     "skills": {
       "detailFilesLabel": "Tệp",

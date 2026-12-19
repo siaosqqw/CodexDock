@@ -29,6 +29,30 @@ struct Checkpoint {
     owner: ReplayOwner,
 }
 
+impl Checkpoint {
+    fn verified_input(&self, body: &Value) -> Option<Vec<Value>> {
+        let delta = body.get("input")?.as_array()?;
+        let mut previous = self.input.clone();
+        previous.extend(self.output.iter().map(super::super::replay_wire::upstream_item));
+        // A live Codex turn can deliver a completed exec group, interleaved
+        // agent messages and its late notification before the new user text.
+        // Require the group's own pairing proof as well as the merged check.
+        if delta.iter().any(|item| item["type"] == "custom_tool_call")
+            && delta.iter().all(|item| match item["type"].as_str() {
+                Some("function_call" | "custom_tool_call" | "function_call_output"
+                    | "custom_tool_call_output" | "agent_message") => true,
+                Some("message") | None => item["role"] == "user",
+                _ => false,
+            })
+            && !responses_custom_results::exec_notification_indices(delta).is_empty()
+            && responses_custom_results::replayable(delta)
+        {
+            return Some(extend_input(&previous, delta));
+        }
+        rebuild::merge_checkpoint(previous, delta)
+    }
+}
+
 pub(super) struct ReducedReplay {
     pub previous_id: String,
     pub prefix_items: usize,
@@ -205,7 +229,7 @@ impl History {
         {
             return Ok(None);
         }
-        let Some(input) = self.logical_input(body) else {
+        let Some(input) = checkpoint.verified_input(body) else {
             return Ok(None);
         };
         if !responses_custom_results::replayable(&input) {
@@ -214,25 +238,21 @@ impl History {
         let mut full = body.clone();
         full["input"] = Value::Array(input);
         full.as_object_mut().unwrap().remove("previous_response_id");
+        for (key, value) in &checkpoint.parameters {
+            if full.get(key).is_none() {
+                full[key.as_str()] = rebuild::inherited_parameter(key, value.clone());
+            }
+        }
         Ok(Some(full))
     }
 
-    pub fn completed_quota_replay(
+    pub fn completed_rejection_replay(
         &self,
         prepared: &Prepared,
     ) -> Result<Option<Value>, ServiceError> {
-        let Some(checkpoint) = &self.checkpoint else {
-            return Ok(None);
-        };
-        let Some(mut body) = self.completed_replay(prepared, prepared.replay_body())? else {
-            return Ok(None);
-        };
-        for (key, value) in &checkpoint.parameters {
-            if body.get(key).is_none() {
-                body[key.as_str()] = rebuild::inherited_parameter(key, value.clone());
-            }
-        }
-        Ok(Some(body))
+        // An idle reconnect may already have expanded bridge_body. Only the
+        // original previous_response_id proves this is the rejected parent.
+        self.completed_replay(prepared, &prepared.source_body)
     }
 
     pub fn resolve_prewarm(&mut self, mut body: Value) -> Result<Value, ServiceError> {
@@ -344,6 +364,14 @@ impl History {
         Some(extend_input(&previous, incoming))
     }
 
+    pub fn has_complete_checkpoint(&self, event: &Value) -> bool {
+        self.checkpoint.as_ref().is_some_and(|checkpoint| {
+            !checkpoint.connection_local
+                && checkpoint.complete_for_rebuild
+                && event.pointer("/response/id").and_then(Value::as_str) == Some(&checkpoint.id)
+        })
+    }
+
     pub fn invalidate_rebuild_proof(&mut self) {
         self.output_invalid_for_rebuild = true;
     }
@@ -434,8 +462,10 @@ impl History {
                 && checkpoint.owner.matches(prepared)
                 && body.get("previous_response_id").and_then(Value::as_str) == Some(&checkpoint.id)
         });
-        let root_known =
-            body.get("previous_response_id").is_none_or(Value::is_null) || parent.is_some();
+        let verified = parent.and_then(|checkpoint| checkpoint.verified_input(body));
+        let root_known = verified.is_some()
+            || (body.get("previous_response_id").is_none_or(Value::is_null)
+                && body.get("input").is_some_and(Value::is_array));
         let mut parameters = rebuild::checkpoint_parameters(body);
         if let Some(parent) = parent {
             for (key, value) in &parent.parameters {
@@ -447,8 +477,8 @@ impl History {
                 }
             }
         }
-        let mut input = self
-            .logical_input(body)
+        let mut input = verified
+            .or_else(|| self.logical_input(body))
             .or_else(|| body.get("input").and_then(Value::as_array).cloned())
             .unwrap_or_default();
         input.retain(|item| item["type"] != "compaction_trigger");

@@ -2,7 +2,9 @@
 //! Every case owns its identity database, listener, policy, and admission slots.
 use super::*;
 use crate::modules::codex_native_api::{
-    deepseek_responses::compaction::LIMIT as DEEPSEEK_LIMIT, request_metrics::json_bytes, Handle,
+    deepseek_responses::compaction::LIMIT as DEEPSEEK_LIMIT,
+    diagnostics::{ConnectIoErrorKind, ConnectionRecoveryStopReason},
+    request_metrics::json_bytes, Handle,
 };
 use std::sync::atomic::AtomicBool;
 use tokio::{
@@ -30,6 +32,7 @@ struct NetworkHost {
     selections: Mutex<Vec<(usize, bool)>>,
     permits: Arc<AtomicUsize>,
     stall_replacement: AtomicBool,
+    tls_eof_accounts: AtomicUsize,
 }
 
 impl Host for NetworkHost {
@@ -78,6 +81,15 @@ impl Host for NetworkHost {
             route.account_id = index.to_string();
             route.owner_id = format!("owner-{index}");
             route.base_url = format!("{}/{index}", self.inner.base);
+            if index < self.tls_eof_accounts.load(Ordering::SeqCst) {
+                route.base_url = route.base_url.replacen("http://", "https://", 1);
+                route.client = reqwest::Client::builder()
+                    .no_proxy()
+                    .use_rustls_tls()
+                    .tls_built_in_root_certs(false)
+                    .build()
+                    .unwrap();
+            }
             if self.deepseek {
                 route.client = reqwest::Client::builder()
                     .proxy(reqwest::Proxy::http(&self.inner.base).unwrap())
@@ -101,6 +113,9 @@ impl Host for NetworkHost {
         self.inner.route_failed(account, status, wait)
     }
     fn record(&self, report: RequestReport) -> BoxFuture<'_, ()> {
+        self.inner.record(report)
+    }
+    fn record_rejection(&self, report: RequestReport) -> BoxFuture<'_, ()> {
         self.inner.record(report)
     }
 }
@@ -299,6 +314,16 @@ impl Fixture {
                         let deepseek_received = deepseek_received.clone();
                         let reply = reply.clone();
                         connections.spawn(async move {
+                            // Drain the TLS ClientHello before closing so the client sees a
+                            // handshake EOF, not a TCP reset or a dispatched HTTP request.
+                            let mut header = [0u8; 5];
+                            if matches!(socket.peek(&mut header).await, Ok(n) if n > 0 && header[0] == 0x16) {
+                                socket.read_exact(&mut header).await.unwrap();
+                                let len = u16::from_be_bytes([header[3], header[4]]);
+                                socket.read_exact(&mut vec![0; usize::from(len)]).await.unwrap();
+                                socket.shutdown().await.unwrap();
+                                return;
+                            }
                             let Ok((account, bytes, body)) = read_request(&mut socket, deepseek).await else { return; };
                             let sequence = {
                                 let mut requests = received.lock().unwrap();
@@ -342,6 +367,7 @@ impl Fixture {
             selections: Mutex::new(vec![]),
             permits: Arc::new(AtomicUsize::new(0)),
             stall_replacement: AtomicBool::new(false),
+            tls_eof_accounts: AtomicUsize::new(0),
         });
         let temp = tempfile::tempdir().unwrap();
         let options = Options {
@@ -374,6 +400,13 @@ impl Fixture {
             WATCHDOG,
         )
         .await
+    }
+
+    async fn streaming_socket(&self) -> TcpStream {
+        let mut socket = TcpStream::connect(self.handle.addr).await.unwrap();
+        let body = json!({"model":"model","input":[],"stream":true}).to_string();
+        socket.write_all(format!("POST /v1/responses HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        socket
     }
 
     async fn request_with_body(&self, body: Value, watchdog: Duration) -> (u16, String) {
@@ -453,6 +486,89 @@ fn exhausted(status: u16, body: &str, failures: u64) {
 }
 
 #[tokio::test]
+async fn network_recovery_handshake_eof_switches_immediately_before_a_single_dispatch() {
+    let fixture = Fixture::start(
+        ExecutionPolicy { network_recovery_max_failures: 1, ..policy() },
+        false,
+        |_, _| success(),
+    ).await;
+    fixture.host.tls_eof_accounts.store(1, Ordering::SeqCst);
+    let started = tokio::time::Instant::now();
+    let (status, body) = fixture.request(true).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(started.elapsed() < Duration::from_millis(500));
+    assert_eq!(body.matches("piece-0;").count(), 1, "{body}");
+    assert_eq!(*fixture.seen.lock().unwrap(), vec![1]);
+    assert!(fixture.host.inner.failures.lock().unwrap().is_empty());
+    fixture.wait_reports(1).await;
+    {
+        let reports = fixture.host.inner.reports.lock().unwrap();
+        let diagnostics = reports[0].diagnostics.as_ref().unwrap();
+        assert_eq!(diagnostics.attempts.len(), 1);
+        let recovery = diagnostics.connection_recovery.as_ref().unwrap();
+        assert_eq!(recovery.stop_reason, Some(ConnectionRecoveryStopReason::Recovered));
+        assert_eq!(recovery.total_attempts, 1);
+        let failure = &recovery.attempts[0].failure;
+        assert!(failure.is_connect && !failure.is_timeout && !failure.is_builder);
+        assert_eq!(failure.io_error_kind, Some(ConnectIoErrorKind::UnexpectedEof));
+    }
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn network_recovery_handshake_eof_stops_at_deadline_without_dispatch() {
+    let fixture = Fixture::start(
+        ExecutionPolicy { network_recovery_timeout: Duration::from_millis(200), ..policy() },
+        false,
+        |_, _| success(),
+    ).await;
+    fixture.host.tls_eof_accounts.store(CANDIDATES, Ordering::SeqCst);
+    let (status, body) = fixture.request(false).await;
+    exhausted(status, &body, 2);
+    assert!(fixture.seen.lock().unwrap().is_empty());
+    assert_eq!(fixture.host.selections.lock().unwrap().len(), 2);
+    fixture.wait_reports(1).await;
+    {
+        let reports = fixture.host.inner.reports.lock().unwrap();
+        let diagnostics = reports[0].diagnostics.as_ref().unwrap();
+        assert!(diagnostics.attempts.is_empty());
+        let recovery = diagnostics.connection_recovery.as_ref().unwrap();
+        assert_eq!(recovery.stop_reason, Some(ConnectionRecoveryStopReason::RecoveryDeadline));
+    }
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn network_recovery_handshake_eof_cancellation_stops_before_dispatch() {
+    let fixture = Fixture::start(
+        ExecutionPolicy {
+            immediate_sse: true,
+            keepalive: Duration::from_millis(10),
+            ..policy()
+        },
+        false,
+        |_, _| success(),
+    ).await;
+    fixture.host.tls_eof_accounts.store(2, Ordering::SeqCst);
+    let socket = fixture.streaming_socket().await;
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while fixture.host.selections.lock().unwrap().len() < 2
+            || fixture.host.permits.load(Ordering::SeqCst) != 0
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await.expect("the failed route must be released during backoff");
+    assert_eq!(fixture.handle.active_requests(), 1);
+    drop(socket);
+    fixture.wait_idle().await;
+    fixture.wait_reports(1).await;
+    assert_eq!(fixture.host.inner.reports.lock().unwrap()[0].status, 499);
+    assert_eq!(fixture.host.selections.lock().unwrap().len(), 2);
+    assert!(fixture.seen.lock().unwrap().is_empty());
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn network_recovery_stops_45_candidates_at_shared_failure_cap() {
     // Each account has its own send retry. Rotating to another account must
     // not replenish the enclosing request's transport failure allowance.
@@ -483,6 +599,8 @@ async fn network_recovery_stops_45_candidates_at_shared_failure_cap() {
     assert!(!reports[0].credential_scope);
     assert!(!reports[0].success);
     assert_eq!(reports[0].diagnostics.as_ref().unwrap().attempts.len(), 4);
+    let last = reports[0].diagnostics.as_ref().unwrap().attempts.last().unwrap();
+    assert_eq!(last.switch_blocked_reason.as_deref(), Some("retry_limit"));
     for attempt in &reports[0].diagnostics.as_ref().unwrap().attempts {
         assert_eq!(attempt.status, Some(502));
         assert_eq!(attempt.transport_error.as_deref(), Some("network"));
@@ -843,9 +961,7 @@ async fn network_recovery_cancel_releases_global_and_account_slots() {
         },
     )
     .await;
-    let mut socket = TcpStream::connect(fixture.handle.addr).await.unwrap();
-    let body = json!({"model":"model","input":[],"stream":true}).to_string();
-    socket.write_all(format!("POST /v1/responses HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+    let socket = fixture.streaming_socket().await;
     tokio::time::timeout(Duration::from_secs(1), async {
         while fixture.seen.lock().unwrap().len() < 2 {
             tokio::time::sleep(Duration::from_millis(5)).await;

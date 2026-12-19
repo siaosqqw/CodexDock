@@ -94,26 +94,30 @@ fn sync_quota_reserve_policy(collection: &CodexLocalAccessCollection) {
     }
 }
 
+// Only the quota ledger follows a confirmed duplicate. Credentials, grants
+// and request history continue to belong to the selected local card.
+fn matches_quota_owner(account: &CodexAccount, id: &str) -> bool {
+    account.id == id || account.desk_reserve_owner.as_deref() == Some(id)
+        || account.desk_quota_members.as_deref()
+        .is_some_and(|members| members.iter().any(|member| member == id))
+}
+
 fn quota_reserve_policy(
     collection: &CodexLocalAccessCollection,
-    account_id: &str,
-) -> Option<CodexLocalAccessQuotaReserve> {
-    if let Some(reserve) = quota_reserve_coordinator()
+    account: &CodexAccount,
+) -> Option<(String, CodexLocalAccessQuotaReserve)> {
+    if let Some(policy) = quota_reserve_coordinator()
         .lock()
         .ok()?
         .strict_policy
         .as_ref()
-        .filter(|(id, _)| id == account_id)
-        .map(|(_, reserve)| reserve.clone())
+        .filter(|(id, _)| matches_quota_owner(account, id))
     {
-        return Some(reserve);
+        return Some(policy.clone());
     }
-    if collection.bound_oauth_account_id.as_deref() == Some(account_id) {
-        if let Some(reserve) = &collection.bound_oauth_quota_reserve {
-            return Some(reserve.clone());
-        }
-    }
-    None
+    let id = collection.bound_oauth_account_id.as_ref()?;
+    let reserve = collection.bound_oauth_quota_reserve.as_ref()?;
+    matches_quota_owner(account, id).then(|| (id.clone(), reserve.clone()))
 }
 
 fn quota_reserve_cutoff(reserve: &CodexLocalAccessQuotaReserve, threshold: i32) -> f64 {
@@ -231,6 +235,7 @@ fn quota_windows_near(
 
 fn quota_reserve_decision(
     reserve: &CodexLocalAccessQuotaReserve,
+    owner_id: &str,
     account: &CodexAccount,
     runtime: Option<&QuotaAccountRuntime>,
 ) -> (
@@ -245,7 +250,7 @@ fn quota_reserve_decision(
     let secondary = fresh_observed_quota_window(runtime.and_then(|r| r.secondary.as_ref())).cloned();
     let blocked = !runtime.is_some_and(|state| state.verified)
         || account.quota_error.is_some()
-        || quota_refresh_fail_closed_for_account(&account.id)
+        || quota_refresh_fail_closed_for_account(owner_id)
         || quota_window_blocks(
             primary.as_ref(),
             quota_reserve_cutoff(reserve, reserve.hourly_percent),
@@ -258,12 +263,14 @@ fn quota_reserve_decision(
     (blocked, near, primary, secondary)
 }
 
-fn quota_reserve_allows(reserve: &CodexLocalAccessQuotaReserve, account: &CodexAccount) -> bool {
+fn quota_reserve_allows(
+    reserve: &CodexLocalAccessQuotaReserve, owner_id: &str, account: &CodexAccount,
+) -> bool {
     let Ok(runtime) = quota_reserve_coordinator().lock() else {
         return false;
     };
-    let state = runtime.accounts.get(&account.id);
-    let (blocked, near, _, _) = quota_reserve_decision(reserve, account, state);
+    let state = runtime.accounts.get(owner_id);
+    let (blocked, near, _, _) = quota_reserve_decision(reserve, owner_id, account, state);
     !blocked && !(near && state.is_some_and(|s| s.in_flight > 0 || s.awaiting_confirmation))
 }
 
@@ -589,16 +596,17 @@ fn quota_reserved_error(
 
 fn quota_reserve_admission_error(
     reserve: &CodexLocalAccessQuotaReserve,
+    owner_id: &str,
     account: &CodexAccount,
     state: Option<&QuotaAccountRuntime>,
 ) -> Option<native_contract::ServiceError> {
-    let (blocked, near, primary, secondary) = quota_reserve_decision(reserve, account, state);
+    let (blocked, near, primary, secondary) = quota_reserve_decision(reserve, owner_id, account, state);
     if !blocked && !(near && state.is_some_and(|s| s.in_flight > 0 || s.awaiting_confirmation)) {
         return None;
     }
     let reason = if !state.is_some_and(|s| s.verified) {
         "unverified"
-    } else if account.quota_error.is_some() || quota_refresh_fail_closed_for_account(&account.id) {
+    } else if account.quota_error.is_some() || quota_refresh_fail_closed_for_account(owner_id) {
         "refresh_failed"
     } else if primary.is_none() || secondary.is_none() {
         "snapshot_expired"
@@ -616,23 +624,23 @@ fn acquire_quota_admission(
     collection: &CodexLocalAccessCollection,
     account: &CodexAccount,
 ) -> Result<Option<Arc<dyn Send + Sync>>, native_contract::ServiceError> {
-    let Some(reserve) = quota_reserve_policy(collection, &account.id) else {
+    let Some((owner_id, reserve)) = quota_reserve_policy(collection, account) else {
         return Ok(None);
     };
     let mut runtime = quota_reserve_coordinator()
         .lock()
         .map_err(|_| native_error(503, "quota_unavailable", "Quota admission is unavailable"))?;
-    let state = runtime.accounts.entry(account.id.clone()).or_default();
-    if let Some(error) = quota_reserve_admission_error(&reserve, account, Some(state)) {
+    let state = runtime.accounts.entry(owner_id.clone()).or_default();
+    if let Some(error) = quota_reserve_admission_error(&reserve, &owner_id, account, Some(state)) {
         return Err(error);
     }
     state.in_flight += 1;
     let permit = QuotaAdmissionPermit {
-        account_id: account.id.clone(),
+        account_id: owner_id,
         dispatch_generation: state.dispatch_generation,
     };
     drop(runtime);
-    notify_quota_reserve_changed(&account.id);
+    notify_quota_reserve_changed(&permit.account_id);
     Ok(Some(Arc::new(permit)))
 }
 
@@ -710,9 +718,13 @@ fn bound_oauth_dynamic_refresh_interval(account: Option<&CodexAccount>) -> Durat
 
 fn build_quota_reserve_status(
     collection: &CodexLocalAccessCollection,
+    pool: &DeskOverloadPool,
 ) -> Option<CodexLocalAccessQuotaReserveStatus> {
     let reserve = collection.bound_oauth_quota_reserve.as_ref()?;
     let account_id = normalize_optional_account_ref(collection.bound_oauth_account_id.as_deref())?;
+    let mut shared_account_ids: Vec<_> = pool.state().duplicates.reserve_owners.iter()
+        .filter(|(_, owner)| *owner == &account_id).map(|(id, _)| id.clone()).collect();
+    shared_account_ids.sort_unstable();
     let runtime = quota_reserve_coordinator().lock().ok()?;
     let state = runtime.accounts.get(&account_id);
     let primary = fresh_observed_quota_window(state.and_then(|state| state.primary.as_ref())).cloned();
@@ -743,6 +755,7 @@ fn build_quota_reserve_status(
         .max();
     Some(CodexLocalAccessQuotaReserveStatus {
         account_id,
+        shared_account_ids,
         snapshot_updated_at: age.map(|age| chrono::Utc::now().timestamp() - age),
         snapshot_fresh: primary.is_some()
             && secondary.is_some()

@@ -19,7 +19,7 @@ static CODEX_INSTANCE_STORE_LOCK: std::sync::LazyLock<Mutex<()>> =
     std::sync::LazyLock::new(|| Mutex::new(()));
 static CODEX_INSTANCE_SAVE_NOTIFY_LOCK: Mutex<()> = Mutex::new(());
 
-const CODEX_INSTANCES_FILE: &str = "codex_instances.json";
+pub(crate) const CODEX_INSTANCES_FILE: &str = "codex_instances.json";
 pub const CODEX_API_SERVICE_BIND_ACCOUNT_ID: &str = "__api_service__";
 const CODEX_PROVIDER_GATEWAY_BIND_ACCOUNT_PREFIX: &str = "__provider_gateway__:";
 const CODEX_SHARED_SKILLS_DIR_NAME: &str = "skills";
@@ -154,9 +154,13 @@ fn instances_path() -> Result<PathBuf, String> {
 pub fn load_instance_store() -> Result<InstanceStore, String> {
     let _creation_guard = crate::modules::instance_storage_cleanup::protect_instance_creation()?;
     let path = instances_path()?;
-    let mut store = instance_store::load_instance_store(&path, CODEX_INSTANCES_FILE)?;
-    if normalize_managed_instance_dirs(&mut store)? {
-        save_instance_store_raw(&store)?;
+    let store = instance_store::load_instance_store(&path, CODEX_INSTANCES_FILE)?;
+    let default = get_default_codex_home()?;
+    for instance in &store.instances {
+        modules::data_paths::validate_instance_directory(
+            Path::new(&instance.user_data_dir),
+            &default,
+        )?;
     }
     Ok(store)
 }
@@ -235,6 +239,18 @@ pub(crate) fn bind_default_account_for_switch(
 pub(crate) fn bind_default_api_service_for_launch() -> Result<&'static str, String> {
     bind_default_account_for_switch(CODEX_API_SERVICE_BIND_ACCOUNT_ID, None, true, None)?;
     Ok(CODEX_API_SERVICE_BIND_ACCOUNT_ID)
+}
+
+pub(crate) fn clear_default_api_service_binding() -> Result<(), String> {
+    let _lock = CODEX_INSTANCE_STORE_LOCK.lock().map_err(|_| "无法获取实例锁")?;
+    let mut store = load_instance_store()?;
+    let settings = &mut store.default_settings;
+    if settings.bind_account_id.as_deref() == Some(CODEX_API_SERVICE_BIND_ACCOUNT_ID) {
+        settings.bind_account_id = None;
+        settings.follow_local_account = false;
+        save_instance_store(&store)?;
+    }
+    Ok(())
 }
 
 // The API profile is now on disk. Commit only the instance selected before
@@ -363,113 +379,6 @@ pub fn get_default_instances_root_dir() -> Result<PathBuf, String> {
         .join("codex"))
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-fn managed_home_comparison_path(path: &Path) -> PathBuf {
-    #[cfg(target_os = "windows")]
-    return PathBuf::from(path.to_string_lossy().to_lowercase());
-    #[cfg(target_os = "macos")]
-    return path.to_path_buf();
-}
-
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(crate) fn is_inherited_managed_codex_home(home: &Path) -> bool {
-    let comparison_home = managed_home_comparison_path(home);
-    let canonical_home = fs::canonicalize(home)
-        .ok()
-        .as_deref()
-        .map(managed_home_comparison_path);
-    let within_managed_root = [
-        get_default_instances_root_dir().ok(),
-        legacy_hardcoded_instances_root_dir().ok().flatten(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|root| {
-        comparison_home.starts_with(managed_home_comparison_path(&root))
-            || canonical_home.as_ref().is_some_and(|home| {
-                fs::canonicalize(&root)
-                    .is_ok_and(|root| home.starts_with(managed_home_comparison_path(&root)))
-            })
-    });
-    if within_managed_root {
-        return true;
-    }
-    let Some(app_data) = std::env::var_os("CODEX_ELECTRON_USER_DATA_PATH") else {
-        return false;
-    };
-    // Managed profiles can also be created outside the default instances root.
-    #[cfg(target_os = "windows")]
-    let managed_app_data = get_windows_app_user_data_dir(home);
-    #[cfg(target_os = "macos")]
-    let managed_app_data = get_macos_app_user_data_dir(home);
-    managed_app_data.is_ok_and(|expected| {
-        managed_home_comparison_path(Path::new(&app_data)) == managed_home_comparison_path(&expected)
-    })
-}
-
-fn legacy_hardcoded_instances_root_dir() -> Result<Option<PathBuf>, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let home = dirs::home_dir().ok_or("无法获取用户主目录")?;
-        return Ok(Some(home.join(".antigravity_cockpit/instances/codex")));
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        let appdata =
-            std::env::var("APPDATA").map_err(|_| "无法获取 APPDATA 环境变量".to_string())?;
-        return Ok(Some(
-            PathBuf::from(appdata).join(".antigravity_cockpit\\instances\\codex"),
-        ));
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        Ok(None)
-    }
-}
-
-fn migrate_managed_instance_dir(
-    instance: &mut InstanceProfile,
-    active_root: &Path,
-    legacy_root: &Path,
-) -> Result<bool, String> {
-    let current = PathBuf::from(instance.user_data_dir.trim());
-    let relative_path = match current.strip_prefix(legacy_root) {
-        Ok(path) if path.components().next().is_some() => path.to_path_buf(),
-        _ => return Ok(false),
-    };
-    let next = active_root.join(relative_path);
-    if paths_point_to_same_location(&current, &next) {
-        return Ok(false);
-    }
-
-    if current.exists() && !next.exists() {
-        instance_store::copy_dir_recursive(&current, &next)?;
-    }
-
-    instance.user_data_dir = next.to_string_lossy().to_string();
-    Ok(true)
-}
-
-fn normalize_managed_instance_dirs(store: &mut InstanceStore) -> Result<bool, String> {
-    let active_root = get_default_instances_root_dir()?;
-    let Some(legacy_root) = legacy_hardcoded_instances_root_dir()? else {
-        return Ok(false);
-    };
-    if paths_point_to_same_location(&active_root, &legacy_root) {
-        return Ok(false);
-    }
-
-    let mut changed = false;
-    for instance in &mut store.instances {
-        if migrate_managed_instance_dir(instance, &active_root, &legacy_root)? {
-            changed = true;
-        }
-    }
-    Ok(changed)
-}
-
 pub fn get_instance_defaults() -> Result<InstanceDefaults, String> {
     let root_dir = get_default_instances_root_dir()?;
     let default_user_data_dir = get_default_codex_home()?;
@@ -493,7 +402,9 @@ pub fn get_windows_app_user_data_dir(codex_home: &Path) -> Result<PathBuf, Strin
         .join(CODEX_WINDOWS_APP_DATA_DIR_NAME);
     let normalized = normalize_windows_codex_home_for_hash(codex_home);
     let digest = format!("{:x}", md5::compute(normalized.as_bytes()));
-    Ok(root.join(digest))
+    let app_dir = root.join(digest);
+    modules::data_paths::validate_desk_path(&app_dir)?;
+    Ok(app_dir)
 }
 
 #[cfg(target_os = "windows")]
@@ -516,7 +427,9 @@ pub fn get_macos_app_user_data_dir(codex_home: &Path) -> Result<PathBuf, String>
         .join(CODEX_MACOS_APP_DATA_DIR_NAME);
     let normalized = normalize_macos_codex_home_for_hash(codex_home);
     let digest = format!("{:x}", md5::compute(normalized.as_bytes()));
-    Ok(root.join(digest))
+    let app_dir = root.join(digest);
+    modules::data_paths::validate_desk_path(&app_dir)?;
+    Ok(app_dir)
 }
 
 #[cfg(target_os = "linux")]
@@ -533,7 +446,9 @@ pub fn get_linux_app_user_data_dir(codex_home: &Path) -> Result<PathBuf, String>
         .join(CODEX_LINUX_APP_DATA_DIR_NAME);
     let normalized = normalize_linux_codex_home_for_hash(codex_home);
     let digest = format!("{:x}", md5::compute(normalized.as_bytes()));
-    Ok(root.join(digest))
+    let app_dir = root.join(digest);
+    modules::data_paths::validate_desk_path(&app_dir)?;
+    Ok(app_dir)
 }
 
 #[cfg(target_os = "linux")]
@@ -1095,7 +1010,11 @@ fn sync_shared_file(
 
 pub fn ensure_instance_shared_skills(profile_dir: &Path) -> Result<(), String> {
     let default_codex_home = get_default_codex_home()?;
-    if paths_point_to_same_location(profile_dir, &default_codex_home) {
+    // The previous private default owns its own rules, skills and AGENTS.md.
+    // Never promote those files into the official profile on a later launch.
+    if paths_point_to_same_location(profile_dir, &default_codex_home)
+        || paths_point_to_same_location(profile_dir, &modules::account::get_data_dir()?.join("codex-home"))
+    {
         return Ok(());
     }
     fs::create_dir_all(profile_dir).map_err(|e| format!("创建实例目录失败: {}", e))?;
@@ -1738,4 +1657,51 @@ pub async fn project_preflighted_account_to_profile_for_launch(
     modules::codex_account::project_preflighted_account_for_instance_launch(account_id, profile_dir)
         .await
         .map(|_| ())
+}
+
+// Only account links participate in an undo. Keep launch arguments, PIDs and
+// other changes to an instance independent of the merge.
+fn duplicate_instance_links(store: &InstanceStore) -> serde_json::Value {
+    let default = &store.default_settings;
+    let mut links = serde_json::json!({
+        "default": [default.bind_account_id, default.model_routing, default.follow_local_account],
+    });
+    for instance in &store.instances {
+        links[format!("instance:{}", instance.id)] = serde_json::json!([
+            instance.bind_account_id, instance.model_routing,
+        ]);
+    }
+    links
+}
+
+pub(crate) fn duplicate_instance_patch(
+    removed: &[String], keep: &str,
+) -> Result<modules::codex_account::ReferencePatch, String> {
+    let mut store = load_instance_store()?;
+    let before = duplicate_instance_links(&store);
+    for id in removed {
+        replace_instance_store_account_references(&mut store, id, keep);
+    }
+    Ok(modules::codex_account::ReferencePatch::between(&before, &duplicate_instance_links(&store)))
+}
+
+pub(crate) fn update_duplicate_instance_links(
+    patch: &modules::codex_account::ReferencePatch, undo: bool, write: bool,
+) -> Result<(), String> {
+    if patch.is_empty() { return Ok(()); }
+    let _lock = CODEX_INSTANCE_STORE_LOCK.lock().map_err(|_| "无法获取实例锁")?;
+    let mut store = load_instance_store()?;
+    let mut links = duplicate_instance_links(&store);
+    if patch.apply(&mut links, undo, "实例绑定")? && write {
+        let default = &mut store.default_settings;
+        (default.bind_account_id, default.model_routing, default.follow_local_account) =
+            serde_json::from_value(links["default"].take()).map_err(|e| e.to_string())?;
+        for instance in &mut store.instances {
+            let key = format!("instance:{}", instance.id);
+            (instance.bind_account_id, instance.model_routing) =
+                serde_json::from_value(links[key].take()).map_err(|e| e.to_string())?;
+        }
+        save_instance_store(&store)?;
+    }
+    Ok(())
 }

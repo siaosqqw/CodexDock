@@ -1,0 +1,95 @@
+.desk-workspace .workspace-forecast {
+  min-width: 0;
+  padding: 18px 20px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.workspace-caption, .workspace-projection time, .workspace-projection small {
+  color: var(--desk-soft);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.workspace-reset-count, .workspace-projection > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+.workspace-stagger strong { font-weight: 590; }
+.workspace-planning .workspace-reset-count button,
+.workspace-planning .workspace-stagger button, .workspace-planning .workspace-expand {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  color: var(--desk-brand);
+  font-size: 12px;
+  font-weight: 500;
+}
+.workspace-planning :is(.workspace-stagger, .workspace-reset-count) button:hover,
+.workspace-planning .workspace-expand:hover { text-decoration: underline; }
+.workspace-projection strong[data-warning="true"] { color: var(--desk-brand); }
+.workspace-warning {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin-top: 10px;
+  color: var(--desk-brand);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.workspace-warning svg { flex-shrink: 0; margin-top: 2px; width: 14px; height: 14px; }
+.workspace-planning .desk-resets { min-width: 0; }
+.workspace-reset-count { margin-top: 13px; }
+.workspace-time-slots {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 4px;
+  margin-top: 8px;
+}
+.workspace-planning .workspace-time-slots button {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 5px 1px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--desk-soft);
+}
+.workspace-time-slots b { font-size: 12px; font-weight: 550; }
+.workspace-time-slots time::before { display: none; }
+.workspace-time-slots i { width: 70%; max-width: 55px; display: flex; align-items: end; height: 33px; border-bottom: 1px solid var(--desk-line); }
+.workspace-time-slots i span {
+  width: 100%;
+  border-radius: 3px 3px 0 0;
+  background: color-mix(in srgb, var(--desk-brand) 65%, var(--desk-wash));
+}
+.workspace-time-slots button:not(:disabled):hover { background: var(--bg-hover); }
+.workspace-time-slots button[aria-pressed="true"] { background: var(--desk-wash); color: var(--desk-brand); }
+.workspace-time-slots button[aria-pressed="true"] i span { background: var(--desk-brand); }
+.workspace-planning .desk-resets ol { margin: 4px 0 8px; padding: 0 10px 0 0; max-height: 340px; overflow: auto; }
+.workspace-planning .desk-resets li { grid-template-columns: 103px minmax(45px, 1fr) auto 65px; gap: 7px; }
+.workspace-planning .desk-resets li + li { border-top: 1px solid color-mix(in srgb, var(--desk-line) 60%, transparent); }
+.workspace-planning .desk-resets li time { white-space: nowrap; }
+.workspace-planning .desk-resets li button { padding: 5px 0; text-align: left; }
+.workspace-planning .desk-resets li button:hover { color: var(--desk-brand); text-decoration: underline; }
+.workspace-planning .workspace-expand { margin: 2px auto 10px; }
+.workspace-forecast > .single-select-dropdown { display: block; width: 100%; margin: 13px 0 3px; }
+.workspace-forecast .single-select-dropdown-trigger { width: 100%; }
+.workspace-forecast .workspace-caption { margin-top: 12px; }
+.workspace-projection { padding: 12px 0; border-bottom: 1px solid var(--desk-line); }
+.workspace-projection > div { font-size: 12px; }
+.workspace-projection strong { display: block; margin-top: 5px; font-size: 14px; font-weight: 600; }
+.workspace-projection small { display: block; margin-top: 2px; }
+.workspace-stagger { padding: 12px; margin-top: 14px; border-radius: 8px; background: var(--desk-bg); }
+.workspace-stagger p { margin: 5px 0 8px; color: var(--desk-soft); font-size: 12px; line-height: 1.65; }
+@media (min-width: 816px) and (max-width: 1024px) {
+  .desk-workspace .workspace-planning { grid-template-columns: minmax(0, 1.6fr) minmax(245px, 1fr); }
+  .workspace-planning .desk-resets li { grid-template-columns: 94px minmax(32px, 1fr) auto 63px; font-size: 11px; }
+}
+@media (max-width: 640px) {
+  .desk-workspace .workspace-forecast { padding: 14px; }
+  .workspace-planning .desk-resets li { grid-template-columns: 94px minmax(32px, 1fr) 63px; }
+}

@@ -54,6 +54,7 @@ export function McpEditor({
     if (json !== null) {
       const result = parseMcpJson(json);
       if (!result) return fail('json', t('clientExtensions.matrix.badJson'));
+      if (result.spec.transport === 'sse') return fail('json', t('clientExtensions.mcp.unsupportedSse'));
       setName(result.name || name);
       setFields(editValues(result.spec));
       setJson(null);
@@ -211,7 +212,7 @@ export function McpEditor({
               <div className="cx-field">
                 <span>{t('clientExtensions.mcp.fieldTransport')}</span>
                 <div className="cx-tabs">
-                  {(['stdio', 'http', 'sse'] as const).map((transport) => (
+                  {(['stdio', 'http'] as const).map((transport) => (
                     <button
                       type="button"
                       key={transport}

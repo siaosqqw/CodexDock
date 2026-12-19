@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { ALL_PLATFORM_IDS, PlatformId } from '../types/platform';
 import * as accountService from './accountService';
 import * as claudeService from './claudeService';
@@ -55,7 +56,8 @@ const PLATFORM_ADAPTERS: Partial<Record<PlatformId, TransferAdapter>> = {
     importFromJson: (content) => accountService.importFromJsonWithResults(content, false),
   },
   codex: {
-    listAccounts: codexService.listCodexAccounts,
+    // A local backup must not run the account page's remote provider discovery.
+    listAccounts: () => invoke<AccountWithId[]>('list_codex_accounts'),
     exportAccounts: codexService.exportCodexAccounts,
     importFromJson: codexService.importCodexFromJson,
   },
@@ -168,7 +170,7 @@ export interface AccountTransferBundle {
     platform_count: number;
     account_count: number;
   };
-  platforms: Record<PlatformId, AccountTransferPlatformPayload>;
+  platforms: Partial<Record<PlatformId, AccountTransferPlatformPayload>>;
 }
 
 export interface AccountTransferPlatformImportDetail {
@@ -212,6 +214,7 @@ export interface AccountTransferImportProgress {
 }
 
 export interface AccountTransferImportOptions {
+  accountPlatform?: PlatformId;
   onProgress?: (progress: AccountTransferImportProgress) => void;
 }
 
@@ -316,20 +319,17 @@ async function exportPlatformPayload(
   };
 }
 
-export async function buildAccountTransferBundle(purpose: 'transfer' | 'backup' = 'transfer'): Promise<AccountTransferBundle> {
+export async function buildAccountTransferBundle(
+  purpose: 'transfer' | 'backup' = 'transfer',
+  accountPlatform?: PlatformId,
+  allowEmptyAccounts = false,
+): Promise<AccountTransferBundle> {
   const entries: Array<readonly [PlatformId, AccountTransferPlatformPayload]> = [];
-  for (const platform of ALL_PLATFORM_IDS) {
+  for (const platform of accountPlatform ? [accountPlatform] : ALL_PLATFORM_IDS) {
     const payload = await exportPlatformPayload(platform, purpose);
-    entries.push([platform, payload] as const);
+    if (accountPlatform && !payload.account_count && !allowEmptyAccounts) throw new Error('没有可导出的账号');
+    entries.push([platform, payload]);
   }
-
-  const platforms = entries.reduce<Record<PlatformId, AccountTransferPlatformPayload>>(
-    (acc, [platform, payload]) => {
-      acc[platform] = payload;
-      return acc;
-    },
-    {} as Record<PlatformId, AccountTransferPlatformPayload>,
-  );
 
   const accountCount = entries.reduce((sum, [, payload]) => sum + payload.account_count, 0);
 
@@ -338,10 +338,10 @@ export async function buildAccountTransferBundle(purpose: 'transfer' | 'backup' 
     version: ACCOUNT_TRANSFER_VERSION,
     exported_at: new Date().toISOString(),
     summary: {
-      platform_count: ALL_PLATFORM_IDS.length,
+      platform_count: entries.length,
       account_count: accountCount,
     },
-    platforms,
+    platforms: Object.fromEntries(entries),
   };
 }
 
@@ -350,7 +350,7 @@ export async function exportAllAccountsTransferJson(): Promise<string> {
   return JSON.stringify(bundle, null, 2);
 }
 
-function parseAccountTransferBundle(jsonContent: string): Record<PlatformId, AccountTransferPlatformPayload> {
+export function parseAccountTransferBundle(jsonContent: string): Record<PlatformId, AccountTransferPlatformPayload> {
   const parsed = parseJsonOrThrow(jsonContent, 'invalid_json');
   if (!isRecord(parsed)) {
     throw new Error('invalid_bundle_root');
@@ -410,7 +410,8 @@ export async function importAllAccountsFromTransferJson(
 ): Promise<AccountTransferImportResult> {
   const { onProgress } = options;
   const platforms = parseAccountTransferBundle(jsonContent);
-  const progressDetails: AccountTransferImportProgressDetail[] = ALL_PLATFORM_IDS.map((platform) => {
+  const selectedPlatforms = options.accountPlatform ? [options.accountPlatform] : ALL_PLATFORM_IDS;
+  const progressDetails: AccountTransferImportProgressDetail[] = selectedPlatforms.map((platform) => {
     const payload = platforms[platform];
     return {
       platform,
@@ -441,7 +442,7 @@ export async function importAllAccountsFromTransferJson(
 
   emitProgress(null);
 
-  for (const platform of ALL_PLATFORM_IDS) {
+  for (const platform of selectedPlatforms) {
     const adapter = PLATFORM_ADAPTERS[platform];
     const payload = platforms[platform];
     const data = payload.exported_data;

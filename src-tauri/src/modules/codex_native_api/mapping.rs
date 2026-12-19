@@ -16,7 +16,7 @@ mod official_fallback;
 pub(super) use official_fallback::retry as retry_official_local;
 #[path = "mapping_continuation.rs"]
 mod continuation;
-pub(super) use continuation::recover as recover_previous;
+pub(super) use continuation::{recover as recover_previous, recover_socket as recover_socket_previous};
 
 #[derive(Clone)]
 pub(super) struct Prepared {
@@ -57,12 +57,72 @@ impl Prepared {
                 |plan| &plan.body,
             )
     }
+    // Steering borrows ownership and request settings, never replay history.
+    // Project before cloning so multi-MB inputs do not get copied then dropped.
+    pub(super) fn steering_snapshot(&self) -> Self {
+        fn settings(body: &Value) -> Value {
+            let Some(fields) = body.as_object() else { return body.clone() };
+            Value::Object(fields.iter()
+                .filter(|(key, _)| !matches!(key.as_str(), "input" | "event_id" | "previous_response_id"))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect())
+        }
+        let mut route = self.route.clone();
+        route.permit = None;
+        Self {
+            reasoning_ceiling_proof: self.reasoning_ceiling_proof,
+            execution: self.execution.clone(),
+            route,
+            headers: self.headers.clone(),
+            body: settings(&self.body),
+            binding: self.binding.steering_scope(),
+            caller: self.caller.clone(),
+            request: self.request.clone(),
+            source_body: settings(&self.source_body),
+            source_headers: self.source_headers.clone(),
+            image_route_request: self.image_route_request.clone(),
+            compact: self.compact,
+            grok_context: self.grok_context.clone(),
+            plan_tools_context: self.plan_tools_context.clone(),
+            multi_agent_policy: self.multi_agent_policy.clone(),
+            multi_agent_context: self.multi_agent_context.clone(),
+            raw_chat: self.raw_chat.clone(),
+            rebuild_plan: None,
+            rebuild_applied: false,
+            bridge_body: None,
+            capability_fallback_enabled: self.capability_fallback_enabled,
+            capability_fallback: self.capability_fallback.clone(),
+            transport_pinned: self.transport_pinned,
+            continuation_recovered: self.continuation_recovered,
+            preflight_attempts: Vec::new(),
+        }
+    }
+
     fn replay_headers(&self) -> &HeaderMap {
         self.rebuild_plan
             .as_ref()
             .filter(|_| self.rebuild_applied)
             .map_or(&self.source_headers, |plan| &plan.headers)
     }
+}
+
+pub(super) fn accepts_full_input_resend(headers: &HeaderMap, body: &Value) -> bool {
+    body["previous_response_id"].as_str().is_some_and(|id| !id.trim().is_empty())
+        && body["generate"] != false
+        && body["background"] != true
+        && body["conversation"].is_null()
+        && body["conversation_id"].is_null()
+        && !headers.contains_key("conversation_id")
+        && super::output_error::is_codex_client(headers)
+}
+
+pub(super) fn quota_resend_error() -> ServiceError {
+    let message = crate::modules::i18n::translate(
+        &crate::modules::config::get_user_config().language,
+        "common.codexUsage.ownerQuotaResendInput",
+        &[],
+    );
+    ServiceError::new(400, "previous_response_not_found", message)
 }
 
 fn json_byte_len(value: &Value) -> usize {
@@ -355,16 +415,23 @@ async fn prepare_excluding_inner(
         capability_fallback_from,
         auxiliary: websocket.then(|| "responses.websocket".to_owned()),
     };
-    let allow_local_reselect = !compact
+    let unpinned = !compact
         && preferred.is_none()
         && request.preferred_account_id.is_none()
         && request.target_account_id.is_none()
-        && request.capability_fallback_from.is_none()
-        && local_quota_replay_is_portable(incoming, &body);
+        && request.capability_fallback_from.is_none();
+    let allow_local_reselect = unpinned && local_quota_replay_is_portable(incoming, &body);
     let selected = if selected_account.is_none() && !compact && rebuild_plan.is_some() && request.preferred_account_id.is_some() {
         super::execution::within(state, state.host.route_for_rebuild(caller, request.clone())).await
     } else {
-        route_skipping_local_rejections(state, caller, &mut request, allow_local_reselect, initial_selection).await
+        let allow_trial = initial_selection && unpinned
+            && body["generate"] != false && body["background"] != true
+            && (allow_local_reselect || (body["previous_response_id"].is_null()
+                && rebuild_plan.as_ref().is_some_and(inline_overload_replay_is_safe)));
+        super::execution::with_overload_trial(
+            allow_trial,
+            route_skipping_local_rejections(state, caller, &mut request, allow_local_reselect, initial_selection),
+        ).await
     };
     let selected = match selected {
         Ok(selected) => selected,
@@ -373,7 +440,7 @@ async fn prepare_excluding_inner(
             if (error.account_binding_unavailable()
                 || (!compact && matches!(
                     error.code,
-                    "account_cooling" | "account_binding_unavailable" | "no_available_account"
+                    "account_cooling" | "account_binding_unavailable" | "no_available_account" | "overload_pool_full" | "account_pool_blocked"
                 )))
                 && rebuild_plan.is_some()
                 && request.preferred_account_id.is_some() =>
@@ -395,7 +462,7 @@ async fn prepare_excluding_inner(
         }
         Err(error)
             if !websocket
-                && error.account_binding_unavailable()
+                && (error.account_binding_unavailable() || matches!(error.code, "overload_pool_full" | "account_pool_blocked"))
                 && rebuild_plan.is_none()
                 && preferred.is_none()
                 && request.preferred_account_id.is_some()
@@ -492,30 +559,13 @@ async fn prepare_excluding_inner(
                     .owner_quota
                     .as_ref()
                     .is_some_and(|quota| quota.backup_available)
-                && body["previous_response_id"]
-                    .as_str()
-                    .is_some_and(|id| !id.trim().is_empty())
-                && body["generate"] != false
-                && body["background"] != true
-                && body["conversation"].is_null()
-                && body["conversation_id"].is_null()
-                && !incoming.contains_key("conversation_id")
-                && super::output_error::is_codex_client(incoming) =>
+                && accepts_full_input_resend(incoming, &body) =>
         {
             // Codex can resend complete input when the response anchor is unavailable.
             // Retain owner-quota evidence so an open socket can try its validated
             // checkpoint before asking the client to resend.
-            let message = crate::modules::i18n::translate(
-                &crate::modules::config::get_user_config().language,
-                "common.codexUsage.ownerQuotaResendInput",
-                &[],
-            );
-            let mut retry = ServiceError::new(
-                400,
-                "previous_response_not_found",
-                message,
-            )
-            .with_upstream_not_sent(true);
+            let mut retry = quota_resend_error().with_upstream_not_sent(true);
+            retry.availability = error.availability;
             retry.owner_quota = error.owner_quota;
             return Err(retry);
         }
@@ -1037,25 +1087,44 @@ async fn route_skipping_local_rejections(
 
 /// Check only the inputs to a new local-quota fallback. A validated rebuild
 /// may preserve portable encrypted history, but no owner-scoped routing token.
-fn local_quota_references_are_clean(
+pub(super) fn local_quota_references_are_clean(
     headers: &HeaderMap,
     body: &Value,
     allow_portable_opaque: bool,
 ) -> bool {
+    let history = if allow_portable_opaque {
+        ReplayHistory::Rebuilt
+    } else {
+        ReplayHistory::Plain
+    };
+    replay_references_are_clean(headers, body, history)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ReplayHistory {
+    Plain,
+    Rebuilt,
+    Inline,
+}
+
+fn replay_references_are_clean(headers: &HeaderMap, body: &Value, history: ReplayHistory) -> bool {
     #[derive(Clone, Copy)]
     enum Scope {
         Body,
         Input,
         InputItem,
+        Parts,
+        Part,
         Tools,
         Tool,
         Other,
     }
 
-    fn account_bound(value: &Value, allow_portable_opaque: bool, scope: Scope) -> bool {
+    fn account_bound(value: &Value, history: ReplayHistory, scope: Scope) -> bool {
         match value {
             Value::Object(fields) => {
-                if !allow_portable_opaque
+                if history != ReplayHistory::Rebuilt
+                    && !(history == ReplayHistory::Inline && matches!(scope, Scope::InputItem))
                     && super::agent_communication::encrypted_message(value).is_some()
                 {
                     return true;
@@ -1079,6 +1148,11 @@ fn local_quota_references_are_clean(
                         Scope::Body if key == "tools" => Scope::Tools,
                         Scope::Body if key == "input" => Scope::Input,
                         Scope::InputItem
+                            if super::identity::encrypted_parts_field(kind) == Some(key.as_str()) =>
+                        {
+                            Scope::Parts
+                        }
+                        Scope::InputItem
                             if key == "tools"
                                 && matches!(
                                     kind,
@@ -1091,41 +1165,54 @@ fn local_quota_references_are_clean(
                         Scope::Tool if key == "function" && kind == Some("function") => Scope::Tool,
                         _ => Scope::Other,
                     };
-                    ((!value.is_null())
-                        && (key.eq_ignore_ascii_case("x-codex-turn-state")
-                            || key.eq_ignore_ascii_case("previous_response_id")
-                            || key.eq_ignore_ascii_case("parent_response_id")
-                            || key.eq_ignore_ascii_case("conversation_id")
-                            || (!allow_portable_opaque
-                                && (key == "encrypted_content"
-                                    || key == "signature"
-                                    || (key == "encrypted_function_args"
-                                        && value
-                                            .as_array()
-                                            .is_none_or(|items| !items.is_empty()))))))
-                        || account_bound(value, allow_portable_opaque, child_scope)
+                    if value.is_null() {
+                        return false;
+                    }
+                    // Inline history has no server checkpoint. Only permit encrypted
+                    // fields at positions inspected by identity::collect_encrypted_item.
+                    let inline = history == ReplayHistory::Inline;
+                    let opaque = match key.as_str() {
+                        "signature" => true,
+                        "encrypted_content" => !(inline && match scope {
+                            Scope::InputItem => super::identity::carries_encrypted_content(kind),
+                            Scope::Part => kind == Some("encrypted_content"),
+                            _ => false,
+                        }),
+                        "encrypted_function_args" => {
+                            !(inline && matches!(scope, Scope::InputItem) && kind == Some("function_call"))
+                                && value.as_array().is_none_or(|items| !items.is_empty())
+                        }
+                        _ => false,
+                    };
+                    key.eq_ignore_ascii_case("x-codex-turn-state")
+                        || key.eq_ignore_ascii_case("previous_response_id")
+                        || key.eq_ignore_ascii_case("parent_response_id")
+                        || key.eq_ignore_ascii_case("conversation_id")
+                        || (opaque && history != ReplayHistory::Rebuilt)
+                        || account_bound(value, history, child_scope)
                 })
             }
             Value::Array(items) => {
                 let child_scope = match scope {
                     Scope::Input => Scope::InputItem,
+                    Scope::Parts => Scope::Part,
                     Scope::Tools => Scope::Tool,
                     _ => Scope::Other,
                 };
                 items
                     .iter()
-                    .any(|item| account_bound(item, allow_portable_opaque, child_scope))
+                    .any(|item| account_bound(item, history, child_scope))
             }
             _ => false,
         }
     }
     // Identity inspection accepts this JSON in either location. Looking only
     // at the outer string would miss an upstream-owned routing token inside it.
-    fn metadata_is_safe(raw: &str, allow_portable_opaque: bool) -> bool {
+    fn metadata_is_safe(raw: &str, history: ReplayHistory) -> bool {
         serde_json::from_str::<Value>(raw)
             .ok()
             .is_some_and(|value| {
-                value.is_object() && !account_bound(&value, allow_portable_opaque, Scope::Other)
+                value.is_object() && !account_bound(&value, history, Scope::Other)
             })
     }
     let header_metadata_portable = headers
@@ -1135,14 +1222,14 @@ fn local_quota_references_are_clean(
             value
                 .to_str()
                 .ok()
-                .is_some_and(|raw| metadata_is_safe(raw, allow_portable_opaque))
+                .is_some_and(|raw| metadata_is_safe(raw, history))
         });
     let body_metadata_portable = body
         .pointer("/client_metadata/x-codex-turn-metadata")
         .is_none_or(|value| {
             value
                 .as_str()
-                .is_some_and(|raw| metadata_is_safe(raw, allow_portable_opaque))
+                .is_some_and(|raw| metadata_is_safe(raw, history))
         });
     body.get("conversation").is_none_or(Value::is_null)
         && body.get("conversation_id").is_none_or(Value::is_null)
@@ -1150,7 +1237,7 @@ fn local_quota_references_are_clean(
         && !headers.contains_key("conversation_id")
         && header_metadata_portable
         && body_metadata_portable
-        && !account_bound(body, allow_portable_opaque, Scope::Body)
+        && !account_bound(body, history, Scope::Body)
 }
 
 /// A local pre-dispatch rejection permits ordinary reselection only for input
@@ -1185,6 +1272,30 @@ pub(super) fn local_quota_prepared_replay_is_safe(prepared: &Prepared) -> bool {
     {
         return prepared.route.wire_api == super::contract::WireApi::Responses
             && local_quota_references_are_clean(&plan.headers, &plan.body, true);
+    }
+    prepared.request.preferred_account_id.is_none()
+        && local_quota_replay_is_portable(&prepared.source_headers, &prepared.source_body)
+}
+
+/// Only inspect the complete transcript after configure_rebuild verified tool
+/// pairs and detached routing tokens. Inline history has no server checkpoint.
+fn inline_overload_replay_is_safe(plan: &super::identity::rebuild::Plan) -> bool {
+    plan.body["input"].as_array().is_some_and(|items| !items.is_empty())
+        && replay_references_are_clean(&plan.headers, &plan.body, ReplayHistory::Inline)
+}
+
+pub(super) fn overload_replay_is_safe(prepared: &Prepared) -> bool {
+    if prepared.source_body["previous_response_id"].is_string() && prepared.rebuild_plan.is_some() {
+        return local_quota_prepared_replay_is_safe(prepared);
+    }
+    if let Some(plan) = prepared.rebuild_plan.as_ref().filter(|_| {
+        prepared.route.wire_api == super::contract::WireApi::Responses
+            && prepared.raw_chat.is_none()
+            && prepared.image_route_request.is_none()
+            && !prepared.transport_pinned
+            && prepared.source_body["input"].as_array().is_some_and(|items| !items.is_empty())
+    }) {
+        return inline_overload_replay_is_safe(plan);
     }
     prepared.request.preferred_account_id.is_none()
         && local_quota_replay_is_portable(&prepared.source_headers, &prepared.source_body)
@@ -1325,7 +1436,7 @@ pub(super) async fn observe_event(
     state: &AppState,
     prepared: &Prepared,
     event: &Value,
-) -> Result<(), ServiceError> {
+) -> Result<Option<super::diagnostics::CheckpointState>, ServiceError> {
     prepared.binding.note_partial_content(event);
     let kind = event.get("type").and_then(Value::as_str);
     let reusable = matches!(
@@ -1346,7 +1457,7 @@ pub(super) async fn observe_event(
         || event.get("output").is_some()
         || (kind.is_none() && event.get("id").is_some());
     if !reusable {
-        return Ok(());
+        return Ok(None);
     }
     let identity = state.identity.clone();
     let binding = prepared.binding.clone();
@@ -1357,15 +1468,15 @@ pub(super) async fn observe_event(
         && (matches!(kind, Some("response.completed" | "response.done")) || event["output"].is_array()))
         .then(|| super::anthropic_search_cache::scope(prepared))
         .flatten();
-    super::blocking::run_tracked(state, move || {
-        identity.observe_event_with_partial_history(&binding, &owned_event, replay.as_ref())?;
+    let checkpoint = super::blocking::run_tracked(state, move || {
+        let checkpoint = identity.observe_event_with_partial_history(&binding, &owned_event, replay.as_ref())?;
         if let Some(scope) = signature_scope {
             identity.remember_chat_tool_signatures(&scope, &owned_event)?;
         }
-        Ok(())
+        Ok(checkpoint)
     }).await?;
     state.reasoning_proofs.remember(prepared, event);
-    Ok(())
+    Ok(checkpoint)
 }
 
 async fn inspect_mode(

@@ -123,6 +123,10 @@ impl Budget {
         });
     }
 
+    pub(super) fn first_unsent_connect(&self) -> bool {
+        self.state.borrow().unsent_connect_failures == 1
+    }
+
     pub(super) fn connect_backoff(&self) -> Duration {
         let failures = self.state.borrow().unsent_connect_failures;
         Duration::from_millis(500)
