@@ -40,6 +40,8 @@ function findExecutable(releaseDir, explicitPath) {
         path.join(releaseDir, 'cockpit-tools.exe'),
         path.join(releaseDir, 'Cockpit.Tools.exe'),
         path.join(releaseDir, 'Cockpit Tools.exe'),
+        path.join(releaseDir, 'codex-desk.exe'),
+        path.join(releaseDir, 'CodexDock.exe'),
       ];
   const executable = candidates.find((candidate) => fs.existsSync(candidate));
   if (!executable) {
@@ -200,7 +202,7 @@ function buildWindowsPortableArchive({ releaseDir, outputDir, version, executabl
   const releaseRoot = path.resolve(releaseDir);
   const executablePath = findExecutable(releaseRoot, executable && path.resolve(executable));
   const files = collectPortableFiles({ releaseDir: releaseRoot, executablePath });
-  const archiveRoot = `Cockpit.Tools_${version}_x64-portable`;
+  const archiveRoot = `CodexDock_${version}_x64-portable`;
   const entries = files.map((file) => ({
     sourcePath: file.sourcePath,
     archivePath: path.join(archiveRoot, file.archivePath),
@@ -208,7 +210,7 @@ function buildWindowsPortableArchive({ releaseDir, outputDir, version, executabl
   entries.push({
     archivePath: path.join(archiveRoot, 'README.txt'),
     content: Buffer.from(
-      'Cockpit Tools portable edition\r\n\r\n' +
+      'CodexDock portable edition\r\n\r\n' +
       `Extract this folder and run ${path.basename(executablePath)}.\r\n` +
         'Windows 10/11 with Microsoft Edge WebView2 Runtime is required.\r\n' +
         '账号和配置仍按当前 Windows 用户目录保存，不会随 ZIP 文件夹自动迁移。\r\n',
