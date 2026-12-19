@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-19
+
+### Fixed
+
+- **Updater signing alignment**: aligned the bundled updater public key with the GitHub Actions signing secret so downloaded update signatures can be verified by CodexDock.
+
 ## [0.12.0] - 2026-12-19
 
 ### Added
