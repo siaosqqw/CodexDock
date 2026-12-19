@@ -91,7 +91,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "RWRxO1p3FeH/3d78CJjWPDv49rFSghMyHigrTHPgvj+OJVssxJznObEy",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERERkZFMTE1Nzc1QTNCNzEKUldSeE8xcDNGZUgvM2Q3OENKaldQRHY0OXJGU2doTXlIaWdyVEhQZ3ZqK09KVnNzeEp6bk9iRXkK",
       "endpoints": [
         "https://github.com/siaosqqw/CodexDock/releases/latest/download/latest-{{target}}.json",
         "https://github.com/siaosqqw/CodexDock/releases/latest/download/latest.json"
