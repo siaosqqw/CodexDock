@@ -1,6 +1,6 @@
 [package]
 name = "codex-desk"
-version = "0.12.2"
+version = "0.12.4"
 description = "CodexDock"
 authors = ["jlcodes"]
 license = "CC-BY-NC-SA-4.0"

@@ -37,7 +37,7 @@ export function versionImpact({ running, busy, activeTurns }: VersionActivity): 
 
 export const deskReleases = [
   {
-    version: '0.12.2',
+    version: '0.12.4',
     title: '统一账号管理与 API 调度',
     changes: [
       '账号管理统一展示本机账号和默认池。可按状态筛选，选中账号后批量维护，在详情中调整单账号调度。',
