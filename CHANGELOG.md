@@ -10,6 +10,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-19
+
+### Added
+
+- **CodexDock P0–P2 release**: focused navigation, account management, API Service routing, instance/session management and official Codex access in the Codex-only desktop app.
+- **Overload pool and account routing**: isolate overloaded or temporarily rate-limited accounts, switch eligible requests immediately, preserve cooldown state and verify recovery with one real request.
+- **Request diagnostics and pool insights**: inspect live requests, routing attempts, account health, overload history and recovery outcomes.
+- **API reliability improvements**: per-key model catalog caching, ETag/304 support, expanded Retry-After parsing and clearer cancellation/incomplete-response handling.
+- **Windows WSL Codex command and provider model catalog repair**: expose a safe per-instance WSL command and migrate legacy provider model aliases during startup.
+
+### Changed
+
+- **Simplified CodexDock navigation**: removed duplicate entry points and the cancelled Pelican and Team management surfaces while keeping the supported Codex workflows.
+- **Localization and release checks**: synchronized all 18 locale files and added static translation and modal-safety checks to release preflight.
+
+### Fixed
+
+- **Account management UX**: improved duplicate-account handling, batch operations, API pool status, routing previews, backups, diagnostics and recovery guidance.
+
+---
+
+
 ## [1.6.0] - 2026-12-14
 
 ### Added
