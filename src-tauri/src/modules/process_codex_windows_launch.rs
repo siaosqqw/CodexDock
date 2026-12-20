@@ -257,16 +257,24 @@ foreach ($pkg in $packages) {{
     $isTarget = $candidate -ieq $target
     $isUpdatedGui = $storeFamily -and $pkg.PackageFamilyName -ieq $storeFamily -and [IO.Path]::GetFileName($candidate) -ieq 'ChatGPT.exe'
     if (($isTarget -or $isUpdatedGui) -and (Test-Path -LiteralPath $candidate -PathType Leaf) -and $application.Id) {{
+      $parameterValues = @(
+        $application.PSObject.Properties |
+          Where-Object {{ $_.Name -match '(^|:)Parameters$' }} |
+          ForEach-Object {{ [string]$_.Value }}
+      )
       $entries += [PSCustomObject]@{{
         app_id = [string]$application.Id
         executable = $candidate
-        has_parameters = -not [string]::IsNullOrWhiteSpace([string]$application.Parameters)
+        has_parameters = @($parameterValues | Where-Object {{ -not [string]::IsNullOrWhiteSpace($_) }}).Count -gt 0
       }}
     }}
   }}
   if ($entries.Count -gt 0) {{
-    $package = @{{ family_name = [string]$pkg.PackageFamilyName; entries = $entries }}
-    $payload = ConvertTo-Json -InputObject $package -Depth 3 -Compress
+    # Windows PowerShell 5.1 unwraps a single nested array in ConvertTo-Json.
+    # Serialize each entry separately so Rust always receives entries as an array.
+    $familyJson = ConvertTo-Json -InputObject ([string]$pkg.PackageFamilyName) -Compress
+    $entryJson = @($entries | ForEach-Object {{ ConvertTo-Json -InputObject $_ -Depth 3 -Compress }})
+    $payload = ('{{"family_name":{0},"entries":[{1}]}}' -f $familyJson, ($entryJson -join ','))
     break
   }}
 }}

@@ -97,6 +97,14 @@ fn ambiguous_or_parameterized_primary_still_fails_closed() {
 }
 
 #[test]
+fn registration_probe_keeps_entries_as_an_array_on_powershell_51() {
+    let script = build_codex_registered_launch_probe(Path::new(EXE));
+    assert!(script.contains("$entryJson = @($entries | ForEach-Object"));
+    assert!(script.contains("\"entries\":[{1}]"));
+    assert!(script.contains("(^|:)Parameters$"));
+}
+
+#[test]
 #[ignore = "requires the installed OpenAI.Codex Store package with App and Skydive"]
 fn installed_store_manifest_and_registration_agree_without_launching() {
     let package = codex_store_packages()
