@@ -116,6 +116,22 @@ fn valid_asset(url: &str, target: &str, version: &str, signature: &str) -> bool 
         .ends_with(&format!("\tfile:{file}\tversion:{version}"))
 }
 
+fn format_check_error(error: &Error) -> String {
+    match error {
+        Error::Reqwest(error) if error.is_timeout() => {
+            "检查更新超时，请检查网络或代理设置后重试".into()
+        }
+        Error::Reqwest(error) if error.is_connect() => {
+            "无法连接 GitHub，请检查网络或代理设置后重试".into()
+        }
+        Error::Reqwest(error) if error.is_decode() => {
+            "GitHub 更新清单格式无效，请稍后重试".into()
+        }
+        Error::Serialization(_) => "GitHub 更新清单格式无效，请稍后重试".into(),
+        _ => format!("检查更新失败：{error}"),
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn desk_check_update(
     webview: Webview,
@@ -150,7 +166,7 @@ pub(crate) async fn desk_check_update(
                 reason: "最新发布中缺少当前平台的更新包，请查看发布页",
             }))
         }
-        Err(error) => return Err(format!("检查更新失败：{error}")),
+        Err(error) => return Err(format_check_error(&error)),
     };
     if !valid_asset(
         release.download_url.as_str(),
@@ -260,7 +276,7 @@ pub(crate) async fn desk_install_update(webview: Webview, rid: ResourceId) -> Re
 
 #[cfg(test)]
 mod tests {
-    use super::{valid_asset, Engine, STANDARD};
+    use super::{format_check_error, valid_asset, Engine, Error, STANDARD};
 
     // Structural fixture only. Real signature verification is done by the plugin.
     fn encoded_signature(file: &str, version: &str) -> String {
@@ -311,5 +327,15 @@ mod tests {
             "0.12.1",
             &signature
         ));
+    }
+
+    #[test]
+    fn classify_invalid_update_metadata_without_exposing_parser_details() {
+        let error = Error::Serialization(serde_json::from_str::<serde_json::Value>("not-json")
+            .expect_err("fixture must be invalid JSON"));
+        assert_eq!(
+            format_check_error(&error),
+            "GitHub 更新清单格式无效，请稍后重试"
+        );
     }
 }
