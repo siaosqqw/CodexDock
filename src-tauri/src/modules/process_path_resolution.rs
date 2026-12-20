@@ -1853,7 +1853,7 @@ fn is_usable_codex_windows_gui_path(path: &Path) -> bool {
     is_chatgpt_store_gui_exe(path) && windows_executable_has_gui_subsystem(path)
 }
 
-/// 读取 `AppxManifest.xml` 中桌面主程序的 `Executable`，不假定 Application Id。
+/// 按启动时相同的规则选择 `AppxManifest.xml` 中的桌面主程序。
 #[cfg(target_os = "windows")]
 fn appx_manifest_gui_executable(install_location: &std::path::Path) -> Option<String> {
     let bytes = std::fs::read(install_location.join("AppxManifest.xml")).ok()?;
@@ -1862,43 +1862,8 @@ fn appx_manifest_gui_executable(install_location: &std::path::Path) -> Option<St
 
 #[cfg(target_os = "windows")]
 fn appx_manifest_gui_executable_from_text(text: &str) -> Option<String> {
-    use quick_xml::{events::Event, Reader};
-    let mut reader = Reader::from_str(text);
-    let mut matched = None;
-    loop {
-        match reader.read_event().ok()? {
-            Event::Start(element) | Event::Empty(element)
-                if element.local_name().as_ref() == b"Application" =>
-            {
-                let mut id = None;
-                let mut executable = None;
-                for attribute in element.attributes() {
-                    let attribute = attribute.ok()?;
-                    let value = attribute.decode_and_unescape_value(reader.decoder()).ok()?;
-                    match attribute.key.as_ref() {
-                        b"Id" => id = Some(value.into_owned()),
-                        b"Executable" => executable = Some(value.into_owned()),
-                        _ => {}
-                    }
-                }
-                if let (Some(id), Some(executable)) = (id, executable) {
-                    if !id.trim().is_empty()
-                        && is_chatgpt_store_gui_exe(Path::new(&executable))
-                        && !executable.contains(':')
-                        && !executable.starts_with(['/', '\\'])
-                        && !executable.split(['/', '\\']).any(|part| part == "..")
-                    {
-                        if matched.is_some() {
-                            return None;
-                        }
-                        matched = Some(executable);
-                    }
-                }
-            }
-            Event::Eof => return matched,
-            _ => {}
-        }
-    }
+    let entries = codex_manifest_gui_entries(text)?;
+    Some(select_codex_gui_entry(entries)?.executable)
 }
 
 /// 在给定 `InstallLocation` 下解析商店版桌面端主程序，只返回 `ChatGPT.exe`。

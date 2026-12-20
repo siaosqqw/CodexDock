@@ -22,11 +22,40 @@ fn windowsapps_install_location_from_launch_path(launch_path: &Path) -> Option<S
 }
 
 #[cfg(target_os = "windows")]
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone)]
 struct CodexRegisteredLaunch {
     family_name: String,
     app_id: String,
     executable: String,
+}
+
+#[cfg(target_os = "windows")]
+#[derive(Debug, serde::Deserialize)]
+struct CodexGuiEntry {
+    app_id: String,
+    executable: String,
+    has_parameters: bool,
+}
+
+/// The Store package can expose both App and Skydive (--open-skydive) through
+/// ChatGPT.exe. Only disambiguate aliases of the same executable in one family.
+#[cfg(target_os = "windows")]
+fn select_codex_gui_entry(mut entries: Vec<CodexGuiEntry>) -> Option<CodexGuiEntry> {
+    if entries.len() <= 1 {
+        return entries.pop();
+    }
+    let first = normalized_windows_path_text(Path::new(&entries[0].executable));
+    if entries
+        .iter()
+        .any(|entry| normalized_windows_path_text(Path::new(&entry.executable)) != first)
+    {
+        return None;
+    }
+    let mut primary = entries
+        .into_iter()
+        .filter(|entry| entry.app_id.eq_ignore_ascii_case("App"));
+    let app = primary.next()?;
+    (!app.has_parameters && primary.next().is_none()).then_some(app)
 }
 
 #[cfg(target_os = "windows")]
@@ -56,11 +85,17 @@ fn codex_package_hint_from_manifest(path: &Path, text: &str) -> Option<CodexRegi
 
 #[cfg(target_os = "windows")]
 fn codex_manifest_app_id(root: &Path, path: &Path, text: &str) -> Option<String> {
-    use quick_xml::{events::Event, Reader};
-    let root = root.to_string_lossy();
     let expected = normalized_windows_path_text(path);
+    let mut entries = codex_manifest_gui_entries(text)?;
+    entries.retain(|entry| normalized_windows_path_text(&root.join(&entry.executable)) == expected);
+    Some(select_codex_gui_entry(entries)?.app_id)
+}
+
+#[cfg(target_os = "windows")]
+fn codex_manifest_gui_entries(text: &str) -> Option<Vec<CodexGuiEntry>> {
+    use quick_xml::{events::Event, Reader};
     let mut reader = Reader::from_str(text);
-    let mut matched = None;
+    let mut entries = Vec::new();
     loop {
         match reader.read_event().ok()? {
             Event::Start(element) | Event::Empty(element)
@@ -68,12 +103,16 @@ fn codex_manifest_app_id(root: &Path, path: &Path, text: &str) -> Option<String>
             {
                 let mut id = None;
                 let mut executable = None;
+                let mut has_parameters = false;
                 for attribute in element.attributes() {
                     let attribute = attribute.ok()?;
                     let value = attribute.decode_and_unescape_value(reader.decoder()).ok()?;
                     match attribute.key.as_ref() {
                         b"Id" => id = Some(value.into_owned()),
                         b"Executable" => executable = Some(value.into_owned()),
+                        _ if attribute.key.local_name().as_ref() == b"Parameters" => {
+                            has_parameters |= !value.trim().is_empty();
+                        }
                         _ => {}
                     }
                 }
@@ -84,20 +123,16 @@ fn codex_manifest_app_id(root: &Path, path: &Path, text: &str) -> Option<String>
                     {
                         continue;
                     }
-                    let candidate =
-                        PathBuf::from(format!(r"{}\{}", root, relative.replace('/', "\\")));
-                    if normalized_windows_path_text(&candidate) == expected
-                        && is_chatgpt_store_gui_exe(&candidate)
-                        && !app_id.trim().is_empty()
-                    {
-                        if matched.is_some() {
-                            return None;
-                        }
-                        matched = Some(app_id);
+                    if is_chatgpt_store_gui_exe(Path::new(&relative)) && !app_id.trim().is_empty() {
+                        entries.push(CodexGuiEntry {
+                            app_id,
+                            executable: relative,
+                            has_parameters,
+                        });
                     }
                 }
             }
-            Event::Eof => return matched,
+            Event::Eof => return Some(entries),
             _ => {}
         }
     }
@@ -207,12 +242,13 @@ function Normalize-LaunchPath([string]$path) {{
 $target = Normalize-LaunchPath '{exe}'
 $storeFamily = '{store_family}'
 $packages = @({package_query} | Where-Object {{ $_.InstallLocation }} | Sort-Object Version -Descending)
-$matches = @()
+$payload = 'null'
 foreach ($pkg in $packages) {{
   $root = Normalize-LaunchPath $pkg.InstallLocation
   $exactRoot = $target.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)
   if (-not $exactRoot -and (-not $storeFamily -or $pkg.PackageFamilyName -ine $storeFamily)) {{ continue }}
   $manifest = Get-AppxPackageManifest -Package $pkg -ErrorAction Stop
+  $entries = @()
   foreach ($application in $manifest.Package.Applications.Application) {{
     $relative = [string]$application.Executable
     if (-not $relative -or [IO.Path]::IsPathRooted($relative)) {{ continue }}
@@ -221,13 +257,19 @@ foreach ($pkg in $packages) {{
     $isTarget = $candidate -ieq $target
     $isUpdatedGui = $storeFamily -and $pkg.PackageFamilyName -ieq $storeFamily -and [IO.Path]::GetFileName($candidate) -ieq 'ChatGPT.exe'
     if (($isTarget -or $isUpdatedGui) -and (Test-Path -LiteralPath $candidate -PathType Leaf) -and $application.Id) {{
-      $matches += [PSCustomObject]@{{ family_name = [string]$pkg.PackageFamilyName; app_id = [string]$application.Id; executable = $candidate }}
+      $entries += [PSCustomObject]@{{
+        app_id = [string]$application.Id
+        executable = $candidate
+        has_parameters = -not [string]::IsNullOrWhiteSpace([string]$application.Parameters)
+      }}
     }}
   }}
-  if ($matches.Count -gt 0) {{ break }}
+  if ($entries.Count -gt 0) {{
+    $package = @{{ family_name = [string]$pkg.PackageFamilyName; entries = $entries }}
+    $payload = ConvertTo-Json -InputObject $package -Depth 3 -Compress
+    break
+  }}
 }}
-if ($matches.Count -gt 1) {{ throw 'Ambiguous registered Codex GUI applications' }}
-if ($matches.Count -eq 1) {{ $payload = $matches[0] | ConvertTo-Json -Compress }} else {{ $payload = 'null' }}
 Write-Output ('{result_prefix}' + $payload)"#,
         exe = escape_powershell_single_quoted(&launch_path.to_string_lossy()),
         result_prefix = CODEX_REGISTRATION_RESULT_PREFIX,
@@ -296,19 +338,36 @@ fn parse_codex_registered_launch(output: &str) -> Result<Option<CodexRegisteredL
     if records.next().is_some() {
         return Err("Multiple Codex package registration results".to_string());
     }
-    let registered: Option<CodexRegisteredLaunch> =
-        serde_json::from_str(payload)
-            .map_err(|error| format!("Invalid package registration response: {error}"))?;
-    if let Some(package) = &registered {
-        if package.family_name.trim().is_empty()
-            || package.app_id.trim().is_empty()
-            || !is_chatgpt_store_gui_exe(Path::new(&package.executable))
-        {
-            return Err("Invalid registered Codex GUI application".to_string());
-        }
+    #[derive(serde::Deserialize)]
+    struct Registration {
+        family_name: String,
+        entries: Vec<CodexGuiEntry>,
     }
-    Ok(registered)
+    let registration: Option<Registration> = serde_json::from_str(payload)
+        .map_err(|error| format!("Invalid package registration response: {error}"))?;
+    let Some(package) = registration else {
+        return Ok(None);
+    };
+    if package.family_name.trim().is_empty()
+        || package.entries.is_empty()
+        || package.entries.iter().any(|entry| {
+            entry.app_id.trim().is_empty() || !is_chatgpt_store_gui_exe(Path::new(&entry.executable))
+        })
+    {
+        return Err("Invalid registered Codex GUI application".to_string());
+    }
+    let entry = select_codex_gui_entry(package.entries)
+        .ok_or("Ambiguous registered Codex GUI applications")?;
+    Ok(Some(CodexRegisteredLaunch {
+        family_name: package.family_name,
+        app_id: entry.app_id,
+        executable: entry.executable,
+    }))
 }
+
+#[cfg(all(test, target_os = "windows"))]
+#[path = "process_codex_windows_launch_tests.rs"]
+mod windows_codex_gui_tests;
 
 #[cfg(target_os = "windows")]
 #[derive(Debug, PartialEq)]
