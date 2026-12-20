@@ -37,6 +37,15 @@ export function versionImpact({ running, busy, activeTurns }: VersionActivity): 
 
 export const deskReleases = [
   {
+    version: '0.12.3',
+    title: '在线更新与 Windows Codex 启动修复',
+    changes: [
+      '在线更新检查会区分网络连接、超时和更新清单格式错误，并给出可操作的提示。',
+      '修复 Windows Microsoft Store 版 Codex 同时存在 App 和 Skydive 入口时无法启动的问题，优先选择唯一且没有额外参数的 App。',
+      '统一本地清单、系统注册查询和启动前复核的 Codex 入口选择规则，避免启动到错误的 GUI 入口。',
+    ],
+  },
+  {
     version: '0.12.2',
     title: '生图来源选择与额度提示',
     changes: [

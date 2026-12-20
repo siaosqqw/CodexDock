@@ -1,7 +1,7 @@
 {
   "name": "codex-desk",
   "private": true,
-  "version": "0.12.2",
+  "version": "0.12.3",
   "license": "CC-BY-NC-SA-4.0",
   "type": "module",
   "scripts": {

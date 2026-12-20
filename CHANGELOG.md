@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.12.3] - 2026-12-16
+
+### Installation, updates and Windows startup
+
+- Improved online update errors. Connection failures, timeouts and invalid update manifests now show actionable messages instead of exposing parser details.
+- Fixed startup with the Microsoft Store version of Codex when it exposes both `App` and `Skydive` entries. When multiple entries point to the same `ChatGPT.exe`, CodexDock selects the unique `App` entry without extra parameters.
+- Unified Codex entry selection for local manifests, registered package queries and pre-launch validation. Inconsistent paths, a missing or duplicate primary entry, or extra parameters fail safely instead of launching the wrong GUI entry.
+
 ## [0.12.2] - 2026-12-18
 
 ### Image generation and editing
