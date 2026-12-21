@@ -37,6 +37,14 @@ export function versionImpact({ running, busy, activeTurns }: VersionActivity): 
 
 export const deskReleases = [
   {
+    version: '0.12.8',
+    title: '满载池切号稳定性修复',
+    changes: [
+      '修复满载池实际切号路径在低栈环境下可能导致 Rust 工作线程栈溢出的问题。',
+      '保持满载后立即换号以及原有重试和账号授权范围不变。',
+    ],
+  },
+  {
     version: '0.12.7',
     title: '收敛为 Codex 专用工作区',
     changes: [

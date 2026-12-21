@@ -2166,20 +2166,27 @@ fn apply_grok_thinking(
 
 /// Retry only a self-contained input before any downstream output; opaque
 /// continuation state is account-owned and is never replayed on another owner.
-pub(super) async fn retry_other_account(
-    state: &AppState,
-    prepared: &mut Prepared,
-) -> Result<(), ServiceError> {
-    let execution = prepared.execution.renew_open();
-    execution
-        .clone()
-        .run(super::execution::prepare(
-            state,
-            retry_other_account_inner(state, prepared),
-        ))
-        .await?;
-    prepared.execution = execution;
-    Ok(())
+pub(super) fn retry_other_account<'a>(
+    state: &'a AppState,
+    prepared: &'a mut Prepared,
+) -> futures_util::future::BoxFuture<'a, Result<(), ServiceError>> {
+    Box::pin(async move {
+        // Route reconstruction can sit several layers below the HTTP retry
+        // state machine. Yield before entering it so a replacement route is
+        // polled from a fresh executor stack instead of extending the failed
+        // upstream attempt's nested poll chain.
+        tokio::task::yield_now().await;
+        let execution = prepared.execution.renew_open();
+        execution
+            .clone()
+            .run(super::execution::prepare(
+                state,
+                retry_other_account_inner(state, prepared),
+            ))
+            .await?;
+        prepared.execution = execution;
+        Ok(())
+    })
 }
 
 /// The local quota gate has not sent a request. Keep the current opening budget
@@ -2197,130 +2204,132 @@ pub(super) async fn retry_local_quota_account(
         .await
 }
 
-async fn retry_other_account_inner(
-    state: &AppState,
-    prepared: &mut Prepared,
-) -> Result<(), ServiceError> {
-    if prepared.execution.selected_account().is_some() {
-        return Err(choice_unavailable());
-    }
-    let trial_eligible = !prepared.compact
-        && (!prepared.transport_pinned
-            || prepared.image_route_request.as_ref().is_some_and(|image| {
-                image.preferred_account_id.is_none()
-                    && image.target_account_id.is_none()
-                    && !image.force_refresh
-            }))
-        && prepared.request.target_account_id.is_none()
-        && prepared.request.capability_fallback_from.is_none()
-        && prepared.source_body["generate"] != false
-        && prepared.source_body["background"] != true
-        && overload_replay_is_safe(prepared);
-    if let Some(plan) = prepared
-        .rebuild_plan
-        .clone()
-        .filter(|_| prepared.raw_chat.is_none() && prepared.image_route_request.is_none())
-    {
+fn retry_other_account_inner<'a>(
+    state: &'a AppState,
+    prepared: &'a mut Prepared,
+) -> futures_util::future::BoxFuture<'a, Result<(), ServiceError>> {
+    Box::pin(async move {
+        if prepared.execution.selected_account().is_some() {
+            return Err(choice_unavailable());
+        }
+        let trial_eligible = !prepared.compact
+            && (!prepared.transport_pinned
+                || prepared.image_route_request.as_ref().is_some_and(|image| {
+                    image.preferred_account_id.is_none()
+                        && image.target_account_id.is_none()
+                        && !image.force_refresh
+                }))
+            && prepared.request.target_account_id.is_none()
+            && prepared.request.capability_fallback_from.is_none()
+            && prepared.source_body["generate"] != false
+            && prepared.source_body["background"] != true
+            && overload_replay_is_safe(prepared);
+        if let Some(plan) = prepared
+            .rebuild_plan
+            .clone()
+            .filter(|_| prepared.raw_chat.is_none() && prepared.image_route_request.is_none())
+        {
+            let mut excluded = prepared.request.excluded_account_ids.clone();
+            if !excluded.contains(&prepared.route.account_id) {
+                excluded.push(prepared.route.account_id.clone());
+            }
+            prepared.route.permit = None;
+            let mut next = prepare_rebuilt(
+                state,
+                &prepared.caller,
+                &prepared.source_headers,
+                &prepared.source_body,
+                plan,
+                excluded,
+                prepared.request.capability_fallback_from.clone(),
+                prepared.request.auxiliary.as_deref() == Some("responses.websocket"),
+                false,
+                trial_eligible,
+            )
+            .await?;
+            inherit_capability_trace(prepared, &mut next);
+            *prepared = next;
+            return Ok(());
+        }
+        if prepared.request.preferred_account_id.is_some() {
+            return Err(ServiceError::new(
+                409,
+                "continuation_owner_unavailable",
+                "The continuation owner is unavailable; resend full input in a new conversation",
+            ));
+        }
+        prepared.route.permit = None;
         let mut excluded = prepared.request.excluded_account_ids.clone();
         if !excluded.contains(&prepared.route.account_id) {
             excluded.push(prepared.route.account_id.clone());
         }
-        prepared.route.permit = None;
-        let mut next = prepare_rebuilt(
-            state,
-            &prepared.caller,
-            &prepared.source_headers,
-            &prepared.source_body,
-            plan,
-            excluded,
-            prepared.request.capability_fallback_from.clone(),
-            prepared.request.auxiliary.as_deref() == Some("responses.websocket"),
-            false,
-            trial_eligible,
-        )
-        .await?;
-        inherit_capability_trace(prepared, &mut next);
-        *prepared = next;
-        return Ok(());
-    }
-    if prepared.request.preferred_account_id.is_some() {
-        return Err(ServiceError::new(
-            409,
-            "continuation_owner_unavailable",
-            "The continuation owner is unavailable; resend full input in a new conversation",
-        ));
-    }
-    prepared.route.permit = None;
-    let mut excluded = prepared.request.excluded_account_ids.clone();
-    if !excluded.contains(&prepared.route.account_id) {
-        excluded.push(prepared.route.account_id.clone());
-    }
-    let mut next = if let Some(mut image_request) = prepared.image_route_request.clone() {
-        image_request.preferred_account_id = None;
-        image_request.excluded_account_ids = excluded;
-        let selected = loop {
-            let selected = super::execution::with_overload_trial(
-                trial_eligible,
-                super::execution::within(
-                    state,
-                    state
-                        .host
-                        .image_route(&prepared.caller, image_request.clone()),
-                ),
-            )
-            .await?;
-            if image_request
-                .excluded_account_ids
-                .contains(&selected.route.account_id)
-            {
-                return Err(ServiceError::new(
-                    503,
-                    "image_source_unavailable",
-                    "No alternate image source is available",
-                ));
-            }
-            if selected.route.chatgpt == prepared.route.chatgpt {
-                break selected;
-            }
-            // The Responses retry cannot dispatch an independent Images API call.
-            image_request
-                .excluded_account_ids
-                .push(selected.route.account_id.clone());
-        };
-        let excluded = image_request.excluded_account_ids.clone();
-        let mut next = prepare_selected(
-            state,
-            &prepared.caller,
-            &prepared.source_headers,
-            prepared.source_body.clone(),
-            selected,
-            image_request,
-        )
-        .await?;
-        next.request.excluded_account_ids = excluded;
-        next
-    } else {
-        super::execution::with_overload_trial(
-            trial_eligible,
-            prepare_excluding(
+        let mut next = if let Some(mut image_request) = prepared.image_route_request.clone() {
+            image_request.preferred_account_id = None;
+            image_request.excluded_account_ids = excluded;
+            let selected = loop {
+                let selected = super::execution::with_overload_trial(
+                    trial_eligible,
+                    super::execution::within(
+                        state,
+                        state
+                            .host
+                            .image_route(&prepared.caller, image_request.clone()),
+                    ),
+                )
+                .await?;
+                if image_request
+                    .excluded_account_ids
+                    .contains(&selected.route.account_id)
+                {
+                    return Err(ServiceError::new(
+                        503,
+                        "image_source_unavailable",
+                        "No alternate image source is available",
+                    ));
+                }
+                if selected.route.chatgpt == prepared.route.chatgpt {
+                    break selected;
+                }
+                // The Responses retry cannot dispatch an independent Images API call.
+                image_request
+                    .excluded_account_ids
+                    .push(selected.route.account_id.clone());
+            };
+            let excluded = image_request.excluded_account_ids.clone();
+            let mut next = prepare_selected(
                 state,
                 &prepared.caller,
                 &prepared.source_headers,
                 prepared.source_body.clone(),
-                None,
-                Some(excluded),
-                prepared.request.capability_fallback_from.clone(),
-                prepared.compact,
-                prepared.request.auxiliary.as_deref() == Some("responses.websocket"),
-            ),
-        )
-        .await?
-        .into_request()
-    };
-    inherit_capability_trace(prepared, &mut next);
-    next.raw_chat = prepared.raw_chat.clone();
-    *prepared = next;
-    Ok(())
+                selected,
+                image_request,
+            )
+            .await?;
+            next.request.excluded_account_ids = excluded;
+            next
+        } else {
+            super::execution::with_overload_trial(
+                trial_eligible,
+                prepare_excluding(
+                    state,
+                    &prepared.caller,
+                    &prepared.source_headers,
+                    prepared.source_body.clone(),
+                    None,
+                    Some(excluded),
+                    prepared.request.capability_fallback_from.clone(),
+                    prepared.compact,
+                    prepared.request.auxiliary.as_deref() == Some("responses.websocket"),
+                ),
+            )
+            .await?
+            .into_request()
+        };
+        inherit_capability_trace(prepared, &mut next);
+        next.raw_chat = prepared.raw_chat.clone();
+        *prepared = next;
+        Ok(())
+    })
 }
 
 pub(super) async fn retry_cooldown_round(

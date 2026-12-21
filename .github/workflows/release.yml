@@ -96,6 +96,11 @@ jobs:
       - name: 安装 Linux 构建依赖
         run: bash scripts/release/codexdock-linux-deps.sh
       - name: Rust 账号、网关与升级测试
+        env:
+          # The native route-preparation future is intentionally large. Keep the
+          # test worker above the default 2 MiB stack without changing product
+          # runtime behavior or hiding assertion failures.
+          RUST_MIN_STACK: 4194304
         run: |
           set -eo pipefail
           suites=(desk_member_rule_tests native_owner_quota_tests desk_update::tests codex_thread_sync::tests codex_session_rollout_reader::tests)

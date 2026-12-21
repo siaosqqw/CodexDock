@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.12.8] - 2026-12-21
+
+### Release stability
+
+- Fixed the overload-pool fallback path so a real account switch does not overflow the Rust worker stack in low-stack environments.
+- Kept immediate account replacement and the existing retry and authorization rules unchanged.
+
 ## [0.12.7] - 2026-12-21
 
 ### Codex-only workspace
