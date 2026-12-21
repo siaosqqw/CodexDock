@@ -81,13 +81,16 @@ fn installation_target() -> Result<String, ManualUpdateReason> {
         use tauri::utils::{config::BundleType, platform::bundle_type};
         let exe = std::env::current_exe()
             .map_err(|_| manual_update("无法定位当前应用"))?;
-        if exe.with_file_name("CodexDock.portable").is_file()
-            || !matches!(bundle_type(), Some(BundleType::Msi | BundleType::Nsis))
-        {
+        if exe.with_file_name("CodexDock.portable").is_file() {
             return Err(ManualUpdateReason {
                 reason: "当前是 Windows 便携版，请下载新版 ZIP 并替换原目录",
                 kind: "portable",
             });
+        }
+        if !matches!(bundle_type(), Some(BundleType::Msi | BundleType::Nsis)) {
+            return Err(manual_update(
+                "当前程序不是可自动更新的安装版，请从发布页下载对应安装包",
+            ));
         }
     }
     #[cfg(target_os = "linux")]

@@ -102,7 +102,7 @@ export function DeskOnlineUpdate({ networkEnabled }: { networkEnabled?: boolean 
       {!progress && <>
         <button type="button" className="ds-btn"
           onClick={() => void openUrl('https://github.com/siaosqqw/CodexDock/releases/latest').catch(cause => setError(String(cause)))}>
-          GitHub 发布页<ArrowUpRight />
+          {check.status === 'manual' && check.kind === 'portable' ? '下载新版 ZIP' : 'GitHub 发布页'}<ArrowUpRight />
         </button>
         {check.status === 'available' && <button type="button" className="ds-btn ds-accent" onClick={() => void start(check.rid)}>
           <Download />下载更新并重启
