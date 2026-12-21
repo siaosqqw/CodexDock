@@ -37,6 +37,15 @@ export function versionImpact({ running, busy, activeTurns }: VersionActivity): 
 
 export const deskReleases = [
   {
+    version: '0.12.6',
+    title: '账号管理与 API 服务界面优化',
+    changes: [
+      '账号筛选、批量操作和视图切换整理到统一的响应式控制区，减少工具栏层级混乱。',
+      'API 服务健康卡片增加状态色、键盘焦点反馈和配置导航上下文，当前配置项更容易识别。',
+      '新 API 账号的服务入口统一显示为 API 用量，不改变账号池或路由行为。',
+    ],
+  },
+  {
     version: '0.12.5',
     title: '更新保护、满载日志与界面精简',
     changes: [

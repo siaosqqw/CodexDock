@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.12.6] - 2026-12-21
+
+### Account management and API Service UI
+
+- Grouped account search, plan and tag filters, sorting, refresh, add, selection, bulk actions, grouping and view controls into a clearer responsive control area.
+- Added status colors and keyboard focus states to the API Service health cards, plus a visible configuration context and current configuration tab.
+- Renamed the new API account usage entry to API Usage in the Chinese-facing labels while keeping account-pool and routing behavior unchanged.
+
 ## [0.12.5] - 2026-12-20
 
 ### Update protection, overload logs and UI cleanup
