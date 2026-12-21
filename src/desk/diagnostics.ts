@@ -37,6 +37,15 @@ export function versionImpact({ running, busy, activeTurns }: VersionActivity): 
 
 export const deskReleases = [
   {
+    version: '0.12.5',
+    title: '更新保护、满载日志与界面精简',
+    changes: [
+      '拦截过期更新包并避免重复消费已验证的安装资源。Windows 便携版会明确提示下载 ZIP 后替换，未安装程序不会误报为便携版。',
+      '满载切号日志增加目标账号、切换原因、HTTP 状态码和切换耗时，同时不记录凭据、Key 或请求正文。',
+      '收敛 Cockpit API 账号的重复服务面板入口，账号池继续由账号管理统一维护。',
+    ],
+  },
+  {
     version: '0.12.3',
     title: '在线更新与 Windows Codex 启动修复',
     changes: [
