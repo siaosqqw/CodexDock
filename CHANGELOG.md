@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.12.5] - 2026-12-20
+
+### Update protection, overload logs and UI cleanup
+
+- Hardened online update installation by rejecting stale packages and preventing repeated consumption of verified installer resources. Windows portable builds now explain that the ZIP must be replaced manually, while uninstalled executables are no longer mislabeled as portable.
+- Added the destination account, switch reason, HTTP status and switch duration to overload switch logs while keeping credentials, API keys and request bodies out of the record.
+- Removed the duplicate service-panel entry for Cockpit API accounts. Account-pool maintenance remains in Account Management, while API Service keeps the status summary and navigation.
+
 ## [0.12.3] - 2026-12-16
 
 ### Installation, updates and Windows startup
