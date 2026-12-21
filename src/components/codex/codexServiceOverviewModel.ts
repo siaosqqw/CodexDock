@@ -7,9 +7,9 @@ type Channel = OverloadMember['channels'][number];
 
 function quotaReset(channel: Channel, now: number) {
   const { quotas, quotaResets } = channel;
-  const times = [...quotaResets];
+  const times = channel.entry ? quotaResets.filter(time => !time || time > now) : [...quotaResets];
   times.push(...quotas.filter(item => item.modelId === '*').map(item => item.nextRetryAt));
-  if (!times.length) return null;
+  if (!times.length) return channel.entry && channel.quotaBlocked ? 'unknown' : null;
   let latest = 0;
   for (const time of times) {
     if (!time || time <= now) return 'unknown';
@@ -40,8 +40,12 @@ export function poolMaintenance(rows: OverloadMember[], now: number) {
     let active = false;
     for (const channel of members.flatMap(member => member.channels)) {
       if (channel.auth) issues.push(channel);
-      if (channel.paused || channel.auth) continue;
+      if (channel.paused || channel.auth || (row.entry && channel.endpoint.service_source_issue === 'unavailable')) continue;
       active = true;
+      if (row.entry && !channel.quotaBlocked) {
+        available = true;
+        continue;
+      }
       const reset = quotaReset(channel, now);
       if (reset === 'unknown') uncertain = true;
       if (typeof reset === 'number') firstReset = Math.min(firstReset, reset);
@@ -49,16 +53,19 @@ export function poolMaintenance(rows: OverloadMember[], now: number) {
         if (channel.quotas.length) limitedModel = true;
         else available = true;
       }
-      if (row.entry || poolAuthorizationHint(channel.endpoint, channel.bound)) continue;
+      if ((row.entry && !channel.trialBlocked) || poolAuthorizationHint(channel.endpoint, channel.bound)) continue;
       checkIds.push(channel.endpoint.id);
       if (typeof reset === 'number' && reset <= now + hour) refreshIds.push(channel.endpoint.id);
     }
-    // An overload deadline only admits a real trial. It never restores service by itself.
+    // Count each identity once, at the later of cooldown and its earliest usable quota reset.
     if (row.entry) {
-      if (active && members.some(member => member.status === 'cooling')) {
-        for (const window of windows) if (row.entry.retryAt <= now + window.hours * hour) window.trial++;
+      if (!active || row.entry.testing) continue;
+      if (available || row.entry.retryAt >= firstReset) {
+        if (row.entry.retryAt > now) {
+          for (const window of windows) if (row.entry.retryAt <= now + window.hours * hour) window.trial++;
+        }
+        continue;
       }
-      continue;
     }
     if (!active || available) continue;
     if (limitedModel) modelOnly++;

@@ -830,7 +830,17 @@ impl native_contract::Host for NativeHostBridge {
         request: &'a native_contract::RouteRequest,
     ) -> futures_util::future::BoxFuture<'a, bool> {
         Box::pin(async move {
-            native_quota_backup_available(self, caller, request).await.unwrap_or(false)
+            native_backup_available(self, caller, request, NativeBackupCheck::QuotaResend).await.unwrap_or(false)
+        })
+    }
+
+    fn pending_trial_available<'a>(
+        &'a self,
+        caller: &'a native_contract::Caller,
+        request: &'a native_contract::RouteRequest,
+    ) -> futures_util::future::BoxFuture<'a, bool> {
+        Box::pin(async move {
+            native_backup_available(self, caller, request, NativeBackupCheck::WebSocketPrewarm).await.unwrap_or(false)
         })
     }
 

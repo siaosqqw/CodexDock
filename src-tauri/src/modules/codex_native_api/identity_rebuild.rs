@@ -714,7 +714,10 @@ pub(in crate::modules::codex_native_api) fn merge_checkpoint(
     if !overlapping.is_empty() {
         let notifications =
             super::super::responses_custom_results::exec_notification_indices(&complete);
-        if !overlapping.iter().all(|index| notifications.contains(index)) {
+        if !overlapping
+            .iter()
+            .all(|index| notifications.contains(index))
+        {
             return None;
         }
     }
@@ -793,7 +796,9 @@ pub(super) fn complete_input_available(
     else {
         return Ok(false);
     };
-    Ok(super::super::responses_custom_results::replayable(&transcript))
+    Ok(super::super::responses_custom_results::replayable(
+        &transcript,
+    ))
 }
 
 impl IdentityStore {
@@ -837,7 +842,9 @@ impl IdentityStore {
                 {"type":"message","role":"user","content":[{"type":"input_text","text":text}]}
             ]),
             None | Some(Value::Null)
-                if body.get("previous_response_id").and_then(Value::as_str)
+                if body
+                    .get("previous_response_id")
+                    .and_then(Value::as_str)
                     .is_some_and(|previous| !previous.trim().is_empty()) =>
             {
                 // The checkpoint provides all input for a continuation with no delta.
@@ -1374,7 +1381,9 @@ impl IdentityStore {
             }
         }
         let saved = match checkpoint {
-            Some(checkpoint) if checkpoint.publish(&transaction, binding, generation, thread, id)? => {
+            Some(checkpoint)
+                if checkpoint.publish(&transaction, binding, generation, thread, id)? =>
+            {
                 evict_hot_cache(&transaction)?
             }
             _ => false,
@@ -1431,7 +1440,9 @@ fn evict_hot_cache(transaction: &Transaction<'_>) -> Result<bool, ServiceError> 
              ) RETURNING rowid",
         )
         .map_err(storage)?;
-    let mut rows = eviction.query(params![count, bytes, MAX_CHECKPOINTS, MAX_CACHE_BYTES]).map_err(storage)?;
+    let mut rows = eviction
+        .query(params![count, bytes, MAX_CHECKPOINTS, MAX_CACHE_BYTES])
+        .map_err(storage)?;
     let mut retained = true;
     while let Some(row) = rows.next().map_err(storage)? {
         retained &= row.get::<_, i64>(0).map_err(storage)? != inserted;
@@ -1442,6 +1453,16 @@ fn evict_hot_cache(transaction: &Transaction<'_>) -> Result<bool, ServiceError> 
 impl RequestIdentity {
     pub(crate) fn requires_forwarding_account_pin(&self) -> bool {
         self.forwarding && !self.opaque.is_empty()
+    }
+
+    /// A prior dispatch can leave a thread affinity even if it never produced
+    /// a response. It does not own a standalone input with no upstream state.
+    pub(crate) fn has_only_thread_affinity(&self) -> bool {
+        self.state_account_id.is_some()
+            && self.thread_id.is_some()
+            && self.parent_thread_id.is_none()
+            && self.generation.is_none()
+            && self.opaque.is_empty()
     }
 
     /// Every upstream reference in the request is detached from owner binding:

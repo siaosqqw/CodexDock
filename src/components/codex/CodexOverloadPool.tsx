@@ -39,7 +39,8 @@ export function PoolCapacity({ capacity, running }: { capacity: ReturnType<typeo
     <span title="按默认池的授权、暂停、满载与额度状态去重。指定 Key、模型和并发限制请用调度预演核对。">
       默认池 · {capacity.total} 个独立账号{capacity.cards !== capacity.total && '（' + capacity.cards + ' 个接入端）'}
     </span>
-    {low && <strong role="status">{capacity.ready ? '仅 ' + capacity.ready + ' 个可用，低于 ' + threshold + ' 个' : '暂无可用账号'}</strong>}
+    {low && <strong role="status">{capacity.ready ? '仅 ' + capacity.ready + ' 个可用，低于 ' + threshold + ' 个'
+      : capacity.pending ? '暂无可用账号，符合条件的请求将依次试用待验证账号' : '暂无可用账号'}</strong>}
     {draft == null ? <button type="button" onClick={() => setDraft(String(threshold))}>
       {threshold ? '可用少于 ' + threshold + ' 个时提醒' : '可用数量提醒已关'}
     </button> : <form onSubmit={event => {
@@ -80,7 +81,7 @@ export function OverloadSettings({ pool, busy, onSave }: { pool: CodexOverloadPo
       disabled={busy} onChange={event => setMinutes(event.target.value)} />分钟</label>
     <button type="submit" className="btn btn-secondary btn-sm" disabled={busy || !valid || !changed}>保存设置</button>
     {!valid && <span role="alert">请输入 1–1440 的整数</span>}
-    <p>移入后所有 Key 暂停使用该账号。冷却后优先用一条真实请求验证，成功后恢复。上游要求等待更久时按上游时间执行。</p>
+    <p>冷却期间所有 Key 暂停使用该账号。到期后优先用文字请求验证，成功才恢复。生图和改图优先用健康账号。验证时如遇网络超时，按设置重新冷却，最长 2 分钟。上游要求等待更久时按上游时间执行。</p>
   </form>;
 }
 

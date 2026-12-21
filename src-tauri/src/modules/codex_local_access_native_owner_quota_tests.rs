@@ -907,6 +907,24 @@ impl OwnerQuotaHttpHost {
 }
 
 impl native_contract::Host for OwnerQuotaHttpHost {
+    fn pending_trial_available<'a>(
+        &'a self,
+        caller: &'a native_contract::Caller,
+        request: &'a native_contract::RouteRequest,
+    ) -> futures_util::future::BoxFuture<'a, bool> {
+        Box::pin(async move {
+            native_contract::Host::pending_trial_available(&*self.bridge.lock().await, caller, request).await
+        })
+    }
+
+    fn responses_websocket_passthrough<'a>(
+        &'a self,
+        _caller: &'a native_contract::Caller,
+        _route: &'a native_contract::Route,
+    ) -> futures_util::future::BoxFuture<'a, Result<bool, native_contract::ServiceError>> {
+        Box::pin(async { Ok(false) })
+    }
+
     fn authorize<'a>(
         &'a self,
         bearer: &'a str,
@@ -941,6 +959,22 @@ impl native_contract::Host for OwnerQuotaHttpHost {
         Box::pin(self.select(caller, request, true))
     }
 
+    fn image_route<'a>(
+        &'a self,
+        caller: &'a native_contract::Caller,
+        request: native_contract::ImageRouteRequest,
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<native_contract::ImageRoute, native_contract::ServiceError>,
+    > {
+        Box::pin(async move {
+            let mut image = native_image_route(&*self.bridge.lock().await, caller, request).await?;
+            image.route.base_url = format!("{}/{}", self.upstream, image.route.account_id);
+            image.route.client = reqwest::Client::builder().no_proxy().build().unwrap();
+            Ok(image)
+        })
+    }
+
     fn models<'a>(
         &'a self,
         caller: &'a native_contract::Caller,
@@ -964,6 +998,7 @@ impl native_contract::Host for OwnerQuotaHttpHost {
                 account_switch_rebuild: self.rebuild_enabled.load(Ordering::Acquire),
                 total_timeout: Duration::from_secs(8),
                 open_timeout: Duration::from_secs(3),
+                image_open_timeout: Duration::from_secs(1),
                 idle_timeout: Duration::from_secs(3),
                 retry_max_delay: Duration::ZERO,
                 credential_retries: 2,
@@ -1034,11 +1069,22 @@ async fn start_owner_quota_http(root: &Path, bridge: NativeHostBridge) -> OwnerQ
             async move {
                 let compaction = uri.path().ends_with("/compact");
                 let unsupported = account == "pool-b" && body["reasoning"]["effort"] == "disabled";
+                let overloaded = account == "pool-a" && body["instructions"] == "reject first trial";
                 let count = {
                     let mut calls = calls.lock().unwrap();
                     calls.push((account, body, compaction));
                     calls.len()
                 };
+                if uri.path().ends_with("/images/edits") {
+                    // The POST reached the provider, but no response headers arrived.
+                    return std::future::pending().await;
+                }
+                if overloaded {
+                    return axum::response::IntoResponse::into_response((
+                        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                        Json(json!({"error": {"code": "queue_full", "message": "Queue full"}})),
+                    ));
+                }
                 if unsupported {
                     return axum::response::IntoResponse::into_response((
                         axum::http::StatusCode::BAD_REQUEST,
@@ -1085,6 +1131,7 @@ async fn start_owner_quota_http(root: &Path, bridge: NativeHostBridge) -> OwnerQ
         }
     });
     let app = Router::new()
+        .route("/{account}/images/edits", upstream_response.clone())
         .route("/{account}/responses", upstream_response.clone())
         .route("/{account}/responses/compact", upstream_response);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1136,10 +1183,78 @@ fn owner_quota_http_request(
         .header("thread-id", "owner-quota-http-thread")
 }
 
-async fn owner_quota_http_roundtrip(known_reset: bool, rebuild_enabled: bool, compact: bool) {
+fn pending_fixture() -> (tempfile::TempDir, NativeHostBridge, native_contract::RouteRequest) {
+    let (root, mut bridge, request) = super::native_overload_route_tests::overload_fixture();
+    // Use the fixture's primary bearer. No custom routing or credential overrides.
+    bridge.collection_override.as_mut().unwrap().api_keys.clear();
+    let pool = bridge.desk_pool.as_ref().unwrap();
+    let ids = ["pool-a".into(), "pool-b".into()];
+    pool.move_members(&ids).unwrap();
+    pool.try_early(&ids).unwrap();
+    pool.state().data.entries.get_mut("pool-a").unwrap().retry_at -= 1_000;
+    (root, bridge, request)
+}
+
+#[path = "codex_local_access_native_pending_ws_tests.rs"]
+mod pending_ws_tests;
+
+#[tokio::test]
+async fn pending_http_same_thread_can_retry_after_its_previous_account_is_quarantined() {
+    let (root, bridge, request) = pending_fixture();
+    let pool = bridge.desk_pool.clone().unwrap();
+    let mut gateway = start_owner_quota_http(root.path(), bridge).await;
+    for (input, expected) in [("first", "pool-a"), ("next", "pool-b"), ("again", "pool-b")] {
+        let response = owner_quota_http_request(&gateway.client, &gateway.service, "")
+            .json(&json!({"model": request.model, "input": input, "stream": false}))
+            .send().await.unwrap();
+        let status = response.status();
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(status, 200, "{input}: {body}");
+        assert_eq!(gateway.calls.lock().unwrap().last().unwrap().0, expected);
+        assert_eq!(pool.status(expected), DeskOverloadStatus::Normal);
+        if input == "first" {
+            pool.move_members(&["pool-a".into()]).unwrap();
+        } else if input == "next" {
+            pool.move_members(&["pool-b".into()]).unwrap();
+            pool.try_early(&["pool-b".into()]).unwrap();
+        }
+    }
+    gateway.service.shutdown(Duration::from_secs(3)).await.unwrap();
+    assert_eq!(gateway.calls.lock().unwrap().len(), 3);
+    assert!(matches!(pool.status("pool-a"), DeskOverloadStatus::Cooling { .. }));
+}
+
+#[tokio::test]
+async fn pending_http_retries_another_due_member_when_no_healthy_member_remains() {
+    let (root, bridge, request) = pending_fixture();
+    let pool = bridge.desk_pool.clone().unwrap();
+    let mut gateway = start_owner_quota_http(root.path(), bridge).await;
+    let response = owner_quota_http_request(&gateway.client, &gateway.service, "")
+        .json(&json!({
+            "model": request.model, "input": "synthetic", "stream": false,
+            "instructions": "reject first trial"
+        }))
+        .send().await.unwrap();
+    let status = response.status();
+    let body: Value = response.json().await.unwrap();
+    gateway.service.shutdown(Duration::from_secs(3)).await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["output"][0]["content"][0]["text"], "resumed on backup");
+    let calls = gateway.calls.lock().unwrap();
+    assert_eq!(calls.iter().map(|call| call.0.as_str()).collect::<Vec<_>>(), ["pool-a", "pool-b"]);
+    assert_eq!(calls[0].1["input"], calls[1].1["input"]);
+    assert!(matches!(pool.status("pool-a"), DeskOverloadStatus::Cooling { .. }));
+    assert_eq!(pool.status("pool-b"), DeskOverloadStatus::Normal);
+}
+
+async fn owner_quota_http_roundtrip(known_reset: bool, rebuild_enabled: bool, compact: bool, pending: bool) {
     // A past reset permits the initial response while the quota remains 0%.
     // Install the future/unknown window exactly once before the continuation.
     let (root, mut bridge, request) = fixture(Some(chrono::Utc::now().timestamp() - 1));
+    let pool = DeskOverloadPool::default();
+    if pending {
+        bridge.desk_pool = Some(pool.clone());
+    }
     let model = request.model.clone();
     bridge
         .collection_override
@@ -1176,6 +1291,21 @@ async fn owner_quota_http_roundtrip(known_reset: bool, rebuild_enabled: bool, co
     assert_eq!(first_status, 200, "{first}");
     assert_eq!(first["output"], first_output);
     assert_eq!(calls.lock().unwrap()[0].0, "pool-a");
+    if pending {
+        // The oldest trial cannot consume a Responses checkpoint. It must
+        // remain untouched even when no healthy alternative is left.
+        let mut bridge = host.bridge.lock().await;
+        let mut chat = bridge.account_overrides["pool-b"].clone();
+        chat.id = "pool-chat".into();
+        chat.openai_api_key = Some("fixture-unused-chat".into());
+        chat.api_wire_api = Some("chat_completions".into());
+        bridge.collection_override.as_mut().unwrap().account_ids.push(chat.id.clone());
+        bridge.account_overrides.insert(chat.id.clone(), chat);
+        let ids = ["pool-b".into(), "pool-chat".into()];
+        pool.move_members(&ids).unwrap();
+        pool.try_early(&ids).unwrap();
+        pool.state().data.entries.get_mut("pool-chat").unwrap().retry_at -= 1_000;
+    }
     // Existing accepted scope retains its owner when migrations are disabled.
     // This is a supported host capability transition, not a fabricated pin.
     host.rebuild_enabled
@@ -1225,6 +1355,10 @@ async fn owner_quota_http_roundtrip(known_reset: bool, rebuild_enabled: bool, co
     let selections = host.selections.lock().unwrap();
     if rebuild_enabled {
         assert_eq!(status, 200, "{body}");
+        if pending {
+            assert_eq!(pool.status("pool-b"), DeskOverloadStatus::Normal);
+            assert!(matches!(pool.status("pool-chat"), DeskOverloadStatus::Ready { .. }));
+        }
         if compact {
             assert_eq!(body["object"], "response.compaction");
             assert_eq!(body["output"][0]["type"], "compaction");
@@ -1386,20 +1520,25 @@ async fn api_oauth_pool_unsent_portable_request_reselects_only_an_eligible_backu
 #[tokio::test]
 async fn owner_quota_http_terminal_response_preserves_known_and_unknown_reset() {
     for known in [true, false] {
-        owner_quota_http_roundtrip(known, false, false).await;
+        owner_quota_http_roundtrip(known, false, false, false).await;
     }
 }
 
 #[tokio::test]
 async fn owner_quota_http_verified_mapping_rebuild_reaches_ready_backup() {
     for known in [true, false] {
-        owner_quota_http_roundtrip(known, true, false).await;
+        owner_quota_http_roundtrip(known, true, false, false).await;
     }
 }
 
 #[tokio::test]
 async fn owner_quota_http_compact_retains_verified_binding_recovery() {
-    owner_quota_http_roundtrip(false, true, true).await;
+    owner_quota_http_roundtrip(false, true, true, false).await;
+}
+
+#[tokio::test]
+async fn pending_http_verified_history_uses_due_backup_when_owner_quota_is_exhausted() {
+    owner_quota_http_roundtrip(true, true, false, true).await;
 }
 
 #[path = "codex_local_access_session_affinity_tests.rs"]
@@ -1738,6 +1877,50 @@ async fn desk_image_quota_snapshot_switches_only_within_the_granted_scope() {
     image.model = Some("gpt-image-2.6-sunburst".into());
     let error = native_image_route(&host, &caller(), image).await.err().unwrap();
     assert_eq!((error.status, error.code), (404, "image_source_unavailable"));
+}
+
+#[tokio::test]
+async fn desk_image_trial_header_timeout_shortens_cooldown_without_replaying_the_edit() {
+    let Some(root) = isolated_owner_test_dir(concat!(
+        module_path!(), "::desk_image_trial_header_timeout_shortens_cooldown_without_replaying_the_edit"
+    )) else { return };
+    let (_profile, mut bridge, _) = fixture(None);
+    set_owner_usable(&mut bridge);
+    bridge.account_overrides.get_mut("pool-a").unwrap().tokens.refresh_token = Some("fixture-refresh".into());
+    let collection = bridge.collection_override.as_mut().unwrap();
+    collection.image_generation_mode = CodexLocalAccessImageGenerationMode::Enabled;
+    collection.image_generation_model = "gpt-image-2.6-flare".into();
+    collection.image_generation_account_ids = vec!["pool-a".into()];
+    let pool = DeskOverloadPool::default();
+    pool.sync_members(collection);
+    pool.configure(true, 60).unwrap();
+    pool.move_members(&collection.image_generation_account_ids).unwrap();
+    pool.try_early(&collection.image_generation_account_ids).unwrap();
+    bridge.desk_pool = Some(pool.clone());
+
+    let mut gateway = start_owner_quota_http(&root, bridge).await;
+    let response = gateway.client.post(format!("http://{}/v1/images/edits", gateway.service.addr))
+        .bearer_auth("fixture-primary-key")
+        .json(&json!({
+            "prompt": "synthetic", "model": "gpt-image-2", "image": "data:image/png;base64,aW1hZ2U="
+        }))
+        .send().await.unwrap();
+    let status = response.status();
+    let error = response.json::<Value>().await.unwrap();
+    assert_eq!(status, 504, "{error}");
+    assert_eq!(error["error"]["code"], "upstream_connect_timeout", "{error}");
+    gateway.service.shutdown(Duration::from_secs(2)).await.unwrap();
+    let calls = gateway.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "pool-a");
+    assert_eq!(calls[0].1["model"], "gpt-image-2.6-flare");
+    let snapshot = pool.snapshot();
+    assert_eq!(snapshot.entries.len(), 1);
+    let entry = &snapshot.entries[0];
+    assert_eq!(entry.reason, CodexOverloadReason::TrialFailed);
+    assert!(entry.trial_timed_out);
+    assert_eq!(entry.retry_at - entry.entered_at, 120_000);
+    assert_eq!(entry.retry_after_until, None);
 }
 
 #[tokio::test]

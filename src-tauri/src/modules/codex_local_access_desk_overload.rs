@@ -12,6 +12,7 @@ enum DeskOverloadStatus {
 
 const DESK_POOL_HISTORY_WINDOW_MS: i64 = 7 * 86_400_000;
 const DESK_POOL_HISTORY_LIMIT: usize = 1_000;
+const DESK_TRIAL_TIMEOUT_MAX_MINUTES: u16 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -132,6 +133,7 @@ impl DeskOverloadState {
         model: Option<String>,
         now: i64,
         delay: Option<Duration>,
+        trial_timed_out: bool,
     ) -> i64 {
         let retry_after_until = delay.map(|d| Self::deadline(now, d)).max(
             self.data
@@ -140,8 +142,14 @@ impl DeskOverloadState {
                 .and_then(|e| e.retry_after_until)
                 .filter(|t| *t > now),
         );
-        let retry_at = (now + i64::from(self.data.cooldown_minutes) * 60_000)
-            .max(retry_after_until.unwrap_or(now));
+        // A transport timeout did not confirm overload. Only shorten the local
+        // cooldown, keeping any server deadline binding even for early trials.
+        let minutes = if trial_timed_out {
+            self.data.cooldown_minutes.min(DESK_TRIAL_TIMEOUT_MAX_MINUTES)
+        } else {
+            self.data.cooldown_minutes
+        };
+        let retry_at = (now + i64::from(minutes) * 60_000).max(retry_after_until.unwrap_or(now));
         // Sibling dispatches from this generation may only extend a server deadline.
         // Manual moves and new trials fence out all older results.
         if reason == CodexOverloadReason::Manual {
@@ -163,6 +171,7 @@ impl DeskOverloadState {
                 entered_at: now,
                 retry_at,
                 retry_after_until,
+                trial_timed_out,
                 testing: false,
             },
         );
@@ -379,7 +388,7 @@ impl DeskOverloadPool {
         for source in sources {
             match action {
                 DeskOverloadAction::Move => {
-                    state.isolate(&source, CodexOverloadReason::Manual, None, now, None);
+                    state.isolate(&source, CodexOverloadReason::Manual, None, now, None, false);
                 }
                 DeskOverloadAction::TryEarly => {
                     state.advance(&source);
@@ -484,6 +493,7 @@ impl DeskOverloadTrial {
                 self.model.get().cloned(),
                 now_ms(),
                 None,
+                false,
             );
         }
         drop(state);
@@ -497,8 +507,9 @@ impl native_contract::OverloadGuard for DeskOverloadTrial {
     }
 
     fn reject(&self, reason: &'static str, retry_after: Option<Duration>) -> Option<Duration> {
+        let trial_timed_out = reason == "trialTimeout";
         let reason = match reason {
-            "trialFailed" if self.trial => CodexOverloadReason::TrialFailed,
+            "trialTimeout" | "trialFailed" if self.trial => CodexOverloadReason::TrialFailed,
             "rateLimit" => CodexOverloadReason::RateLimit,
             "modelCapacity" => CodexOverloadReason::ModelCapacity,
             "overload" => CodexOverloadReason::Overload,
@@ -538,6 +549,7 @@ impl native_contract::OverloadGuard for DeskOverloadTrial {
             self.model.get().cloned(),
             now,
             retry_after,
+            trial_timed_out,
         );
         drop(state);
         self.pool.publish_routing_change();

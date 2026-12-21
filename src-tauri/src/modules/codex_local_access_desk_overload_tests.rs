@@ -231,6 +231,47 @@ fn failed_trial_obeys_the_longer_upstream_wait_even_with_automatic_moves_off() {
 }
 
 #[test]
+fn trial_timeouts_shorten_only_local_wait_and_survive_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pool.json");
+    let pool = DeskOverloadPool::load(path.clone()).unwrap();
+    pool.configure(true, 60).unwrap();
+    assert!(permit(&pool, "a").reject("trialTimeout", None).is_none());
+    pool.move_members(&["a".into()]).unwrap();
+    pool.try_early(&["a".into()]).unwrap();
+    let trial = permit(&pool, "a");
+    assert_eq!(trial.reject("trialTimeout", None), Some(Duration::from_secs(120)));
+    trial.finish(504, false);
+    let loaded = DeskOverloadPool::load(path).unwrap();
+    let entry = loaded.snapshot().entries.remove(0);
+    assert_eq!(entry.reason, CodexOverloadReason::TrialFailed);
+    assert!(entry.trial_timed_out);
+    assert_eq!(entry.retry_at - entry.entered_at, 120_000);
+    assert_eq!(entry.retry_after_until, None);
+    assert!(matches!(loaded.state().status("a", entry.retry_at), DeskOverloadStatus::Ready { .. }));
+    loaded.try_early(&["a".into()]).unwrap();
+    let next = permit(&loaded, "a");
+    assert_eq!(next.reject("overload", None), Some(Duration::from_secs(3600)));
+    assert!(!loaded.snapshot().entries[0].trial_timed_out);
+    loaded.configure(true, 1).unwrap();
+    loaded.try_early(&["a".into()]).unwrap();
+    assert_eq!(permit(&loaded, "a").reject("trialTimeout", None), Some(Duration::from_secs(60)));
+    loaded.try_early(&["a".into()]).unwrap();
+    let forced = Some(Duration::from_secs(900));
+    assert_eq!(permit(&loaded, "a").reject("trialTimeout", forced), forced);
+    assert!(loaded.try_early(&["a".into()]).is_err());
+}
+
+#[test]
+fn prior_trial_failures_keep_their_saved_deadlines() {
+    let old: CodexOverloadEntry = serde_json::from_value(json!({
+        "accountId": "a", "reason": "trialFailed", "enteredAt": 1, "retryAt": 3_600_001
+    })).unwrap();
+    assert!(!old.trial_timed_out);
+    assert_eq!(old.retry_at - old.entered_at, 3_600_000);
+}
+
+#[test]
 fn desk_speed_dispatch_is_opt_in_on_existing_pools() {
     let data: DeskOverloadData = serde_json::from_value(json!({
         "autoEnabled": false, "cooldownMinutes": 30, "entries": {}

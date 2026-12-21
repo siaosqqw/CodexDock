@@ -16,7 +16,9 @@ mod official_fallback;
 pub(super) use official_fallback::retry as retry_official_local;
 #[path = "mapping_continuation.rs"]
 mod continuation;
-pub(super) use continuation::{recover as recover_previous, recover_socket as recover_socket_previous};
+pub(super) use continuation::{
+    recover as recover_previous, recover_socket as recover_socket_previous,
+};
 
 #[derive(Clone)]
 pub(super) struct Prepared {
@@ -61,11 +63,18 @@ impl Prepared {
     // Project before cloning so multi-MB inputs do not get copied then dropped.
     pub(super) fn steering_snapshot(&self) -> Self {
         fn settings(body: &Value) -> Value {
-            let Some(fields) = body.as_object() else { return body.clone() };
-            Value::Object(fields.iter()
-                .filter(|(key, _)| !matches!(key.as_str(), "input" | "event_id" | "previous_response_id"))
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect())
+            let Some(fields) = body.as_object() else {
+                return body.clone();
+            };
+            Value::Object(
+                fields
+                    .iter()
+                    .filter(|(key, _)| {
+                        !matches!(key.as_str(), "input" | "event_id" | "previous_response_id")
+                    })
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+            )
         }
         let mut route = self.route.clone();
         route.permit = None;
@@ -107,7 +116,9 @@ impl Prepared {
 }
 
 pub(super) fn accepts_full_input_resend(headers: &HeaderMap, body: &Value) -> bool {
-    body["previous_response_id"].as_str().is_some_and(|id| !id.trim().is_empty())
+    body["previous_response_id"]
+        .as_str()
+        .is_some_and(|id| !id.trim().is_empty())
         && body["generate"] != false
         && body["background"] != true
         && body["conversation"].is_null()
@@ -141,6 +152,22 @@ fn json_byte_len(value: &Value) -> usize {
     counter.0
 }
 
+pub(super) enum PreparedTurn {
+    Routed(Prepared),
+    Prewarm(Value),
+}
+
+impl PreparedTurn {
+    fn into_request(self) -> Prepared {
+        match self {
+            Self::Routed(prepared) => prepared,
+            Self::Prewarm(_) => {
+                unreachable!("only an initial WebSocket create may prewarm locally")
+            }
+        }
+    }
+}
+
 pub(super) async fn prepare(
     state: &AppState,
     caller: &Caller,
@@ -149,17 +176,10 @@ pub(super) async fn prepare(
     preferred: Option<&str>,
 ) -> Result<Prepared, ServiceError> {
     prepare_excluding(
-        state,
-        caller,
-        incoming,
-        body,
-        preferred,
-        None,
-        None,
-        false,
-        false,
+        state, caller, incoming, body, preferred, None, None, false, false,
     )
     .await
+    .map(PreparedTurn::into_request)
 }
 
 pub(super) async fn prepare_websocket(
@@ -167,17 +187,15 @@ pub(super) async fn prepare_websocket(
     caller: &Caller,
     incoming: &HeaderMap,
     body: Value,
-) -> Result<Prepared, ServiceError> {
+) -> Result<PreparedTurn, ServiceError> {
     prepare_websocket_preferred(state, caller, incoming, body, None).await
 }
 
-pub(super) async fn prepare_websocket_preferred(
+pub(super) async fn reauthorize_websocket(
     state: &AppState,
     caller: &Caller,
     incoming: &HeaderMap,
-    body: Value,
-    preferred: Option<&str>,
-) -> Result<Prepared, ServiceError> {
+) -> Result<(), ServiceError> {
     // A WebSocket can outlive a key rotation. Revalidate its original credential,
     // not only the stored caller ID, before starting every new inference turn.
     if state.authorize(incoming).await?.id != caller.id {
@@ -187,16 +205,19 @@ pub(super) async fn prepare_websocket_preferred(
             "WebSocket credential is no longer valid",
         ));
     }
+    Ok(())
+}
+
+pub(super) async fn prepare_websocket_preferred(
+    state: &AppState,
+    caller: &Caller,
+    incoming: &HeaderMap,
+    body: Value,
+    preferred: Option<&str>,
+) -> Result<PreparedTurn, ServiceError> {
+    reauthorize_websocket(state, caller, incoming).await?;
     prepare_excluding(
-        state,
-        caller,
-        incoming,
-        body,
-        preferred,
-        None,
-        None,
-        false,
-        true,
+        state, caller, incoming, body, preferred, None, None, false, true,
     )
     .await
 }
@@ -209,17 +230,10 @@ pub(super) async fn prepare_compact(
     preferred: Option<&str>,
 ) -> Result<Prepared, ServiceError> {
     prepare_excluding(
-        state,
-        caller,
-        incoming,
-        body,
-        preferred,
-        None,
-        None,
-        true,
-        false,
+        state, caller, incoming, body, preferred, None, None, true, false,
     )
     .await
+    .map(PreparedTurn::into_request)
 }
 
 async fn prepare_excluding(
@@ -232,28 +246,41 @@ async fn prepare_excluding(
     capability_fallback_from: Option<String>,
     compact: bool,
     websocket: bool,
-) -> Result<Prepared, ServiceError> {
+) -> Result<PreparedTurn, ServiceError> {
     let execution = super::execution::current_or_new(state).await?;
     execution
-        .run(super::execution::prepare(
-            state,
-            async {
-                let expanded = if !compact && preferred.is_none() && execution.policy.account_switch_rebuild {
+        .run(super::execution::prepare(state, async {
+            let expanded =
+                if !compact && preferred.is_none() && execution.policy.account_switch_rebuild {
                     expand_partial_history(state, caller, incoming, &body).await?
-                } else { None };
-                let original = expanded.as_ref().map(|_| body.clone());
-                let mut prepared = prepare_excluding_inner(
-                    state, caller, incoming, expanded.as_ref().map(|partial|partial.body.clone()).unwrap_or(body), preferred,
-                    retry_exclusions, capability_fallback_from, compact, websocket,
-                    expanded.as_ref().map(|partial| partial.account_id.as_str()),
-                ).await?;
-                if let Some(original) = original {
-                    prepared.source_body = original;
-                    if !prepared.rebuild_applied { prepared.bridge_body = expanded.map(|partial|partial.body); }
+                } else {
+                    None
+                };
+            let original = expanded.as_ref().map(|_| body.clone());
+            let mut turn = prepare_excluding_inner(
+                state,
+                caller,
+                incoming,
+                expanded
+                    .as_ref()
+                    .map(|partial| partial.body.clone())
+                    .unwrap_or(body),
+                preferred,
+                retry_exclusions,
+                capability_fallback_from,
+                compact,
+                websocket,
+                expanded.as_ref().map(|partial| partial.account_id.as_str()),
+            )
+            .await?;
+            if let (Some(original), PreparedTurn::Routed(prepared)) = (original, &mut turn) {
+                prepared.source_body = original;
+                if !prepared.rebuild_applied {
+                    prepared.bridge_body = expanded.map(|partial| partial.body);
                 }
-                Ok(prepared)
-            },
-        ))
+            }
+            Ok(turn)
+        }))
         .await
 }
 
@@ -263,13 +290,22 @@ pub(super) async fn expand_partial_history(
     headers: &HeaderMap,
     body: &Value,
 ) -> Result<Option<super::identity::PartialHistory>, ServiceError> {
-    if body.get("previous_response_id").and_then(Value::as_str).is_none() { return Ok(None); }
+    if body
+        .get("previous_response_id")
+        .and_then(Value::as_str)
+        .is_none()
+    {
+        return Ok(None);
+    }
     let identity = state.identity.clone();
     let caller = caller.id.clone();
     let headers = headers.clone();
     let body = body.clone();
     let limit = state.options.max_body_bytes;
-    super::blocking::run_prepared(state, move || identity.expand_partial_history(&caller, &headers, &body, limit)).await
+    super::blocking::run_prepared(state, move || {
+        identity.expand_partial_history(&caller, &headers, &body, limit)
+    })
+    .await
 }
 
 pub(super) fn choice_unavailable() -> ServiceError {
@@ -301,7 +337,7 @@ async fn prepare_excluding_inner(
     compact: bool,
     websocket: bool,
     partial_owner: Option<&str>,
-) -> Result<Prepared, ServiceError> {
+) -> Result<PreparedTurn, ServiceError> {
     body = super::request_compat::ingress(body)?;
     apply_request_image_policy(incoming, &mut body);
     let model = body
@@ -311,13 +347,16 @@ async fn prepare_excluding_inner(
         .filter(|model| !model.is_empty())
         .ok_or_else(|| ServiceError::new(400, "model_required", "A model is required"))?
         .to_string();
-    let (prepared_body, boundary_tools_prepared) = super::multi_agent_transport::ingress(state, caller, incoming, body, &model).await?;
+    let (prepared_body, boundary_tools_prepared) =
+        super::multi_agent_transport::ingress(state, caller, incoming, body, &model).await?;
     body = prepared_body;
     let execution = super::execution::current_or_new(state).await?;
     let requested_rebuild = execution.policy.account_switch_rebuild;
     let mut context =
         inspect_mode(state, caller, incoming, &body, requested_rebuild || compact).await?;
-    if let Some(owner) = partial_owner { context.prefer_partial_owner(owner)?; }
+    if let Some(owner) = partial_owner {
+        context.prefer_partial_owner(owner)?;
+    }
     // A preferred owner supplied by the partial-HTTP continuation path is a
     // transport constraint, not a replaceable affinity hint.
     // A standalone compact request needs a replay plan only when history
@@ -368,9 +407,15 @@ async fn prepare_excluding_inner(
             "The continuation belongs to a different account; reconnect with full input",
         ));
     }
-    // A new cooldown round can also have an empty exclusion list, but it has
-    // already sent an upstream request. Never treat it as first selection.
+    // A cooldown round can restart with empty exclusions. Only an explicit
+    // safe failover may carry trial permission into a retry.
     let initial_selection = retry_exclusions.is_none() && partial_owner.is_none();
+    let trial_eligible = (initial_selection || super::execution::overload_trial_allowed())
+        && !compact
+        && preferred.is_none()
+        && partial_owner.is_none()
+        && body["generate"] != false
+        && body["background"] != true;
     let excluded_account_ids = retry_exclusions.unwrap_or_default();
     // A selection only chooses the destination. It never transfers the
     // original owner's opaque continuation or an interrupted tool turn.
@@ -380,12 +425,26 @@ async fn prepare_excluding_inner(
         {
             return Err(choice_requires_history());
         }
-        if context.state_account_id.as_deref().is_some_and(|owner| owner != account) {
+        if context
+            .state_account_id
+            .as_deref()
+            .is_some_and(|owner| owner != account)
+        {
             if let Some(plan) = rebuild_plan {
                 return prepare_rebuilt(
-                    state, caller, incoming, &body, plan, excluded_account_ids,
-                    capability_fallback_from, websocket, compact,
-                ).await;
+                    state,
+                    caller,
+                    incoming,
+                    &body,
+                    plan,
+                    excluded_account_ids,
+                    capability_fallback_from,
+                    websocket,
+                    compact,
+                    false,
+                )
+                .await
+                .map(PreparedTurn::Routed);
             }
             if !context.replay_without_owner()
                 || !body["input"].as_array().is_some_and(|items| {
@@ -401,7 +460,8 @@ async fn prepare_excluding_inner(
         session_id: context.session_id.clone(),
         thread_id: context.thread_id.clone(),
         parent_thread_id: context.parent_thread_id.clone(),
-        preferred_account_id: selected_account.map(str::to_owned)
+        preferred_account_id: selected_account
+            .map(str::to_owned)
             .or_else(|| context.state_account_id.clone())
             .or_else(|| preferred.map(str::to_string)),
         soft_preferred_account_id: None,
@@ -421,32 +481,97 @@ async fn prepare_excluding_inner(
         && request.target_account_id.is_none()
         && request.capability_fallback_from.is_none();
     let allow_local_reselect = unpinned && local_quota_replay_is_portable(incoming, &body);
-    let selected = if selected_account.is_none() && !compact && rebuild_plan.is_some() && request.preferred_account_id.is_some() {
+    // A native warmup can bind the next real turn to a healthy account even
+    // before it carries any input. Keep an empty, portable warmup local when
+    // this key and model have a trial due. The actual turn rechecks admission.
+    let portable_warmup = websocket
+        && initial_selection
+        && preferred.is_none()
+        && selected_account.is_none()
+        && request.target_account_id.is_none()
+        && request.capability_fallback_from.is_none()
+        && body["generate"] == false
+        && body["background"] != true
+        && body["input"].as_array().is_some_and(Vec::is_empty)
+        && context.replay_without_owner()
+        && (allow_local_reselect
+            || (requested_rebuild && local_quota_replay_is_portable(incoming, &body)));
+    if portable_warmup && unpinned && state.host.pending_trial_available(caller, &request).await {
+        return Ok(PreparedTurn::Prewarm(body));
+    }
+    let selected = if selected_account.is_none()
+        && !compact
+        && rebuild_plan.is_some()
+        && request.preferred_account_id.is_some()
+    {
         super::execution::within(state, state.host.route_for_rebuild(caller, request.clone())).await
     } else {
-        let allow_trial = initial_selection && unpinned
-            && body["generate"] != false && body["background"] != true
-            && (allow_local_reselect || (body["previous_response_id"].is_null()
-                && rebuild_plan.as_ref().is_some_and(inline_overload_replay_is_safe)));
+        let allow_trial = trial_eligible
+            && unpinned
+            && (allow_local_reselect
+                || (body["previous_response_id"].is_null()
+                    && rebuild_plan
+                        .as_ref()
+                        .is_some_and(inline_overload_replay_is_safe)));
         super::execution::with_overload_trial(
             allow_trial,
-            route_skipping_local_rejections(state, caller, &mut request, allow_local_reselect, initial_selection),
-        ).await
+            route_skipping_local_rejections(
+                state,
+                caller,
+                &mut request,
+                allow_local_reselect,
+                initial_selection,
+            ),
+        )
+        .await
     };
+    // Give an existing owner its normal route first. Only a blocked owner
+    // with portable history can defer the warmup to an eligible replacement.
+    if let Err(error) = &selected {
+        if portable_warmup
+            && request.preferred_account_id.is_some()
+            && requested_rebuild
+            && (error.owner_quota.is_some()
+                || matches!(
+                    error.code,
+                    "overload_pool_full"
+                        | "account_pool_blocked"
+                        | "account_cooling"
+                        | "account_binding_unavailable"
+                        | "quota_reserved"
+                ))
+        {
+            let mut probe = request.clone();
+            probe.preferred_account_id = None;
+            if state.host.pending_trial_available(caller, &probe).await {
+                return Ok(PreparedTurn::Prewarm(body));
+            }
+        }
+    }
     let selected = match selected {
         Ok(selected) => selected,
         Err(error) if selected_account.is_some() => return Err(error),
         Err(error)
             if (error.account_binding_unavailable()
-                || (!compact && matches!(
-                    error.code,
-                    "account_cooling" | "account_binding_unavailable" | "no_available_account" | "overload_pool_full" | "account_pool_blocked"
-                )))
+                || (!compact
+                    && matches!(
+                        error.code,
+                        "account_cooling"
+                            | "account_binding_unavailable"
+                            | "no_available_account"
+                            | "overload_pool_full"
+                            | "account_pool_blocked"
+                    )))
                 && rebuild_plan.is_some()
                 && request.preferred_account_id.is_some() =>
         {
             let mut excluded = request.excluded_account_ids.clone();
-            excluded.push(request.preferred_account_id.clone().unwrap());
+            // A due owner was refused only because the first lookup was pinned.
+            // It has not been sent this turn. The unpinned lookup below still
+            // excludes cooling, in-flight and previously attempted identities.
+            if error.code != "overload_pool_full" || !trial_eligible {
+                excluded.push(request.preferred_account_id.clone().unwrap());
+            }
             return prepare_rebuilt(
                 state,
                 caller,
@@ -457,25 +582,30 @@ async fn prepare_excluding_inner(
                 request.capability_fallback_from.clone(),
                 websocket,
                 compact,
+                trial_eligible,
             )
-            .await;
+            .await
+            .map(PreparedTurn::Routed);
         }
         Err(error)
             if !websocket
-                && (error.account_binding_unavailable() || matches!(error.code, "overload_pool_full" | "account_pool_blocked"))
+                && (error.account_binding_unavailable()
+                    || matches!(error.code, "overload_pool_full" | "account_pool_blocked"))
                 && rebuild_plan.is_none()
                 && preferred.is_none()
                 && request.preferred_account_id.is_some()
                 && context.state_account_id.as_deref()
                     == request.preferred_account_id.as_deref()
                 && context.replay_without_owner()
-                && body
-                    .get("input")
-                    .and_then(Value::as_array)
-                    .is_some_and(|items| {
-                        !items.is_empty()
-                            && super::responses_custom_results::replayable(items)
-                    }) =>
+                && (body["input"].as_array().is_some_and(|items| {
+                    !items.is_empty() && super::responses_custom_results::replayable(items)
+                }) || (trial_eligible
+                    && error.code == "overload_pool_full"
+                    && context.has_only_thread_affinity()
+                    && body["input"]
+                        .as_str()
+                        .is_some_and(|input| !input.is_empty())
+                    && local_quota_replay_is_portable(incoming, &body))) =>
         {
             // The durable binding is advisory when the complete conversation is
             // already inline: replayable encrypted content, detached turn and
@@ -484,7 +614,14 @@ async fn prepare_excluding_inner(
             // with 409 account_binding_unavailable; the selected account
             // republishes affinity and accepted history on success.
             request.preferred_account_id = None;
-            route_skipping_local_rejections(state, caller, &mut request, allow_local_reselect, false).await?
+            let portable = request.target_account_id.is_none()
+                && request.capability_fallback_from.is_none()
+                && local_quota_replay_is_portable(incoming, &body);
+            super::execution::with_overload_trial(
+                trial_eligible && portable,
+                route_skipping_local_rejections(state, caller, &mut request, portable, false),
+            )
+            .await?
         }
         Err(error)
             if !compact
@@ -521,15 +658,19 @@ async fn prepare_excluding_inner(
                 request.capability_fallback_from.clone(),
                 websocket,
                 false,
+                trial_eligible,
             )
             .await;
             return match replacement {
                 Err(replacement_error)
-                    if matches!(replacement_error.code, "no_available_account" | "quota_reserved") =>
+                    if matches!(
+                        replacement_error.code,
+                        "no_available_account" | "quota_reserved"
+                    ) =>
                 {
                     Err(error)
                 }
-                result => result,
+                result => result.map(PreparedTurn::Routed),
             };
         }
         Err(error)
@@ -538,7 +679,10 @@ async fn prepare_excluding_inner(
                 && body["previous_response_id"].is_string()
                 && context.state_account_id.is_some()
                 && error.status == 409
-                && matches!(error.code, "account_binding_unavailable" | "account_not_allowed")
+                && matches!(
+                    error.code,
+                    "account_binding_unavailable" | "account_not_allowed"
+                )
                 && super::output_error::is_codex_client(incoming) =>
         {
             return Err(ServiceError::new(
@@ -639,7 +783,7 @@ async fn prepare_excluding_inner(
             prepared.rebuild_plan = plan;
         }
         prepared.rebuild_applied |= expanded_previous;
-        return Ok(prepared);
+        return Ok(PreparedTurn::Routed(prepared));
     }
     let mut prepared = finalize(
         state,
@@ -661,7 +805,7 @@ async fn prepare_excluding_inner(
     {
         prepared.rebuild_plan = rebuild_plan;
     }
-    Ok(prepared)
+    Ok(PreparedTurn::Routed(prepared))
 }
 
 pub(super) fn apply_request_image_policy(headers: &HeaderMap, body: &mut Value) {
@@ -740,7 +884,9 @@ async fn prepare_selected_inner(
     let mut context = inspect_mode(state, caller, incoming, &body, true).await?;
     if selected.route.chatgpt
         && !selected.route.headers.contains_key("x-xai-token-auth")
-        && body.get("previous_response_id").is_some_and(Value::is_string)
+        && body
+            .get("previous_response_id")
+            .is_some_and(Value::is_string)
     {
         // Forced image tools use the same OAuth HTTP transport. It cannot
         // resolve native response anchors without the complete local history.
@@ -749,7 +895,8 @@ async fn prepare_selected_inner(
         (context, body) = super::blocking::run_prepared(state, move || {
             let plan = identity.expand_http_previous(&mut context, &headers, &body, &body)?;
             Ok::<_, ServiceError>((context, plan.body))
-        }).await?;
+        })
+        .await?;
     }
     if context
         .state_account_id
@@ -822,7 +969,10 @@ async fn finalize(
     boundary_tools_prepared: bool,
 ) -> Result<Prepared, ServiceError> {
     let execution = super::execution::current_or_new(state).await?;
-    if execution.selected_account().is_some_and(|id| id != selected.account_id) {
+    if execution
+        .selected_account()
+        .is_some_and(|id| id != selected.account_id)
+    {
         return Err(choice_unavailable());
     }
     let transport_pinned = transport_pinned || execution.selected_account().is_some();
@@ -836,10 +986,14 @@ async fn finalize(
     let logical_source = body.clone();
     let logical_headers = incoming.clone();
     let mut official_plan = None;
-    if !selected.chatgpt_plan && selected.official_fallback_registration_id.is_some()
-        && !official_fallback::same_owner(state, &context, &selected).await? {
-        let (rebuilt, plan) = official_fallback::replay(state, caller, incoming, &body, context.clone(), None)
-            .await?.ok_or_else(|| official_fallback::HistoryRecovery::Missing.error())?;
+    if !selected.chatgpt_plan
+        && selected.official_fallback_registration_id.is_some()
+        && !official_fallback::same_owner(state, &context, &selected).await?
+    {
+        let (rebuilt, plan) =
+            official_fallback::replay(state, caller, incoming, &body, context.clone(), None)
+                .await?
+                .ok_or_else(|| official_fallback::HistoryRecovery::Missing.error())?;
         context = rebuilt;
         body = plan.body.clone();
         request.preferred_account_id = None;
@@ -848,18 +1002,41 @@ async fn finalize(
     }
     let mut force_capability_fallback = false;
     let preflight_attempts = Vec::new();
-    if selected.chatgpt_plan && image_route_request.is_none()
-        && request.auxiliary.as_deref().is_none_or(|operation| operation == "responses.websocket") {
+    if selected.chatgpt_plan
+        && image_route_request.is_none()
+        && request
+            .auxiliary
+            .as_deref()
+            .is_none_or(|operation| operation == "responses.websocket")
+    {
         let mut official_body = body.clone();
         super::chatgpt_plan_wire::adapt_service_tier(&mut official_body);
-        if let Err(error) = super::chatgpt_plan_wire::validate_before_transport(&official_body, compact, request.auxiliary.as_deref() == Some("responses.websocket")) {
+        if let Err(error) = super::chatgpt_plan_wire::validate_before_transport(
+            &official_body,
+            compact,
+            request.auxiliary.as_deref() == Some("responses.websocket"),
+        ) {
             if error.code == "subscription_sharing_unsupported_capability" {
                 let failure = super::contract::OfficialFallbackFailure {
                     trigger_stage: "preflight",
-                    status: error.status, code: error.code.into(), message: Some(error.message.clone()), retry_after: error.retry_after,
+                    status: error.status,
+                    code: error.code.into(),
+                    message: Some(error.message.clone()),
+                    retry_after: error.retry_after,
                 };
-                match official_fallback::select(state, caller, incoming, &body,
-                    context.clone(), &mut selected, request.clone(), None, failure.clone()).await {
+                match official_fallback::select(
+                    state,
+                    caller,
+                    incoming,
+                    &body,
+                    context.clone(),
+                    &mut selected,
+                    request.clone(),
+                    None,
+                    failure.clone(),
+                )
+                .await
+                {
                     Ok(Some(fallback)) => {
                         body = fallback.plan.body.clone();
                         context = fallback.context;
@@ -880,8 +1057,11 @@ async fn finalize(
             }
         }
     }
-    let incoming = official_plan.as_ref().map_or(incoming, |plan| &plan.headers);
-    let official_candidate = selected.chatgpt_plan || selected.official_fallback_registration_id.is_some();
+    let incoming = official_plan
+        .as_ref()
+        .map_or(incoming, |plan| &plan.headers);
+    let official_candidate =
+        selected.chatgpt_plan || selected.official_fallback_registration_id.is_some();
     let selection = capability::select(
         state,
         caller,
@@ -894,12 +1074,15 @@ async fn finalize(
         force_capability_fallback,
         "preflight",
     )
-    .await.map_err(|error| {
-        match (official_candidate, error.code) {
-            (true, "capability_fallback_history_unsafe") => official_fallback::HistoryRecovery::Unverified.error(),
-            (true, "capability_fallback_encryption_unsafe") => official_fallback::HistoryRecovery::Encrypted.error(),
-            _ => error,
+    .await
+    .map_err(|error| match (official_candidate, error.code) {
+        (true, "capability_fallback_history_unsafe") => {
+            official_fallback::HistoryRecovery::Unverified.error()
         }
+        (true, "capability_fallback_encryption_unsafe") => {
+            official_fallback::HistoryRecovery::Encrypted.error()
+        }
+        _ => error,
     })?;
     let mut context = selection.context;
     let selected = selection.route;
@@ -909,8 +1092,11 @@ async fn finalize(
     let incoming = &selection.headers;
     let mut multi_agent_policy = super::execution::within(
         state,
-        state.host.multi_agent_policy(caller, Some(&selected), &request.model),
-    ).await?;
+        state
+            .host
+            .multi_agent_policy(caller, Some(&selected), &request.model),
+    )
+    .await?;
     multi_agent_policy.options.tools_prepared = boundary_tools_prepared;
     if selected.chatgpt_plan {
         super::chatgpt_plan_wire::adapt_service_tier(&mut body);
@@ -955,7 +1141,7 @@ async fn finalize(
         }
     }
     headers.extend(selected.headers.clone());
-    super::server::forward_remote_scope_headers(incoming,&selected,&mut headers);
+    super::server::forward_remote_scope_headers(incoming, &selected, &mut headers);
     if mapping_enabled
         && context.generated_session
         && selected.wire_api == super::contract::WireApi::Responses
@@ -979,8 +1165,7 @@ async fn finalize(
     .await?;
     let mut headers = headers;
     super::account_installation::apply(&selected, &mut headers, &mut body)?;
-    if selected.headers.contains_key("x-xai-token-auth")
-        && !headers.contains_key("x-grok-conv-id")
+    if selected.headers.contains_key("x-xai-token-auth") && !headers.contains_key("x-grok-conv-id")
     {
         if let Some(session) = headers
             .get("session-id")
@@ -994,7 +1179,11 @@ async fn finalize(
     if selected.chatgpt_plan {
         super::chatgpt_plan_wire::adapt_service_tier(&mut body);
     } else {
-        apply_route_service_tier(&mut body, &source_headers, selected.default_service_tier.as_ref());
+        apply_route_service_tier(
+            &mut body,
+            &source_headers,
+            selected.default_service_tier.as_ref(),
+        );
     }
     Ok(Prepared {
         reasoning_ceiling_proof: None,
@@ -1033,7 +1222,9 @@ async fn route(
     let result = super::execution::route(state, caller, request).await;
     if super::execution::has_thread_choice() {
         if let Err(error) = &result {
-            if error.account_binding_unavailable() || matches!(error.code, "no_available_account" | "service_member_paused") {
+            if error.account_binding_unavailable()
+                || matches!(error.code, "no_available_account" | "service_member_paused")
+            {
                 return Err(choice_unavailable());
             }
         }
@@ -1148,7 +1339,8 @@ fn replay_references_are_clean(headers: &HeaderMap, body: &Value, history: Repla
                         Scope::Body if key == "tools" => Scope::Tools,
                         Scope::Body if key == "input" => Scope::Input,
                         Scope::InputItem
-                            if super::identity::encrypted_parts_field(kind) == Some(key.as_str()) =>
+                            if super::identity::encrypted_parts_field(kind)
+                                == Some(key.as_str()) =>
                         {
                             Scope::Parts
                         }
@@ -1173,13 +1365,20 @@ fn replay_references_are_clean(headers: &HeaderMap, body: &Value, history: Repla
                     let inline = history == ReplayHistory::Inline;
                     let opaque = match key.as_str() {
                         "signature" => true,
-                        "encrypted_content" => !(inline && match scope {
-                            Scope::InputItem => super::identity::carries_encrypted_content(kind),
-                            Scope::Part => kind == Some("encrypted_content"),
-                            _ => false,
-                        }),
+                        "encrypted_content" => {
+                            !(inline
+                                && match scope {
+                                    Scope::InputItem => {
+                                        super::identity::carries_encrypted_content(kind)
+                                    }
+                                    Scope::Part => kind == Some("encrypted_content"),
+                                    _ => false,
+                                })
+                        }
                         "encrypted_function_args" => {
-                            !(inline && matches!(scope, Scope::InputItem) && kind == Some("function_call"))
+                            !(inline
+                                && matches!(scope, Scope::InputItem)
+                                && kind == Some("function_call"))
                                 && value.as_array().is_none_or(|items| !items.is_empty())
                         }
                         _ => false,
@@ -1211,9 +1410,7 @@ fn replay_references_are_clean(headers: &HeaderMap, body: &Value, history: Repla
     fn metadata_is_safe(raw: &str, history: ReplayHistory) -> bool {
         serde_json::from_str::<Value>(raw)
             .ok()
-            .is_some_and(|value| {
-                value.is_object() && !account_bound(&value, history, Scope::Other)
-            })
+            .is_some_and(|value| value.is_object() && !account_bound(&value, history, Scope::Other))
     }
     let header_metadata_portable = headers
         .get_all("x-codex-turn-metadata")
@@ -1262,7 +1459,9 @@ pub(super) fn local_quota_replay_is_portable(headers: &HeaderMap, body: &Value) 
 /// Match the branch `retry_other_account_inner` will actually execute. A
 /// rebuild plan is not used for raw Chat or dedicated Images requests.
 pub(super) fn local_quota_prepared_replay_is_safe(prepared: &Prepared) -> bool {
-    if prepared.execution.selected_account().is_some() || prepared.request.capability_fallback_from.is_some() {
+    if prepared.execution.selected_account().is_some()
+        || prepared.request.capability_fallback_from.is_some()
+    {
         return false;
     }
     if let Some(plan) = prepared
@@ -1280,7 +1479,9 @@ pub(super) fn local_quota_prepared_replay_is_safe(prepared: &Prepared) -> bool {
 /// Only inspect the complete transcript after configure_rebuild verified tool
 /// pairs and detached routing tokens. Inline history has no server checkpoint.
 fn inline_overload_replay_is_safe(plan: &super::identity::rebuild::Plan) -> bool {
-    plan.body["input"].as_array().is_some_and(|items| !items.is_empty())
+    plan.body["input"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
         && replay_references_are_clean(&plan.headers, &plan.body, ReplayHistory::Inline)
 }
 
@@ -1293,7 +1494,9 @@ pub(super) fn overload_replay_is_safe(prepared: &Prepared) -> bool {
             && prepared.raw_chat.is_none()
             && prepared.image_route_request.is_none()
             && !prepared.transport_pinned
-            && prepared.source_body["input"].as_array().is_some_and(|items| !items.is_empty())
+            && prepared.source_body["input"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
     }) {
         return inline_overload_replay_is_safe(plan);
     }
@@ -1341,12 +1544,13 @@ fn prepare_rebuilt<'a>(
     capability_fallback_from: Option<String>,
     websocket: bool,
     compact: bool,
+    trial_eligible: bool,
 ) -> futures_util::future::BoxFuture<'a, Result<Prepared, ServiceError>> {
     Box::pin(async move {
         let model = plan.body["model"].as_str().unwrap_or_default().to_owned();
-        let (body, boundary_tools_prepared) = super::multi_agent_transport::ingress(
-            state, caller, &plan.headers, plan.body, &model,
-        ).await?;
+        let (body, boundary_tools_prepared) =
+            super::multi_agent_transport::ingress(state, caller, &plan.headers, plan.body, &model)
+                .await?;
         plan.body = body;
         let mut context = inspect_mode(state, caller, &plan.headers, &plan.body, true).await?;
         let identity = state.identity.clone();
@@ -1380,13 +1584,19 @@ fn prepare_rebuilt<'a>(
             && request.target_account_id.is_none()
             && request.capability_fallback_from.is_none()
             && local_quota_references_are_clean(&plan.headers, &plan.body, true);
-        let selected = route_skipping_local_rejections(state, caller, &mut request, allow_local_reselect, false).await?;
+        let selected = super::execution::with_overload_trial(
+            trial_eligible && allow_local_reselect,
+            super::execution::with_responses_rebuild(route_skipping_local_rejections(
+                state,
+                caller,
+                &mut request,
+                allow_local_reselect,
+                false,
+            )),
+        )
+        .await?;
         if selected.wire_api != super::contract::WireApi::Responses {
-            return Err(ServiceError::new(
-                503,
-                "rebuild_protocol_unavailable",
-                "Context rebuilding requires a Responses account",
-            ));
+            return Err(ServiceError::rebuild_protocol_unavailable());
         }
         let mut next = finalize(
             state,
@@ -1463,18 +1673,22 @@ pub(super) async fn observe_event(
     let binding = prepared.binding.clone();
     let owned_event = event.clone();
     let replay = (event["type"] == "response.incomplete")
-        .then(|| prepared.rebuild_plan.as_ref().map(|plan| plan.body.clone())).flatten();
-    let signature_scope = (prepared.route.wire_api == super::contract::WireApi::Chat
-        && (matches!(kind, Some("response.completed" | "response.done")) || event["output"].is_array()))
-        .then(|| super::anthropic_search_cache::scope(prepared))
+        .then(|| prepared.rebuild_plan.as_ref().map(|plan| plan.body.clone()))
         .flatten();
+    let signature_scope = (prepared.route.wire_api == super::contract::WireApi::Chat
+        && (matches!(kind, Some("response.completed" | "response.done"))
+            || event["output"].is_array()))
+    .then(|| super::anthropic_search_cache::scope(prepared))
+    .flatten();
     let checkpoint = super::blocking::run_tracked(state, move || {
-        let checkpoint = identity.observe_event_with_partial_history(&binding, &owned_event, replay.as_ref())?;
+        let checkpoint =
+            identity.observe_event_with_partial_history(&binding, &owned_event, replay.as_ref())?;
         if let Some(scope) = signature_scope {
             identity.remember_chat_tool_signatures(&scope, &owned_event)?;
         }
         Ok(checkpoint)
-    }).await?;
+    })
+    .await?;
     state.reasoning_proofs.remember(prepared, event);
     Ok(checkpoint)
 }
@@ -1503,7 +1717,10 @@ pub(super) async fn refresh(state: &AppState, prepared: &mut Prepared) -> Result
 
 /// Rebuild a retired transport only inside an existing retry budget. This
 /// retains the account/owner fence and performs no forced credential refresh.
-pub(super) async fn refresh_transport(state: &AppState, prepared: &mut Prepared) -> Result<(), ServiceError> {
+pub(super) async fn refresh_transport(
+    state: &AppState,
+    prepared: &mut Prepared,
+) -> Result<(), ServiceError> {
     refresh_route(state, prepared, false).await
 }
 
@@ -1511,47 +1728,98 @@ pub(super) async fn refresh_transport(state: &AppState, prepared: &mut Prepared)
 /// all other opaque input and reauthorize the pinned route without treating
 /// this control message as a new full response.create or a portable transcript.
 pub(super) async fn prepare_control(
-    state: &AppState, caller: &Caller, incoming: &HeaderMap,
-    parent: &Prepared, body: Value,
+    state: &AppState,
+    caller: &Caller,
+    incoming: &HeaderMap,
+    parent: &Prepared,
+    body: Value,
 ) -> Result<Prepared, ServiceError> {
-    if state.authorize(incoming).await?.id != caller.id {
-        return Err(ServiceError::new(401, "invalid_api_key", "WebSocket credential is no longer valid"));
-    }
+    reauthorize_websocket(state, caller, incoming).await?;
     let mut next = parent.clone();
-    super::execution::within(state, state.host.validate_websocket_control(caller, &next.route, &next.request)).await?;
+    super::execution::within(
+        state,
+        state
+            .host
+            .validate_websocket_control(caller, &next.route, &next.request),
+    )
+    .await?;
     if next.route.permit.is_none() {
         next.execution = super::execution::current_or_new(state).await?;
         refresh_transport(state, &mut next).await?;
         if super::websocket::websocket_transport_changed(&parent.route, &next.route) {
-            return Err(ServiceError::new(409, "transport_route_changed", "Steering cannot change the active upstream connection"));
+            return Err(ServiceError::new(
+                409,
+                "transport_route_changed",
+                "Steering cannot change the active upstream connection",
+            ));
         }
     }
-    if !super::execution::within(state, state.host.responses_websocket_passthrough(caller, &next.route)).await? {
-        return Err(ServiceError::new(409, "steer_transport_unavailable", "Steering requires an enabled upstream WebSocket"));
+    if !super::execution::within(
+        state,
+        state
+            .host
+            .responses_websocket_passthrough(caller, &next.route),
+    )
+    .await?
+    {
+        return Err(ServiceError::new(
+            409,
+            "steer_transport_unavailable",
+            "Steering requires an enabled upstream WebSocket",
+        ));
     }
     let mut inspected = body.clone();
-    inspected.as_object_mut().unwrap().remove("previous_response_id");
+    inspected
+        .as_object_mut()
+        .unwrap()
+        .remove("previous_response_id");
     let mut context = inspect_mode(state, caller, incoming, &inspected, false).await?;
     context.restrict_session_mapping(next.route.uses_codex_session_mapping());
-    let mut wire = super::execution::within(state, state.host.prepare_body(caller, &next.route, incoming, body.clone(), false, false)).await?;
-    let fields = wire.as_object().unwrap().keys().cloned().collect::<std::collections::HashSet<_>>();
+    let mut wire = super::execution::within(
+        state,
+        state
+            .host
+            .prepare_body(caller, &next.route, incoming, body.clone(), false, false),
+    )
+    .await?;
+    let fields = wire
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect::<std::collections::HashSet<_>>();
     let identity = state.identity.clone();
     let account = next.route.continuity_id().to_owned();
     let owner = next.route.owner_id.clone();
     let mut headers = next.headers.clone();
     let (mut wire, binding) = super::blocking::run_prepared(state, move || {
         let binding = identity.rewrite(&context, &account, &owner, &mut headers, &mut wire)?;
-        wire.as_object_mut().unwrap().retain(|key, _| fields.contains(key));
+        wire.as_object_mut()
+            .unwrap()
+            .retain(|key, _| fields.contains(key));
         Ok((wire, binding.steering_scope()))
-    }).await?;
+    })
+    .await?;
     let prior_context = next.multi_agent_context.clone();
     super::multi_agent_transport::prepare(&mut next, &mut wire)?;
-    let endpoint = next.route.websocket_endpoint.as_ref().map_or(next.route.base_url.as_str(), |endpoint| endpoint.base_url.as_str());
+    let endpoint = next
+        .route
+        .websocket_endpoint
+        .as_ref()
+        .map_or(next.route.base_url.as_str(), |endpoint| {
+            endpoint.base_url.as_str()
+        });
     super::codex_wire::normalize_steering(&mut wire, next.route.chatgpt, endpoint);
     next.reasoning_ceiling_proof = super::reasoning_policy::check_dispatch_with_parent(
-        state, caller, &next.route, &body, &wire, super::contract::WireApi::Responses,
+        state,
+        caller,
+        &next.route,
+        &body,
+        &wire,
+        super::contract::WireApi::Responses,
         parent.reasoning_ceiling_proof,
-    ).await?;
+    )
+    .await?;
     next.multi_agent_context.inherit_plaintext(&prior_context);
     next.multi_agent_context.optimized_namespace |= prior_context.optimized_namespace;
     next.body = wire;
@@ -1563,7 +1831,11 @@ pub(super) async fn prepare_control(
     Ok(next)
 }
 
-async fn refresh_route(state: &AppState, prepared: &mut Prepared, force_refresh: bool) -> Result<(), ServiceError> {
+async fn refresh_route(
+    state: &AppState,
+    prepared: &mut Prepared,
+    force_refresh: bool,
+) -> Result<(), ServiceError> {
     let execution = prepared.execution.renew_open();
     execution
         .clone()
@@ -1576,7 +1848,11 @@ async fn refresh_route(state: &AppState, prepared: &mut Prepared, force_refresh:
     Ok(())
 }
 
-async fn refresh_inner(state: &AppState, prepared: &mut Prepared, force_refresh: bool) -> Result<(), ServiceError> {
+async fn refresh_inner(
+    state: &AppState,
+    prepared: &mut Prepared,
+    force_refresh: bool,
+) -> Result<(), ServiceError> {
     prepared.route.permit = None;
     let mut request = prepared.request.clone();
     request.force_refresh = force_refresh;
@@ -1593,16 +1869,22 @@ async fn refresh_inner(state: &AppState, prepared: &mut Prepared, force_refresh:
     } else {
         super::execution::within(
             state,
-            state.host.refresh_route(&prepared.caller, &prepared.route, request),
-        ).await?
+            state
+                .host
+                .refresh_route(&prepared.caller, &prepared.route, request),
+        )
+        .await?
     };
     if selected.account_id != prepared.route.account_id
         || selected.continuity_id() != prepared.route.continuity_id()
         || selected.official_registration_id != prepared.route.official_registration_id
-        || selected.official_fallback_registration_id != prepared.route.official_fallback_registration_id
-        || selected.official_fallback_authorization_revision != prepared.route.official_fallback_authorization_revision
+        || selected.official_fallback_registration_id
+            != prepared.route.official_fallback_registration_id
+        || selected.official_fallback_authorization_revision
+            != prepared.route.official_fallback_authorization_revision
         || (prepared.route.official_fallback_registration_id.is_some()
-            && selected.authorization_scope_fingerprint != prepared.route.authorization_scope_fingerprint)
+            && selected.authorization_scope_fingerprint
+                != prepared.route.authorization_scope_fingerprint)
         || selected.owner_id != prepared.route.owner_id
     {
         return Err(ServiceError::new(
@@ -1611,21 +1893,26 @@ async fn refresh_inner(state: &AppState, prepared: &mut Prepared, force_refresh:
             "Credential refresh cannot change the account or owner of an active request",
         ));
     }
-    if !force_refresh && (selected.base_url != prepared.route.base_url
-        || selected.model != prepared.route.model
-        || selected.wire_api != prepared.route.wire_api
-        || selected.chatgpt != prepared.route.chatgpt
-        || selected.chatgpt_plan != prepared.route.chatgpt_plan)
+    if !force_refresh
+        && (selected.base_url != prepared.route.base_url
+            || selected.model != prepared.route.model
+            || selected.wire_api != prepared.route.wire_api
+            || selected.chatgpt != prepared.route.chatgpt
+            || selected.chatgpt_plan != prepared.route.chatgpt_plan)
     {
-        return Err(ServiceError::new(409, "transport_route_changed",
-            "Transport recovery cannot change the upstream endpoint, model or protocol"));
+        return Err(ServiceError::new(
+            409,
+            "transport_route_changed",
+            "Transport recovery cannot change the upstream endpoint, model or protocol",
+        ));
     }
     let mut multi_agent_policy = super::execution::within(
         state,
-        state.host.multi_agent_policy(
-            &prepared.caller, Some(&selected), &prepared.request.model,
-        ),
-    ).await?;
+        state
+            .host
+            .multi_agent_policy(&prepared.caller, Some(&selected), &prepared.request.model),
+    )
+    .await?;
     multi_agent_policy.options.tools_prepared = prepared.multi_agent_policy.options.tools_prepared;
     prepared.multi_agent_policy = multi_agent_policy;
     for name in prepared.route.headers.keys() {
@@ -1667,7 +1954,9 @@ async fn rewrite_body_inner(
     )
     .await?;
     context.retain_binding_generation(&prepared.binding);
-    Ok(rewrite_with_context(state, prepared, context, body).await?.0)
+    Ok(rewrite_with_context(state, prepared, context, body)
+        .await?
+        .0)
 }
 
 async fn rewrite_with_context(
@@ -1676,7 +1965,8 @@ async fn rewrite_with_context(
     mut context: RequestIdentity,
     mut body: Value,
 ) -> Result<(Value, HeaderMap, Binding), ServiceError> {
-    let mapping_enabled = context.restrict_session_mapping(prepared.route.uses_codex_session_mapping());
+    let mapping_enabled =
+        context.restrict_session_mapping(prepared.route.uses_codex_session_mapping());
     body["model"] = Value::String(prepared.route.model.clone());
     apply_grok_thinking(
         &prepared.route,
@@ -1706,7 +1996,9 @@ async fn rewrite_with_context(
     let mut headers = outbound_headers(incoming);
     if !mapping_enabled {
         for (name, marker) in super::websocket::ROUTING_HEADERS {
-            if incoming.contains_key(marker) { headers.remove(name); }
+            if incoming.contains_key(marker) {
+                headers.remove(name);
+            }
         }
     }
     headers.extend(prepared.route.headers.clone());
@@ -1721,19 +2013,28 @@ async fn rewrite_with_context(
     if prepared.route.chatgpt_plan {
         super::chatgpt_plan_wire::adapt_service_tier(&mut body);
     } else {
-        apply_route_service_tier(&mut body, &prepared.source_headers, prepared.route.default_service_tier.as_ref());
+        apply_route_service_tier(
+            &mut body,
+            &prepared.source_headers,
+            prepared.route.default_service_tier.as_ref(),
+        );
     }
     Ok((body, headers, binding))
 }
 
-fn apply_route_service_tier(body: &mut Value, incoming: &HeaderMap, policy: Option<&super::contract::RouteServiceTier>) {
-    use crate::modules::codex_speed::{CLIENT_SERVICE_TIER_HEADER, CLIENT_SERVICE_TIER_VALUE};
+fn apply_route_service_tier(
+    body: &mut Value,
+    incoming: &HeaderMap,
+    policy: Option<&super::contract::RouteServiceTier>,
+) {
     use super::contract::RouteServiceTier;
+    use crate::modules::codex_speed::{CLIENT_SERVICE_TIER_HEADER, CLIENT_SERVICE_TIER_VALUE};
 
     // Managed Desktop profiles send the client marker even in builds where
     // the composer omits an accelerated tier. Honor the explicit API Service
     // preference for an omitted field, and keep the marker for instance defaults.
-    let client_controls_tier = incoming.get(CLIENT_SERVICE_TIER_HEADER)
+    let client_controls_tier = incoming
+        .get(CLIENT_SERVICE_TIER_HEADER)
         .is_some_and(|value| value == CLIENT_SERVICE_TIER_VALUE);
     match policy {
         Some(RouteServiceTier::MemberOverride(speed)) => {
@@ -1742,7 +2043,9 @@ fn apply_route_service_tier(body: &mut Value, incoming: &HeaderMap, policy: Opti
         Some(RouteServiceTier::ApiServiceDefault(tier)) if body.get("service_tier").is_none() => {
             body["service_tier"] = Value::String(tier.clone());
         }
-        Some(RouteServiceTier::Default(tier)) if !client_controls_tier && body.get("service_tier").is_none() => {
+        Some(RouteServiceTier::Default(tier))
+            if !client_controls_tier && body.get("service_tier").is_none() =>
+        {
             body["service_tier"] = Value::String(tier.clone());
         }
         _ => {}
@@ -1751,16 +2054,19 @@ fn apply_route_service_tier(body: &mut Value, incoming: &HeaderMap, policy: Opti
 
 #[cfg(test)]
 mod route_service_tier_tests {
+    use super::super::contract::RouteServiceTier;
     use super::*;
     use crate::models::codex::CodexAppSpeed;
     use crate::modules::codex_speed::{CLIENT_SERVICE_TIER_HEADER, CLIENT_SERVICE_TIER_VALUE};
     use axum::http::HeaderValue;
     use serde_json::json;
-    use super::super::contract::RouteServiceTier;
 
     fn managed_desktop_headers() -> HeaderMap {
         let mut headers = HeaderMap::new();
-        headers.insert(CLIENT_SERVICE_TIER_HEADER, HeaderValue::from_static(CLIENT_SERVICE_TIER_VALUE));
+        headers.insert(
+            CLIENT_SERVICE_TIER_HEADER,
+            HeaderValue::from_static(CLIENT_SERVICE_TIER_VALUE),
+        );
         headers
     }
 
@@ -1898,6 +2204,18 @@ async fn retry_other_account_inner(
     if prepared.execution.selected_account().is_some() {
         return Err(choice_unavailable());
     }
+    let trial_eligible = !prepared.compact
+        && (!prepared.transport_pinned
+            || prepared.image_route_request.as_ref().is_some_and(|image| {
+                image.preferred_account_id.is_none()
+                    && image.target_account_id.is_none()
+                    && !image.force_refresh
+            }))
+        && prepared.request.target_account_id.is_none()
+        && prepared.request.capability_fallback_from.is_none()
+        && prepared.source_body["generate"] != false
+        && prepared.source_body["background"] != true
+        && overload_replay_is_safe(prepared);
     if let Some(plan) = prepared
         .rebuild_plan
         .clone()
@@ -1918,6 +2236,7 @@ async fn retry_other_account_inner(
             prepared.request.capability_fallback_from.clone(),
             prepared.request.auxiliary.as_deref() == Some("responses.websocket"),
             false,
+            trial_eligible,
         )
         .await?;
         inherit_capability_trace(prepared, &mut next);
@@ -1940,20 +2259,33 @@ async fn retry_other_account_inner(
         image_request.preferred_account_id = None;
         image_request.excluded_account_ids = excluded;
         let selected = loop {
-            let selected = super::execution::within(
-                state,
-                state.host.image_route(&prepared.caller, image_request.clone()),
-            ).await?;
-            if image_request.excluded_account_ids.contains(&selected.route.account_id) {
+            let selected = super::execution::with_overload_trial(
+                trial_eligible,
+                super::execution::within(
+                    state,
+                    state
+                        .host
+                        .image_route(&prepared.caller, image_request.clone()),
+                ),
+            )
+            .await?;
+            if image_request
+                .excluded_account_ids
+                .contains(&selected.route.account_id)
+            {
                 return Err(ServiceError::new(
-                    503, "image_source_unavailable", "No alternate image source is available",
+                    503,
+                    "image_source_unavailable",
+                    "No alternate image source is available",
                 ));
             }
             if selected.route.chatgpt == prepared.route.chatgpt {
                 break selected;
             }
             // The Responses retry cannot dispatch an independent Images API call.
-            image_request.excluded_account_ids.push(selected.route.account_id.clone());
+            image_request
+                .excluded_account_ids
+                .push(selected.route.account_id.clone());
         };
         let excluded = image_request.excluded_account_ids.clone();
         let mut next = prepare_selected(
@@ -1968,18 +2300,22 @@ async fn retry_other_account_inner(
         next.request.excluded_account_ids = excluded;
         next
     } else {
-        prepare_excluding(
-            state,
-            &prepared.caller,
-            &prepared.source_headers,
-            prepared.source_body.clone(),
-            None,
-            Some(excluded),
-            prepared.request.capability_fallback_from.clone(),
-            prepared.compact,
-            prepared.request.auxiliary.as_deref() == Some("responses.websocket"),
+        super::execution::with_overload_trial(
+            trial_eligible,
+            prepare_excluding(
+                state,
+                &prepared.caller,
+                &prepared.source_headers,
+                prepared.source_body.clone(),
+                None,
+                Some(excluded),
+                prepared.request.capability_fallback_from.clone(),
+                prepared.compact,
+                prepared.request.auxiliary.as_deref() == Some("responses.websocket"),
+            ),
         )
         .await?
+        .into_request()
     };
     inherit_capability_trace(prepared, &mut next);
     next.raw_chat = prepared.raw_chat.clone();
@@ -2029,6 +2365,7 @@ async fn retry_cooldown_round_inner(
             prepared.request.capability_fallback_from.clone(),
             prepared.request.auxiliary.as_deref() == Some("responses.websocket"),
             false,
+            false,
         )
         .await?;
         return Ok(());
@@ -2073,6 +2410,7 @@ async fn retry_cooldown_round_inner(
             prepared.request.auxiliary.as_deref() == Some("responses.websocket"),
         )
         .await?
+        .into_request()
     };
     if pinned.is_some()
         && (next.route.account_id != prepared.route.account_id
@@ -2105,7 +2443,16 @@ pub(super) fn image_input(body: &Value) -> bool {
                             "input_image" | "image_url" | "image"
                         )
                     });
+                let tool_output_image = matches!(
+                    item.get("type").and_then(Value::as_str),
+                    Some("function_call_output" | "custom_tool_call_output")
+                ) && item.get("output").is_some_and(|output| match output {
+                    Value::Array(_) => content(output),
+                    Value::String(raw) => super::chat_upstream::encoded_images(raw).is_some(),
+                    _ => false,
+                });
                 image
+                    || tool_output_image
                     || ["content", "parts", "input", "messages", "response"]
                         .iter()
                         .any(|key| item.get(*key).is_some_and(content))
@@ -2159,7 +2506,10 @@ mod managed_speed_tests {
     #[test]
     fn desktop_standard_omits_tier_and_explicit_acceleration_survives() {
         let mut managed = HeaderMap::new();
-        managed.insert(CLIENT_SERVICE_TIER_HEADER, CLIENT_SERVICE_TIER_VALUE.parse().unwrap());
+        managed.insert(
+            CLIENT_SERVICE_TIER_HEADER,
+            CLIENT_SERVICE_TIER_VALUE.parse().unwrap(),
+        );
         let policy = RouteServiceTier::Default("ultrafast".into());
         let mut standard = json!({});
         apply_route_service_tier(&mut standard, &managed, Some(&policy));
@@ -2172,7 +2522,8 @@ mod managed_speed_tests {
         let mut external = json!({});
         apply_route_service_tier(&mut external, &HeaderMap::new(), Some(&policy));
         assert_eq!(external["service_tier"], "ultrafast");
-        let member = RouteServiceTier::MemberOverride(crate::models::codex::CodexAppSpeed::Standard);
+        let member =
+            RouteServiceTier::MemberOverride(crate::models::codex::CodexAppSpeed::Standard);
         apply_route_service_tier(&mut external, &managed, Some(&member));
         assert_eq!(external["service_tier"], "default");
     }

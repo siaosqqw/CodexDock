@@ -46,8 +46,7 @@ test('service summary excludes platform placeholders from both generic plans and
     [ag('a', 1, 90), ag('b', 2, 70), ag('c', 3, 20)], [wb('a', 5), wb('b', 6)]);
   assert.deepEqual(summary.visiblePlans.map(row => [row.label, row.count]), [['TEAM', 1]]);
   assert.deepEqual(summary.codexMembers.map(row => row.id), ['team']);
-  assert.deepEqual(summary.platforms.map(row => [row.platform, row.count, row.credits]),
-    [['antigravity', 3, 6], ['workbuddy', 2, 11]]);
+  assert.deepEqual(summary.platforms, []);
 });
 
 test('zero AI credits do not hide Antigravity model limits in service and panel summaries', async () => {

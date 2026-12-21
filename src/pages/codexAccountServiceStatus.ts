@@ -113,6 +113,7 @@ export function buildAccountServiceRows(accounts: readonly CodexAccount[], state
     });
     const status: ServiceStatus = !endpoints.length ? 'outside'
       : !activeEndpoints.length ? 'paused'
+      : entry && activeEndpoints.every(endpoint => members?.get(endpoint)?.channels.every(channel => channel.trialBlocked)) ? 'limited'
       : entry ? entry.testing || entry.retryAt <= now ? 'pending' : 'cooling'
       : !running ? 'stopped'
       : ready ? 'available'
@@ -122,6 +123,7 @@ export function buildAccountServiceRows(accounts: readonly CodexAccount[], state
       nextChange = Math.min(nextChange, entry.retryAt, forcedUntil ?? Infinity);
     }
     let reason: string | undefined;
+    if (status === 'cooling' && entry?.trialTimedOut) reason = '验证超时';
     if (status === 'limited' && members) {
       const channels = activeEndpoints.flatMap(endpoint => members.get(endpoint)?.channels ?? []);
       if (channels.some(channel => channel.auth)) reason = '授权异常';

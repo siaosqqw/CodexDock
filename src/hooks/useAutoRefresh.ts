@@ -28,8 +28,12 @@ async function refreshTasks(): Promise<AutoRefreshSchedulerTask[]> {
     invoke<RefreshConfig>('get_general_config'),
     getCodexAccountGroups(),
     getCodexCustomQuotaRefreshAccountIdsByMinutes(),
-    hydrateDurableUiSettings(),
   ]);
+  try {
+    await hydrateDurableUiSettings();
+  } catch (error) {
+    console.warn('[CodexDock] 界面设置恢复失败，继续配置自动刷新', error);
+  }
   const eligible = createCodexAutomaticQuotaRefreshPredicate(config.codex_auto_refresh_plan_types);
   const tasks: AutoRefreshSchedulerTask[] = [];
   function schedule(key: string, minutes: number, refresh: () => Promise<void>) {

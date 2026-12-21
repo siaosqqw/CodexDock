@@ -18,6 +18,7 @@ test('group timers honor plan filters and survive a disabled global interval wit
     getState: () => state,
   });
   let interval = 15;
+  let durableSettingsError = false;
   let tasks: AutoRefreshSchedulerTask[] = [];
   const requests: string[][] = [];
   const hook = loadHookModule(new URL('./useAutoRefresh.ts', import.meta.url), {
@@ -44,7 +45,11 @@ test('group timers honor plan filters and survive a disabled global interval wit
       }),
     },
     '../utils/codexAutoRefreshPlanScope': { createCodexAutomaticQuotaRefreshPredicate },
-    '../utils/durableUiSettings': { hydrateDurableUiSettings: async () => {} },
+    '../utils/durableUiSettings': {
+      hydrateDurableUiSettings: async () => {
+        if (durableSettingsError) throw new Error('settings unavailable');
+      },
+    },
     '../utils/currentAccountRefresh': {
       CURRENT_ACCOUNT_REFRESH_PREFERENCES_CHANGED_EVENT: 'current-interval-change',
       getAccountRefreshMinutes: () => 1, loadCurrentAccountRefreshMinutesMap: () => ({ codex: 1 }),
@@ -63,4 +68,10 @@ test('group timers honor plan filters and survive a disabled global interval wit
   assert.deepEqual(tasks.map(task => task.key), ['full:codex-group:4']);
   await tasks[0].run();
   assert.deepEqual(requests[requests.length - 1], ['group']);
+
+  durableSettingsError = true;
+  interval = 15;
+  window.dispatchEvent(new Event('config-updated'));
+  await settlePromises();
+  assert.deepEqual(tasks.map(task => task.key), ['full:codex', 'full:codex-group:4']);
 });

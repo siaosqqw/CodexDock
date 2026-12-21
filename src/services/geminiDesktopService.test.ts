@@ -62,12 +62,12 @@ for (const [platform, userAgent, available] of [
       assert.equal(useGeminiAccountStore.getState().currentAccountId, available ? 'cached-account' : null);
       const existing = { sidebar: ['antigravity', 'codex'], more: [id, 'zed'] };
       const sections = resolveClassicPlatformSections(MENU_VISIBLE_PLATFORM_IDS, new Set(), existing);
-      assert.deepEqual(sections.sidebar, existing.sidebar);
-      assert.equal(sections.more.includes(id), available);
+          assert.deepEqual(sections.sidebar, ['codex']);
+          assert.equal(sections.more.includes(id), false);
       const legacy = resolveClassicPlatformSections(MENU_VISIBLE_PLATFORM_IDS, new Set(), {
         ...existing, more: ['zed'],
       });
-      assert.equal(legacy.more.includes(id), available);
+          assert.equal(legacy.more.includes(id), false);
     `], { stdio: 'pipe' });
   });
 }

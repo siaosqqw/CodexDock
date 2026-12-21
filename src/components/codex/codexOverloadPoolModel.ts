@@ -5,7 +5,7 @@ import { isBlockingCodexAccountQuotaError } from '../../utils/codexQuotaError';
 import { codexServiceDisplayRows, getCodexServiceAccountDisplay, getCodexServiceSourceId } from '../../utils/chatgptPlanOverview';
 import { poolHealthIndex, type PoolHealth } from './codexPoolCapacity';
 import { canChooseCodexServiceAuthorization } from '../../utils/codexAccountServiceNavigation';
-import { isCodexApiServiceAcpMember } from '../../utils/codexApiServiceAccountView';
+import { isOfficialCodexAccount } from '../../utils/codexApiServiceAccountView';
 
 export const poolFilters = ['all', 'normal', 'cooling', 'pending', 'quota', 'auth', 'paused', 'unavailable', 'attention'] as const;
 export type OverloadFilter = typeof poolFilters[number];
@@ -36,7 +36,6 @@ export function overloadServiceMembers(members: readonly CodexAccount[], account
 // Only native OAuth credentials can be updated by a targeted Codex login.
 export function poolAuthorizationHint(account: CodexAccount, bound: boolean) {
   if (bound || isCodexChatgptPlanAccount(account)) return '请在对应的官方授权中检查该账号的授权状态。';
-  if (isCodexApiServiceAcpMember(account.id)) return '请在该账号所属的平台重新授权。';
   if (isCodexNewApiAccount(account)) return '请在「账号管理」中打开该账号的「服务面板」检查密钥。';
   if (isCodexApiKeyAccount(account)) return '请在「账号管理」中找到该账号，点击「编辑」更新 API Key。';
   if (!canChooseCodexServiceAuthorization(account)) return '请在「账号管理」中更新该账号的凭据。';
@@ -44,10 +43,13 @@ export function poolAuthorizationHint(account: CodexAccount, bound: boolean) {
 
 export function overloadPoolSnapshot(members: readonly CodexAccount[], entries: readonly CodexOverloadPoolEntry[], now: number,
   scope?: ReturnType<typeof overloadServiceMembers>, state?: PoolHealth, evidence?: readonly CodexAccount[]) {
-  const accounts = scope?.extras.length ? [...members, ...scope.extras] : members;
-  const defaultRows = new Map(codexServiceDisplayRows(members).map(account => [getCodexServiceSourceId(account), account]));
+  const officialMembers = members.filter(isOfficialCodexAccount);
+  const officialEvidence = (evidence ?? members).filter(isOfficialCodexAccount);
+  const officialExtras = scope?.extras.filter(isOfficialCodexAccount) ?? [];
+  const accounts = officialExtras.length ? [...officialMembers, ...officialExtras] : officialMembers;
+  const defaultRows = new Map(codexServiceDisplayRows(officialMembers).map(account => [getCodexServiceSourceId(account), account]));
   const byId = new Map(entries.map(entry => [entry.accountId, entry]));
-  const index = poolHealthIndex(evidence ?? accounts, entries, now, state);
+  const index = poolHealthIndex(officialEvidence.length ? officialEvidence : accounts, entries, now, state);
   const endpoints = new Map<string, CodexAccount[]>();
   for (const account of accounts) {
     const source = getCodexServiceSourceId(account);
@@ -75,8 +77,8 @@ export function overloadPoolSnapshot(members: readonly CodexAccount[], entries: 
     const entry = records[0] ?? channels.find(channel => channel.entry)?.entry;
     // Credential and quota issues belong to a transport, while overload belongs to its source.
     const status: Exclude<OverloadFilter, 'all' | 'attention'> = !active.length ? 'paused'
-      : entry ? entry.testing || entry.retryAt <= now ? 'pending' : 'cooling'
-      : !state || active.some(item => item.ready) ? 'normal'
+      : entry && active.some(item => !item.trialBlocked) ? entry.testing || entry.retryAt <= now ? 'pending' : 'cooling'
+      : !entry && (!state || active.some(item => item.ready)) ? 'normal'
       : active.some(item => item.auth) ? 'auth'
       : active.some(item => item.exhausted || item.reserved || item.quotas.length) ? 'quota'
       : 'unavailable';
@@ -210,7 +212,7 @@ export function poolReportRows(rows: readonly OverloadMember[], matchingCards: r
 
 export function poolMemberAction(row: OverloadMember) {
   // Dedicated routes may not report shared-pool health, but still support manual isolation.
-  if (row.status === 'normal' || (row.status === 'unavailable' && row.origin
+  if (row.status === 'normal' || (row.status === 'unavailable' && !row.entry && row.origin
     && row.channels.some(channel => !channel.paused && !channel.health))) return 'move';
   if (row.status === 'cooling' && row.forcedUntil == null) return 'tryEarly';
 }

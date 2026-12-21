@@ -1351,7 +1351,8 @@
       "command": "啟動指令",
       "hint": "可複製指令手動執行，或點擊下方按鈕直接在終端機執行。",
       "runInTerminal": "在終端機執行"
-    }
+    },
+    "codexDefaultName": "預設執行個體（官方 Codex）"
   },
   "settings": {
     "storageOverview": {
@@ -3439,7 +3440,8 @@
       "forceRefreshRunning": "正在重新整理 Token…",
       "forceRefreshSuccess": "Token 重新整理成功",
       "forceRefreshRetry": "重新檢測",
-      "advancedMaintenanceTitle": "維護與診斷工具"
+      "advancedMaintenanceTitle": "維護與診斷工具",
+      "switchOnly": "僅切換"
     },
     "switch": "切換",
     "switched": "已切換至 {{email}}",
@@ -3997,7 +3999,8 @@
         "affinityChanged": "工作階段偏好已變更或失效，請重新整理。",
         "invalidRequestId": "請求 ID 無效。",
         "settingsChanged": "設定已被其他操作修改，請重試。"
-      }
+      },
+      "selectInstanceLaunch": "選擇要啟動的執行個體"
     },
     "api": {
       "baseUrl": "基礎網址",
@@ -5845,7 +5848,12 @@
         "progress": "正在自動恢復帳號設定（{{attempt}}/{{total}}）",
         "partialUnavailable": "部分帳號暫時無法使用，其他帳號仍可處理請求。請檢查帳號與 Key 綁定。",
         "unavailable": "帳號設定需要恢復。請檢查帳號與 Key 綁定後重試。"
-      }
+      },
+      "defaultBound": "預設執行個體已綁定",
+      "defaultSwitchHint": "預設執行個體是本機官方 Codex。桌面模式下，「僅切換」會關閉用戶端，「切換並啟動」會重新開啟。",
+      "switchOnlyHint": "將所選執行個體切換至 API 服務。若正在執行，會停止並保持關閉。",
+      "configLabel": "服務設定",
+      "configHint": "選擇要調整的服務範圍"
     },
     "apiKey": {
       "renameSuccess": "已重新命名",
@@ -7029,7 +7037,12 @@
         "officialPreflight": "官方預檢未通過；本次未向官方傳送請求。",
         "officialSkipped": "本次略過官方；下方為通道暫停的原始原因。",
         "localPreflight": "本機預檢未通過（未傳送請求）"
-      }
+      },
+      "clientStream": "用戶端協定",
+      "initialLocalPrepare": "初始準備",
+      "firstUpstreamResponse": "發送至第一個可轉發事件",
+      "firstText": "首字",
+      "firstTextHint": "首字從本輪處理開始，計至閘道發出第一段非空正文，不含用戶端渲染、工具呼叫與推理。事件耗時包含代理和握手緩衝，各項起點不同，不能直接相加。"
     },
     "experimentalModels": {
       "defaultReasoning": "預設檔位",
@@ -10928,7 +10941,8 @@
       "sync": "同步",
       "warningsTitle": "警告",
       "resetFilters": "重設篩選",
-      "noMatchingTitle": "沒有相符項目"
+      "noMatchingTitle": "沒有相符項目",
+      "scope": "管理官方 Codex 用戶端及其他執行個體"
     },
     "mcp": {
       "addServer": "新增服務",
@@ -10957,7 +10971,8 @@
       "syncTargets": "同步目標",
       "serversTab": "服務列表",
       "configSectionTitle": "連線設定",
-      "builtinUnavailableHint": "需先安裝 Cockpit CLI 才能啟用內建 MCP 服務。"
+      "builtinUnavailableHint": "需先安裝 Cockpit CLI 才能啟用內建 MCP 服務。",
+      "unsupportedSse": "Codex 不支援 SSE，請使用 STDIO 或 HTTP。"
     },
     "skills": {
       "detailFilesLabel": "檔案",

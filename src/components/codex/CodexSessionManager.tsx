@@ -1882,7 +1882,7 @@ export function CodexSessionManager({ initialView = 'list' }: { initialView?: Se
                 <button
                   className="btn btn-secondary codex-session-manager__action-button"
                   type="button"
-                  title="检查第三方会话切回官方后可能出现的兼容问题"
+                  title="检查历史会话可能出现的兼容问题"
                   onClick={() => void checkCompatibility()}
                   disabled={deleting || loading || syncing || syncingToInstance || repairingVisibility || exporting || importing || !selectedSessions.length}
                 >

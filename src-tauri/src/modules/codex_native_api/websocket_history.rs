@@ -1,5 +1,7 @@
 //! Connection-local replay. Every cached item remains scoped to its original owner.
-use super::super::{contract::ServiceError, identity::rebuild, mapping::Prepared, responses_custom_results};
+use super::super::{
+    contract::ServiceError, identity::rebuild, mapping::Prepared, responses_custom_results,
+};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -33,14 +35,23 @@ impl Checkpoint {
     fn verified_input(&self, body: &Value) -> Option<Vec<Value>> {
         let delta = body.get("input")?.as_array()?;
         let mut previous = self.input.clone();
-        previous.extend(self.output.iter().map(super::super::replay_wire::upstream_item));
+        previous.extend(
+            self.output
+                .iter()
+                .map(super::super::replay_wire::upstream_item),
+        );
         // A live Codex turn can deliver a completed exec group, interleaved
         // agent messages and its late notification before the new user text.
         // Require the group's own pairing proof as well as the merged check.
         if delta.iter().any(|item| item["type"] == "custom_tool_call")
             && delta.iter().all(|item| match item["type"].as_str() {
-                Some("function_call" | "custom_tool_call" | "function_call_output"
-                    | "custom_tool_call_output" | "agent_message") => true,
+                Some(
+                    "function_call"
+                    | "custom_tool_call"
+                    | "function_call_output"
+                    | "custom_tool_call_output"
+                    | "agent_message",
+                ) => true,
                 Some("message") | None => item["role"] == "user",
                 _ => false,
             })
@@ -103,13 +114,19 @@ impl History {
     /// A bounded append may retain only the last fully observed same-owner
     /// parent. Unknown IDs, partial anchors and account/thread moves cannot
     /// authorize hidden preloads on an existing upstream connection.
-    pub fn can_seed_append(&self, prepared: &Prepared, completed_id: Option<&str>, body: &Value) -> bool {
+    pub fn can_seed_append(
+        &self,
+        prepared: &Prepared,
+        completed_id: Option<&str>,
+        body: &Value,
+    ) -> bool {
         self.checkpoint.as_ref().is_some_and(|checkpoint| {
             !checkpoint.connection_local
                 && checkpoint.complete_for_rebuild
                 && checkpoint.owner.matches(prepared)
                 && completed_id == Some(checkpoint.id.as_str())
-                && body.get("previous_response_id").and_then(Value::as_str) == Some(checkpoint.id.as_str())
+                && body.get("previous_response_id").and_then(Value::as_str)
+                    == Some(checkpoint.id.as_str())
                 && !prepared.continuation_recovered
                 && !prepared.rebuild_applied
                 && !prepared.compact
@@ -139,26 +156,46 @@ impl History {
             || prepared.grok_context.is_some()
             || prepared.route.chatgpt_plan
             || prepared.route.wire_api != super::super::contract::WireApi::Responses
-            || source.get("previous_response_id").is_some_and(|id| !id.is_null())
-            || wire.get("previous_response_id").is_some_and(|id| !id.is_null())
-            || source.get("conversation").is_some_and(|value| !value.is_null())
+            || source
+                .get("previous_response_id")
+                .is_some_and(|id| !id.is_null())
+            || wire
+                .get("previous_response_id")
+                .is_some_and(|id| !id.is_null())
+            || source
+                .get("conversation")
+                .is_some_and(|value| !value.is_null())
             || source.get("generate") == Some(&Value::Bool(false))
             || source.get("background") == Some(&Value::Bool(true))
-            || ["/client_metadata/parent_response_id", "/client_metadata/codex/parent_response_id"]
-                .iter().any(|path| source.pointer(path)
-                    .is_some_and(|id| !id.is_null() && id.as_str() != Some(checkpoint.id.as_str())))
+            || [
+                "/client_metadata/parent_response_id",
+                "/client_metadata/codex/parent_response_id",
+            ]
+            .iter()
+            .any(|path| {
+                source
+                    .pointer(path)
+                    .is_some_and(|id| !id.is_null() && id.as_str() != Some(checkpoint.id.as_str()))
+            })
         {
             return None;
         }
         let input = source.get("input")?.as_array()?;
-        let prefix_items = checkpoint.input.len().checked_add(checkpoint.output.len())?;
+        let prefix_items = checkpoint
+            .input
+            .len()
+            .checked_add(checkpoint.output.len())?;
         if prefix_items == 0 || input.len() <= prefix_items {
             return None;
         }
         // Only optional wire annotations may disappear. Text, images, IDs,
         // arguments, tool results and non-empty crypto evidence remain exact.
-        if !checkpoint.input.iter().chain(checkpoint.output.iter())
-            .zip(input).all(|(previous, current)| same_replay_item(previous, current))
+        if !checkpoint
+            .input
+            .iter()
+            .chain(checkpoint.output.iter())
+            .zip(input)
+            .all(|(previous, current)| same_replay_item(previous, current))
         {
             return None;
         }
@@ -205,7 +242,12 @@ impl History {
             .and_then(Value::as_array)
             .ok_or_else(invalid_input)?;
         let mut previous = checkpoint.input.clone();
-        previous.extend(checkpoint.output.iter().map(super::super::replay_wire::upstream_item));
+        previous.extend(
+            checkpoint
+                .output
+                .iter()
+                .map(super::super::replay_wire::upstream_item),
+        );
         body["input"] = Value::Array(extend_input(&previous, input));
         body.as_object_mut().unwrap().remove("previous_response_id");
         Ok((body, Some(checkpoint.owner.clone())))
@@ -255,6 +297,13 @@ impl History {
         self.completed_replay(prepared, &prepared.source_body)
     }
 
+    pub fn prewarm_context(&self) -> (Option<&Value>, Option<&str>) {
+        match &self.prewarm {
+            Some((id, body)) => (Some(body), Some(id)),
+            None => (None, None),
+        }
+    }
+
     pub fn resolve_prewarm(&mut self, mut body: Value) -> Result<Value, ServiceError> {
         let Some((id, previous)) = &self.prewarm else {
             return Ok(body);
@@ -278,6 +327,11 @@ impl History {
     }
 
     pub fn begin(&mut self, prepared: &Prepared) {
+        // A full create can supersede a local warmup without referencing it.
+        // Subsequent appends must use the real turn's response and settings.
+        if prepared.source_body["generate"] != false {
+            self.prewarm = None;
+        }
         self.begin_scope(ReplayOwner::from_prepared(prepared));
         if let Some(input) = prepared
             .replay_body()
@@ -360,7 +414,12 @@ impl History {
         }
         let incoming = body.get("input")?.as_array()?;
         let mut previous = checkpoint.input.clone();
-        previous.extend(checkpoint.output.iter().map(super::super::replay_wire::upstream_item));
+        previous.extend(
+            checkpoint
+                .output
+                .iter()
+                .map(super::super::replay_wire::upstream_item),
+        );
         Some(extend_input(&previous, incoming))
     }
 
@@ -585,7 +644,14 @@ impl History {
             self.call_bytes = self.call_bytes.saturating_sub(old.to_string().len());
             self.order.retain(|old| old != id);
         }
-        self.calls.insert(id.into(), if upstream { super::super::replay_wire::upstream_item(item) } else { item.clone() });
+        self.calls.insert(
+            id.into(),
+            if upstream {
+                super::super::replay_wire::upstream_item(item)
+            } else {
+                item.clone()
+            },
+        );
         self.order.push_back(id.into());
         self.call_bytes += bytes;
         // A single complete call may exceed the auxiliary budget; never discard
@@ -625,13 +691,13 @@ impl History {
         // Index borrowed references once. Prefer complete current input/output
         // and checkpoint calls over the bounded auxiliary LRU, without copying
         // large arguments into an additional repair cache.
-        let previous = self
-            .checkpoint
-            .iter()
-            .flat_map(|checkpoint| {
-                checkpoint.input.iter().map(|item| (item, false))
-                    .chain(checkpoint.output.iter().map(|item| (item, true)))
-            });
+        let previous = self.checkpoint.iter().flat_map(|checkpoint| {
+            checkpoint
+                .input
+                .iter()
+                .map(|item| (item, false))
+                .chain(checkpoint.output.iter().map(|item| (item, true)))
+        });
         let mut available = BTreeMap::new();
         for (item, upstream) in self
             .calls
@@ -663,7 +729,11 @@ impl History {
                     if let Some(id) = item["call_id"].as_str() {
                         if !seen.contains_key(id) {
                             if let Some((call, upstream)) = available.get(id) {
-                                result.push(if *upstream { super::super::replay_wire::upstream_item(call) } else { (*call).clone() });
+                                result.push(if *upstream {
+                                    super::super::replay_wire::upstream_item(call)
+                                } else {
+                                    (*call).clone()
+                                });
                                 seen.insert(id, *call);
                             }
                         }
@@ -685,9 +755,11 @@ fn same_replay_item(previous: &Value, current: &Value) -> bool {
         return false;
     };
     let kind = previous.get("type").and_then(Value::as_str);
-    let model_output = matches!(kind, Some("reasoning" | "function_call" | "custom_tool_call"))
-        || (kind == Some("message")
-            && previous.get("role").and_then(Value::as_str) == Some("assistant"));
+    let model_output = matches!(
+        kind,
+        Some("reasoning" | "function_call" | "custom_tool_call")
+    ) || (kind == Some("message")
+        && previous.get("role").and_then(Value::as_str) == Some("assistant"));
     if !model_output {
         return false;
     }
@@ -696,15 +768,21 @@ fn same_replay_item(previous: &Value, current: &Value) -> bool {
             return true;
         }
         let omitted = current.get(key).is_none_or(Value::is_null);
-        omitted && match key.as_str() {
-            "metadata" | "internal_chat_message_metadata_passthrough" => true,
-            "encrypted_function_args" => kind == Some("function_call")
-                && value.as_array().is_some_and(Vec::is_empty),
-            "content" => kind == Some("reasoning")
-                && previous.get("encrypted_content").and_then(Value::as_str)
-                    .is_some_and(|cipher| !cipher.is_empty()),
-            _ => false,
-        }
+        omitted
+            && match key.as_str() {
+                "metadata" | "internal_chat_message_metadata_passthrough" => true,
+                "encrypted_function_args" => {
+                    kind == Some("function_call") && value.as_array().is_some_and(Vec::is_empty)
+                }
+                "content" => {
+                    kind == Some("reasoning")
+                        && previous
+                            .get("encrypted_content")
+                            .and_then(Value::as_str)
+                            .is_some_and(|cipher| !cipher.is_empty())
+                }
+                _ => false,
+            }
     }) && current.keys().all(|key| previous.contains_key(key))
 }
 fn replayable_output(item: &Value) -> bool {

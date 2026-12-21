@@ -145,7 +145,9 @@ pub trait OverloadGuard: Send + Sync {
     /// Some means the pool owns this rejection and ordinary backoff must be skipped.
     fn reject(&self, reason: &'static str, retry_after: Option<Duration>) -> Option<Duration>;
     fn finish(&self, status: u16, success: bool);
-    fn is_trial(&self) -> bool { false }
+    fn is_trial(&self) -> bool {
+        false
+    }
 }
 
 /// A connected WebSocket uses the original policy independently of HTTP pool churn.
@@ -207,11 +209,15 @@ pub enum RouteServiceTier {
 
 impl Route {
     pub(super) fn websocket_policy(&self) -> Option<&str> {
-        self.transport_identity.as_ref().map(|identity| identity.policy.as_str())
+        self.transport_identity
+            .as_ref()
+            .map(|identity| identity.policy.as_str())
     }
 
     pub(super) fn transport_pool(&self) -> Option<&str> {
-        self.transport_identity.as_ref().map(|identity| identity.pool.as_str())
+        self.transport_identity
+            .as_ref()
+            .map(|identity| identity.pool.as_str())
     }
 
     /// Called only for a real upstream 401, before starting this attempt's refresh.
@@ -222,7 +228,10 @@ impl Route {
         if self.chatgpt {
             return refreshed;
         }
-        matches!(code, Some("invalid_api_key" | "invalid_token" | "token_revoked" | "token_invalidated"))
+        matches!(
+            code,
+            Some("invalid_api_key" | "invalid_token" | "token_revoked" | "token_invalidated")
+        )
     }
 
     pub(super) fn uses_codex_session_mapping(&self) -> bool {
@@ -318,6 +327,7 @@ pub struct ServiceError {
     pub transient_rate_limit: bool,
     /// Local, typed transport evidence; never inferred from an upstream message.
     pub transport_failure: Option<TransportFailureKind>,
+    pub(crate) transport_timed_out: bool,
     /// Proven local build/connect failure before an HTTP request reached upstream.
     /// Timeouts, read failures and WebSocket upgrade failures do not establish this.
     pub upstream_not_sent: bool,
@@ -330,18 +340,20 @@ pub struct ServiceError {
 }
 
 impl ServiceError {
+    pub(crate) fn rebuild_protocol_unavailable() -> Self {
+        Self::new(
+            503,
+            "rebuild_protocol_unavailable",
+            "Context rebuilding requires a Responses account",
+        )
+    }
+
     /// These deadline codes are produced by our transport, never copied from
     /// upstream error text. Retiring a pool grants no permission to replay.
     pub(crate) fn transport_failure_kind(&self) -> Option<TransportFailureKind> {
-        self.transport_failure.or_else(|| match self.code {
-            "upstream_connect_timeout"
-            | "upstream_idle_timeout"
-            | "upstream_timeout"
-            | "websocket_connect_timeout"
-            | "websocket_send_timeout"
-            | "websocket_initial_timeout" => Some(TransportFailureKind::Network),
-            _ => None,
-        })
+        self.transport_failure.or(self
+            .transport_timed_out
+            .then_some(TransportFailureKind::Network))
     }
 
     pub fn new(status: u16, code: &'static str, message: impl Into<String>) -> Self {
@@ -354,6 +366,15 @@ impl ServiceError {
             credential_scope: false,
             transient_rate_limit: false,
             transport_failure: None,
+            transport_timed_out: matches!(
+                code,
+                "upstream_connect_timeout"
+                    | "upstream_idle_timeout"
+                    | "upstream_timeout"
+                    | "websocket_connect_timeout"
+                    | "websocket_send_timeout"
+                    | "websocket_initial_timeout"
+            ),
             upstream_not_sent: false,
             local_rejected_account_id: None,
             owner_quota: None,
@@ -408,7 +429,10 @@ impl ServiceError {
 
     pub(crate) fn account_binding_unavailable(&self) -> bool {
         (self.status == 409 && self.code == "account_binding_unavailable")
-            || self.owner_quota.as_ref().is_some_and(|quota| quota.binding_unavailable)
+            || self
+                .owner_quota
+                .as_ref()
+                .is_some_and(|quota| quota.binding_unavailable)
     }
 }
 
@@ -481,17 +505,27 @@ pub struct WorkbuddyDelegateSelection {
 
 pub trait Host: Send + Sync + 'static {
     /// Local display policy. Account identifiers never become public text.
-    fn switch_notice<'a>(&'a self, _caller: &'a Caller, _from: &'a str,
-        _to: &'a str, _model: &'a str, reason: String) -> BoxFuture<'a, Option<String>> {
+    fn switch_notice<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _from: &'a str,
+        _to: &'a str,
+        _model: &'a str,
+        reason: String,
+    ) -> BoxFuture<'a, Option<String>> {
         Box::pin(async move { Some(reason) })
     }
 
     /// Only native Cockpit listeners may accept a local profile grant. Profile
     /// listeners additionally restrict the grant to their own Codex home.
-    fn permits_acp_profile(&self, _home: &std::path::Path) -> bool { false }
+    fn permits_acp_profile(&self, _home: &std::path::Path) -> bool {
+        false
+    }
 
     #[cfg(test)]
-    fn antigravity_fixture(&self) -> bool { false }
+    fn antigravity_fixture(&self) -> bool {
+        false
+    }
 
     /// Resolve an explicit native-delegate grant before generic routing, history
     /// rebuilding, account reselection or retry policy can run. None preserves
@@ -536,7 +570,9 @@ pub trait Host: Send + Sync + 'static {
     ) {
     }
     fn quota_request_started(&self, _account_id: &str) {}
-    fn check_quota_before_send(&self, _account_id: &str) -> Result<(), ServiceError> { Ok(()) }
+    fn check_quota_before_send(&self, _account_id: &str) -> Result<(), ServiceError> {
+        Ok(())
+    }
     /// Enqueue a bounded single-flight refresh; never perform I/O synchronously.
     fn request_quota_refresh(&self, _account_id: &str) {}
     /// A runtime policy notification; must not perform blocking I/O.
@@ -565,6 +601,14 @@ pub trait Host: Send + Sync + 'static {
     ) -> BoxFuture<'a, bool> {
         Box::pin(async { false })
     }
+    /// Check eligibility without claiming a trial for a non-generating frame.
+    fn pending_trial_available<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _request: &'a RouteRequest,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
     /// Check the complete ACL without selecting a route or spending a trial.
     fn overload_pool_exhausted<'a>(
         &'a self,
@@ -573,7 +617,12 @@ pub trait Host: Send + Sync + 'static {
     ) -> BoxFuture<'a, Option<ServiceError>> {
         Box::pin(async { None })
     }
-    fn overload_attempt(&self, _request_id: &str, _attempt: &super::diagnostics::DiagnosticAttempt) {}
+    fn overload_attempt(
+        &self,
+        _request_id: &str,
+        _attempt: &super::diagnostics::DiagnosticAttempt,
+    ) {
+    }
     fn overload_outcome(&self, _request_id: &str, _outcome: &str, _account_id: Option<&str>) {}
     fn diagnostic(&self, _context: super::diagnostics::DiagnosticContext) -> BoxFuture<'_, ()> {
         Box::pin(async {})
@@ -584,7 +633,10 @@ pub trait Host: Send + Sync + 'static {
     fn reasoning_ceiling<'a>(
         &'a self,
         _caller: &'a Caller,
-    ) -> BoxFuture<'a, Result<Option<crate::models::codex_local_access::CodexReasoningLevel>, ServiceError>> {
+    ) -> BoxFuture<
+        'a,
+        Result<Option<crate::models::codex_local_access::CodexReasoningLevel>, ServiceError>,
+    > {
         Box::pin(async { Ok(None) })
     }
     fn management<'a>(
@@ -651,12 +703,18 @@ pub trait Host: Send + Sync + 'static {
     fn route_auth_rejected(&self, _route: &Route) {}
 
     fn route_quota_exhausted<'a>(
-        &'a self, route: &'a Route, status: u16, retry_after: Option<Duration>,
+        &'a self,
+        route: &'a Route,
+        status: u16,
+        retry_after: Option<Duration>,
     ) -> BoxFuture<'a, ()> {
         self.route_failed_attempt(route, &route.model, status, retry_after, true, None)
     }
     fn route_transient_rate_limited<'a>(
-        &'a self, route: &'a Route, model: &'a str, retry_after: Option<Duration>,
+        &'a self,
+        route: &'a Route,
+        model: &'a str,
+        retry_after: Option<Duration>,
     ) -> BoxFuture<'a, ()> {
         self.route_failed_attempt(route, model, 429, retry_after, false, None)
     }
@@ -682,15 +740,23 @@ pub trait Host: Send + Sync + 'static {
         Box::pin(async { Ok(true) })
     }
     fn authorize<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Caller, ServiceError>>;
-    fn authorize_management<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Caller, ServiceError>> {
+    fn authorize_management<'a>(
+        &'a self,
+        bearer: &'a str,
+    ) -> BoxFuture<'a, Result<Caller, ServiceError>> {
         self.authorize(bearer)
     }
-    fn caller_permit<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Option<Arc<dyn Send + Sync>>, ServiceError>> {
+    fn caller_permit<'a>(
+        &'a self,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Option<Arc<dyn Send + Sync>>, ServiceError>> {
         Box::pin(async { Ok(None) })
     }
     /// A verified rebuild may use an eligible backup before waiting for an exhausted owner.
     fn route_for_rebuild<'a>(
-        &'a self, caller: &'a Caller, request: RouteRequest,
+        &'a self,
+        caller: &'a Caller,
+        request: RouteRequest,
     ) -> BoxFuture<'a, Result<Route, ServiceError>> {
         self.route(caller, request)
     }
@@ -713,8 +779,13 @@ pub trait Host: Send + Sync + 'static {
     /// Validate a control on an already occupied socket without acquiring a
     /// second concurrency permit or selecting a replacement account.
     fn validate_websocket_control<'a>(
-        &'a self, _caller: &'a Caller, _route: &'a Route, _request: &'a RouteRequest,
-    ) -> BoxFuture<'a, Result<(), ServiceError>> { Box::pin(async { Ok(()) }) }
+        &'a self,
+        _caller: &'a Caller,
+        _route: &'a Route,
+        _request: &'a RouteRequest,
+    ) -> BoxFuture<'a, Result<(), ServiceError>> {
+        Box::pin(async { Ok(()) })
+    }
     /// Persist an observed upstream rejection before deciding whether history
     /// can be replayed. Candidate selection and local preflight are not attempts.
     fn observe_official_failure<'a>(

@@ -27,7 +27,11 @@ pub(super) async fn run(
     // A new socket can continue an HTTP request by response ID alone.
     // A generated thread would hide its original response-to-thread lookup.
     if !first["previous_response_id"].is_string()
-        && matches!(super::super::identity::acp_ids(&headers, &first), Ok((None, _))) {
+        && matches!(
+            super::super::identity::acp_ids(&headers, &first),
+            Ok((None, _))
+        )
+    {
         let thread = uuid::Uuid::new_v4()
             .to_string()
             .parse()
@@ -60,7 +64,8 @@ pub(super) async fn run(
             }
         };
         if !super::super::antigravity_acp::is_model(&body)
-            && !super::super::workbuddy_delegate::is_workbuddy_model(&body) {
+            && !super::super::workbuddy_delegate::is_workbuddy_model(&body)
+        {
             let error = ServiceError::new(
                 409,
                 "acp_session_model_changed",
@@ -85,6 +90,11 @@ pub(super) async fn run(
         .unwrap_or(false);
         current.context("GET", "/v1/responses", &headers, capture);
         current.request_size(size);
+        if let Err(error) = super::mapping::reauthorize_websocket(state, &caller, &headers).await {
+            current.fail(&error).await;
+            send_error(state, socket, &error).await;
+            return;
+        }
         current.authorized(&caller, body["model"].as_str().unwrap_or_default());
         if body["generate"] == false {
             let events = history.prewarm(&body);
@@ -166,8 +176,12 @@ pub(super) async fn run(
                         "response":{"id":active_response,"status":"incomplete",
                             "incomplete_details":{"reason":"interrupted"},"output":[]}
                     });
-                    if timed(state, socket.send(Message::Text(interrupted.to_string().into())))
-                        .await.is_err()
+                    if timed(
+                        state,
+                        socket.send(Message::Text(interrupted.to_string().into())),
+                    )
+                    .await
+                    .is_err()
                     {
                         return;
                     }

@@ -813,6 +813,7 @@ export interface CodexOverloadPoolEntry {
   enteredAt: number;
   retryAt: number;
   retryAfterUntil: number | null;
+  trialTimedOut: boolean;
   testing: boolean;
 }
 

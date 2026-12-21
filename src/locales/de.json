@@ -1351,7 +1351,8 @@
       "command": "Startbefehl",
       "hint": "Kopieren Sie den Befehl und führen Sie ihn manuell aus oder starten Sie ihn direkt im Terminal.",
       "runInTerminal": "Im Terminal ausführen"
-    }
+    },
+    "codexDefaultName": "Standardinstanz (offizielles Codex)"
   },
   "settings": {
     "storageOverview": {
@@ -3439,7 +3440,8 @@
       "forceRefreshRunning": "Token wird erneuert…",
       "forceRefreshSuccess": "Token erfolgreich erneuert",
       "forceRefreshRetry": "Erneut prüfen",
-      "advancedMaintenanceTitle": "Wartung & Diagnose"
+      "advancedMaintenanceTitle": "Wartung & Diagnose",
+      "switchOnly": "Nur wechseln"
     },
     "switch": "Wechseln",
     "switched": "Gewechselt zu {{email}}",
@@ -3997,7 +3999,8 @@
         "affinityChanged": "Die Kontopräferenz hat sich geändert oder ist abgelaufen. Bitte aktualisieren.",
         "invalidRequestId": "Ungültige Anfrage-ID.",
         "settingsChanged": "Die Einstellungen wurden anderweitig geändert. Bitte erneut versuchen."
-      }
+      },
+      "selectInstanceLaunch": "Zu startende Instanz auswählen"
     },
     "local": {
       "desc": "Aktuell eingeloggtes Konto aus ~/.codex/auth.json importieren",
@@ -5845,7 +5848,12 @@
         "progress": "Kontokonfiguration wird wiederhergestellt ({{attempt}}/{{total}})",
         "partialUnavailable": "Einige Konten sind nicht verfügbar. Andere Konten können weiterhin Anfragen bedienen. Konto- und Key-Zuordnungen prüfen.",
         "unavailable": "Die Kontokonfiguration muss wiederhergestellt werden. Konto- und Key-Zuordnungen prüfen und erneut versuchen."
-      }
+      },
+      "defaultBound": "Standardinstanz verknüpft",
+      "defaultSwitchHint": "Die Standardinstanz ist der offizielle Codex-Client. Im Desktop-Modus schließt „Nur wechseln“ die App. „Wechseln und starten“ öffnet sie erneut.",
+      "switchOnlyHint": "Die ausgewählte Instanz zum API-Dienst wechseln. Wenn sie läuft, wird sie beendet und bleibt geschlossen.",
+      "configLabel": "Dienstkonfiguration",
+      "configHint": "Den anzupassenden Dienstbereich auswählen"
     },
     "apiKey": {
       "renameSuccess": "Umbenannt",
@@ -7029,7 +7037,12 @@
         "officialPreflight": "Die offizielle Vorprüfung ist fehlgeschlagen; es wurde keine Anfrage an den offiziellen Dienst gesendet.",
         "officialSkipped": "Die offizielle Route wurde für diese Anfrage übersprungen. Unten steht der ursprüngliche Grund der Pause.",
         "localPreflight": "Lokale Vorprüfung fehlgeschlagen (nicht gesendet)"
-      }
+      },
+      "clientStream": "Client-Protokoll",
+      "initialLocalPrepare": "Erste Vorbereitung",
+      "firstUpstreamResponse": "Weiterleitung zum ersten weiterleitbaren Ereignis",
+      "firstText": "Erster Text",
+      "firstTextHint": "Der erste Text wird ab der Verarbeitung dieser Runde bis zum ersten nichtleeren Textdelta gemessen, das vom Gateway weitergeleitet wird. Werkzeugaufrufe, Schlussfolgerungen und Client-Rendering sind ausgeschlossen. Die Ereigniszeit enthält Proxy- und Handshake-Pufferung. Die Startpunkte unterscheiden sich und die Zeiten sind nicht additiv."
     },
     "experimentalModels": {
       "defaultReasoning": "Standardstufe",
@@ -10928,7 +10941,8 @@
       "sync": "Synchronisieren",
       "warningsTitle": "Warnungen",
       "resetFilters": "Filter zurücksetzen",
-      "noMatchingTitle": "Keine Treffer"
+      "noMatchingTitle": "Keine Treffer",
+      "scope": "Offiziellen Codex-Client und weitere Instanzen verwalten"
     },
     "mcp": {
       "addServer": "Server hinzufügen",
@@ -10957,7 +10971,8 @@
       "syncTargets": "Ziele synchronisieren",
       "serversTab": "Server",
       "configSectionTitle": "Verbindung",
-      "builtinUnavailableHint": "Cockpit CLI installieren, um den integrierten MCP-Server zu nutzen."
+      "builtinUnavailableHint": "Cockpit CLI installieren, um den integrierten MCP-Server zu nutzen.",
+      "unsupportedSse": "Codex unterstützt SSE nicht. Verwende STDIO oder HTTP."
     },
     "skills": {
       "detailFilesLabel": "Dateien",

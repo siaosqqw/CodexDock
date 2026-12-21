@@ -13,6 +13,7 @@ mod messages;
 mod tools;
 pub(crate) use tools::ToolContext;
 pub(crate) use tools::unwrap_input;
+pub(crate) use messages::encoded_images;
 
 pub fn responses_to_chat(body: &Value) -> Result<Value, ServiceError> {
     responses_to_chat_inner(body, false)

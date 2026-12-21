@@ -4377,7 +4377,8 @@
         "affinityChanged": "The session preference changed or expired. Refresh to check it.",
         "invalidRequestId": "Invalid request ID.",
         "settingsChanged": "Settings changed in another operation. Please retry."
-      }
+      },
+      "selectInstanceLaunch": "Select instance to launch"
     },
     "api": {
       "baseUrl": "Base URL",
@@ -6107,7 +6108,9 @@
         "progress": "Recovering account configuration ({{attempt}}/{{total}})",
         "partialUnavailable": "Some accounts are unavailable. Other accounts can still serve requests. Check account and Key bindings.",
         "unavailable": "Account configuration needs recovery. Check account and Key bindings, then retry."
-      }
+      },
+      "configLabel": "Service configuration",
+      "configHint": "Choose the service scope to adjust"
     },
     "apiKey": {
       "renameSuccess": "Renamed",
@@ -10968,7 +10971,8 @@
       "syncTargets": "Sync targets",
       "serversTab": "Servers",
       "configSectionTitle": "Connection config",
-      "builtinUnavailableHint": "Install Cockpit CLI first to enable the built-in MCP server."
+      "builtinUnavailableHint": "Install Cockpit CLI first to enable the built-in MCP server.",
+      "unsupportedSse": "Codex does not support SSE. Use STDIO or HTTP."
     },
     "skills": {
       "detailFilesLabel": "Files",

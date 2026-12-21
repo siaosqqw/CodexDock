@@ -135,8 +135,8 @@ fn desk_gateway_summary_counts_only_distinct_available_shared_members() {
     {
         let mut state = runtime.desk_pool.state();
         state.members = Some(HashMap::from([("alias".into(), "a".into())]));
-        state.isolate("busy", CodexOverloadReason::Manual, None, now, None);
-        state.isolate("trial", CodexOverloadReason::Manual, None, now - 301_000, None);
+        state.isolate("busy", CodexOverloadReason::Manual, None, now, None, false);
+        state.isolate("trial", CodexOverloadReason::Manual, None, now - 301_000, None, false);
     }
     assert_eq!(gateway_service_summary(&runtime).as_deref(), Some("运行 · 可用 1 · 满载 1 · 待验 1"));
     assert_eq!(gateway_pulse(&runtime).cooling, 1);

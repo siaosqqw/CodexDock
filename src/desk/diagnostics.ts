@@ -37,6 +37,14 @@ export function versionImpact({ running, busy, activeTurns }: VersionActivity): 
 
 export const deskReleases = [
   {
+    version: '0.12.7',
+    title: '收敛为 Codex 专用工作区',
+    changes: [
+      '隐藏旧第三方平台入口，账号管理和 API 服务不再加载第三方 ACP 账号来源。',
+      '保留官方 Codex 登录、工具、MCP、Skills、实例、会话、API 服务和满载池功能，同时保留迁移所需的兼容模块。',
+    ],
+  },
+  {
     version: '0.12.6',
     title: '账号管理与 API 服务界面优化',
     changes: [

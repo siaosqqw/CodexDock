@@ -31,15 +31,30 @@ tokio::task_local! {
 
 tokio::task_local! {
     static OVERLOAD_TRIAL_ALLOWED: bool;
+    static RESPONSES_REBUILD: ();
 }
 
-/// Only portable, initial inference selections may claim one pending trial.
+/// Only portable inference and verified, safe failover may claim a due trial.
 pub(crate) fn overload_trial_allowed() -> bool {
-    OVERLOAD_TRIAL_ALLOWED.try_with(|allowed| *allowed).unwrap_or(false)
+    OVERLOAD_TRIAL_ALLOWED
+        .try_with(|allowed| *allowed)
+        .unwrap_or(false)
 }
 
-pub(crate) fn with_overload_trial<F: Future>(allowed: bool, future: F) -> impl Future<Output = F::Output> {
+pub(crate) fn with_overload_trial<F: Future>(
+    allowed: bool,
+    future: F,
+) -> impl Future<Output = F::Output> {
     OVERLOAD_TRIAL_ALLOWED.scope(allowed, Box::pin(future))
+}
+
+/// Rebuilt history can only be sent through the Responses protocol.
+pub(crate) fn with_responses_rebuild<F: Future>(future: F) -> impl Future<Output = F::Output> {
+    RESPONSES_REBUILD.scope((), future)
+}
+
+pub(crate) fn requires_responses_rebuild() -> bool {
+    RESPONSES_REBUILD.try_with(|_| ()).is_ok()
 }
 
 impl Execution {
@@ -47,7 +62,10 @@ impl Execution {
         Self::from_deadline(policy.clone(), tracker.deadline(policy.total_timeout))
     }
 
-    pub(super) fn from_deadline(policy: ExecutionPolicy, total_deadline: impl Into<Deadline>) -> Self {
+    pub(super) fn from_deadline(
+        policy: ExecutionPolicy,
+        total_deadline: impl Into<Deadline>,
+    ) -> Self {
         let total_deadline = total_deadline.into();
         let open_deadline = total_deadline.cap(Instant::now() + policy.open_timeout);
         Self {
@@ -74,7 +92,9 @@ impl Execution {
     /// budget. Initial selection and the first send retain their shared budget.
     pub(super) fn renew_open(&self) -> Self {
         Self {
-            open_deadline: self.total_deadline.cap(Instant::now() + self.policy.open_timeout),
+            open_deadline: self
+                .total_deadline
+                .cap(Instant::now() + self.policy.open_timeout),
             ..self.clone()
         }
     }

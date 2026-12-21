@@ -1351,7 +1351,8 @@
       "command": "Comando de inicio",
       "hint": "Copia el comando y ejecútalo manualmente, o lánzalo directamente en la terminal.",
       "runInTerminal": "Ejecutar en terminal"
-    }
+    },
+    "codexDefaultName": "Instancia predeterminada (Codex oficial)"
   },
   "settings": {
     "storageOverview": {
@@ -3439,7 +3440,8 @@
       "forceRefreshRunning": "Actualizando Token…",
       "forceRefreshSuccess": "Token actualizado correctamente",
       "forceRefreshRetry": "Volver a comprobar",
-      "advancedMaintenanceTitle": "Mantenimiento y diagnóstico"
+      "advancedMaintenanceTitle": "Mantenimiento y diagnóstico",
+      "switchOnly": "Cambiar solamente"
     },
     "switch": "Cambiar",
     "switched": "Cambiado a {{email}}",
@@ -3997,7 +3999,8 @@
         "affinityChanged": "La preferencia de sesión cambió o caducó. Actualiza para comprobarla.",
         "invalidRequestId": "ID de solicitud no válido.",
         "settingsChanged": "Otra operación cambió la configuración. Vuelve a intentarlo."
-      }
+      },
+      "selectInstanceLaunch": "Seleccionar instancia para iniciar"
     },
     "local": {
       "desc": "Importa la cuenta actual desde ~/.codex/auth.json",
@@ -5845,7 +5848,12 @@
         "progress": "Restaurando la configuración de cuentas ({{attempt}}/{{total}})",
         "partialUnavailable": "Algunas cuentas no están disponibles. Las demás pueden seguir atendiendo solicitudes. Revisa las cuentas vinculadas a cada Key.",
         "unavailable": "Es necesario recuperar la configuración de las cuentas. Revisa las cuentas vinculadas a cada Key y vuelve a intentarlo."
-      }
+      },
+      "defaultBound": "Instancia predeterminada vinculada",
+      "defaultSwitchHint": "La instancia predeterminada es el cliente oficial de Codex. En modo escritorio, «Cambiar solamente» cierra la aplicación. «Cambiar e iniciar» la vuelve a abrir.",
+      "switchOnlyHint": "Cambia la instancia seleccionada al servicio API. Si está ejecutándose, se detendrá y permanecerá cerrada.",
+      "configLabel": "Configuración del servicio",
+      "configHint": "Elige el alcance del servicio que quieres ajustar"
     },
     "apiKey": {
       "renameSuccess": "Renombrado",
@@ -7029,7 +7037,12 @@
         "officialPreflight": "La comprobación previa oficial falló; no se envió ninguna solicitud al servicio oficial.",
         "officialSkipped": "Esta solicitud omitió la vía oficial; abajo se muestra el motivo original de la pausa.",
         "localPreflight": "Comprobación local fallida (sin enviar)"
-      }
+      },
+      "clientStream": "Protocolo del cliente",
+      "initialLocalPrepare": "Preparación inicial",
+      "firstUpstreamResponse": "Envío al primer evento reenviable",
+      "firstText": "Primer texto",
+      "firstTextHint": "El primer texto se mide desde el procesamiento del turno hasta el primer delta de texto no vacío reenviado por la puerta de enlace. Excluye llamadas de herramientas, razonamiento y renderizado del cliente. El tiempo del evento incluye el almacenamiento en búfer del proxy y del enlace. Los puntos de inicio son distintos y los tiempos no se suman."
     },
     "experimentalModels": {
       "defaultReasoning": "Nivel predeterminado",
@@ -10928,7 +10941,8 @@
       "sync": "Sincronizar",
       "warningsTitle": "Advertencias",
       "resetFilters": "Restablecer filtros",
-      "noMatchingTitle": "Sin coincidencias"
+      "noMatchingTitle": "Sin coincidencias",
+      "scope": "Gestionar el cliente oficial de Codex y otras instancias"
     },
     "mcp": {
       "addServer": "Añadir servidor",
@@ -10957,7 +10971,8 @@
       "syncTargets": "Destinos de sincronización",
       "serversTab": "Servidores",
       "configSectionTitle": "Configuración de conexión",
-      "builtinUnavailableHint": "Instala Cockpit CLI primero para habilitar el MCP integrado."
+      "builtinUnavailableHint": "Instala Cockpit CLI primero para habilitar el MCP integrado.",
+      "unsupportedSse": "Codex no admite SSE. Usa STDIO o HTTP."
     },
     "skills": {
       "detailFilesLabel": "Archivos",

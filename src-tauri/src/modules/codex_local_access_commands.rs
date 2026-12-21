@@ -104,7 +104,11 @@ fn append_eligible_local_access_account_ids(
         if account_id.is_empty() || !requested_seen.insert(account_id.clone()) {
             continue;
         }
-        let reason = if has_acp_catalog(&account_id) {
+        let reason = if account_id.starts_with(ANTIGRAVITY_ACP_SOURCE_PREFIX)
+            || account_id.starts_with(WORKBUDDY_ACP_SOURCE_PREFIX)
+        {
+            Some("third_party_provider")
+        } else if has_acp_catalog(&account_id) {
             None
         } else {
             account_by_id
@@ -206,23 +210,6 @@ pub async fn append_local_access_accounts(
 ) -> Result<CodexLocalAccessAppendAccountsResult, String> {
     ensure_runtime_loaded_without_start().await?;
     let account_ids = normalize_account_id_list(account_ids);
-    let AcpMemberCatalogs {
-        antigravity: antigravity_models, workbuddy: workbuddy_models, skipped,
-    } = if account_ids.iter().any(|id| {
-        id.starts_with(ANTIGRAVITY_ACP_SOURCE_PREFIX) || id.starts_with(WORKBUDDY_ACP_SOURCE_PREFIX)
-    }) {
-        let snapshot = gateway_runtime().lock().await.collection.clone();
-        prepare_acp_pool_members(snapshot.as_ref(), &account_ids, probe_acp_pool_member).await?
-    } else {
-        AcpMemberCatalogs::default()
-    };
-    if account_ids.len() == 1 {
-        if let Some(failure) = skipped.first() {
-            return Err(failure.reason.clone());
-        }
-    }
-    let failed: HashSet<_> = skipped.iter().map(|item| &item.account_id).collect();
-    let account_ids = account_ids.into_iter().filter(|id| !failed.contains(id)).collect();
 
     // Read the latest collection so an append never overwrites other pool edits.
     let update_guard = image_configuration_update_lock().lock().await;
@@ -230,16 +217,6 @@ pub async fn append_local_access_accounts(
         let runtime = gateway_runtime().lock().await;
         runtime.collection.clone()
     };
-    if existing_collection.as_ref().is_some_and(|collection| {
-        collection.gateway_mode != CodexLocalAccessGatewayMode::Native
-    }) {
-        if !antigravity_models.is_empty() {
-            return Err("ANTIGRAVITY_ACP_NATIVE_REQUIRED".into());
-        }
-        if !workbuddy_models.is_empty() {
-            return Err("WORKBUDDY_DELEGATE_NATIVE_SERVICE_REQUIRED".into());
-        }
-    }
     let accounts = tokio::task::spawn_blocking(codex_account::list_accounts_checked)
         .await.map_err(|_| "CODEX_ACCOUNT_LOAD_FAILED".to_string())??;
     let current_account_ids = existing_collection
@@ -251,28 +228,15 @@ pub async fn append_local_access_accounts(
             current_account_ids,
             account_ids,
             &accounts,
-            |id| {
-                antigravity_models.contains_key(id) || workbuddy_models.contains_key(id)
-                    || existing_collection.as_ref().is_some_and(|collection| {
-                        collection.antigravity_account_models.contains_key(id)
-                            || collection.workbuddy_account_models.contains_key(id)
-                    })
-            },
+            |_| false,
         );
 
-    skipped_accounts.extend(skipped);
-    if !added_account_ids.is_empty() || !antigravity_models.is_empty() || !workbuddy_models.is_empty() {
+    if !added_account_ids.is_empty() {
         let mut collection = match existing_collection {
             Some(collection) => collection,
             None => new_local_access_collection()?,
         };
         collection.account_ids = next_account_ids;
-        for (id, models) in antigravity_models {
-            collection.antigravity_account_models.entry(id).or_insert(models);
-        }
-        for (id, models) in workbuddy_models {
-            collection.workbuddy_account_models.entry(id).or_insert(models);
-        }
         collection.chatgpt_plan_service_revision = collection
             .chatgpt_plan_service_revision
             .checked_add(1)
@@ -306,7 +270,7 @@ pub async fn append_local_access_accounts(
 
 #[cfg(test)]
 #[test]
-fn append_accepts_both_acp_catalogs_without_codex_launch_cards() {
+fn append_rejects_third_party_acp_accounts() {
     let workbuddy = "workbuddy-oauth:fixture".to_owned();
     let antigravity = "antigravity-oauth:fixture".to_owned();
     let already_selected = "codex-existing".to_owned();
@@ -317,12 +281,11 @@ fn append_accepts_both_acp_catalogs_without_codex_launch_cards() {
         &[],
         |id| id == workbuddy || id == antigravity,
     );
-    assert_eq!(next, [already_selected, workbuddy.clone(), antigravity.clone()]);
-    assert_eq!(synced, [workbuddy.clone(), antigravity.clone()]);
-    assert_eq!(added, [workbuddy, antigravity]);
-    assert_eq!(skipped.len(), 1);
-    assert_eq!(skipped[0].account_id, unprepared);
-    assert_eq!(skipped[0].reason, "not_found");
+    assert_eq!(next, [already_selected]);
+    assert!(synced.is_empty());
+    assert!(added.is_empty());
+    assert_eq!(skipped.len(), 3);
+    assert!(skipped.iter().all(|item| item.reason == "third_party_provider"));
 }
 
 pub async fn update_local_access_routing_strategy(

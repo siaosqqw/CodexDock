@@ -1351,7 +1351,8 @@
       "command": "Commande de lancement",
       "hint": "Copiez la commande et exécutez-la manuellement, ou lancez-la directement dans le terminal.",
       "runInTerminal": "Exécuter dans le terminal"
-    }
+    },
+    "codexDefaultName": "Instance par défaut (Codex officiel)"
   },
   "settings": {
     "storageOverview": {
@@ -3439,7 +3440,8 @@
       "forceRefreshRunning": "Renouvellement du Token…",
       "forceRefreshSuccess": "Token renouvelé avec succès",
       "forceRefreshRetry": "Revérifier",
-      "advancedMaintenanceTitle": "Maintenance et diagnostic"
+      "advancedMaintenanceTitle": "Maintenance et diagnostic",
+      "switchOnly": "Basculer uniquement"
     },
     "switch": "Basculer",
     "switched": "Basculé vers {{email}}",
@@ -3997,7 +3999,8 @@
         "affinityChanged": "La préférence a changé ou expiré. Actualisez la page.",
         "invalidRequestId": "Identifiant de requête invalide.",
         "settingsChanged": "Les paramètres ont été modifiés ailleurs. Réessayez."
-      }
+      },
+      "selectInstanceLaunch": "Sélectionner l’instance à lancer"
     },
     "local": {
       "desc": "Importer le compte connecté depuis ~/.codex/auth.json",
@@ -5845,7 +5848,12 @@
         "progress": "Restauration de la configuration des comptes ({{attempt}}/{{total}})",
         "partialUnavailable": "Certains comptes sont indisponibles. Les autres peuvent encore traiter les requêtes. Vérifiez les comptes associés aux Key.",
         "unavailable": "La configuration des comptes doit être rétablie. Vérifiez les comptes associés aux Key, puis réessayez."
-      }
+      },
+      "defaultBound": "Instance par défaut liée",
+      "defaultSwitchHint": "L’instance par défaut est le client Codex officiel. En mode bureau, « Basculer uniquement » ferme l’application. « Basculer et démarrer » la rouvre.",
+      "switchOnlyHint": "Basculer l’instance sélectionnée vers le service API. Si elle est active, elle sera arrêtée et restera fermée.",
+      "configLabel": "Configuration du service",
+      "configHint": "Choisissez le périmètre du service à régler"
     },
     "apiKey": {
       "renameSuccess": "Renommé",
@@ -7029,7 +7037,12 @@
         "officialPreflight": "La vérification préalable officielle a échoué ; aucune requête n’a été envoyée au service officiel.",
         "officialSkipped": "La voie officielle a été ignorée pour cette requête ; le motif initial de suspension figure ci-dessous.",
         "localPreflight": "Vérification locale échouée (non envoyé)"
-      }
+      },
+      "clientStream": "Protocole client",
+      "initialLocalPrepare": "Préparation initiale",
+      "firstUpstreamResponse": "Envoi vers le premier événement transférable",
+      "firstText": "Premier texte",
+      "firstTextHint": "Le premier texte est mesuré du traitement du tour jusqu’au premier delta de texte non vide transféré par la passerelle. Les appels d’outils, le raisonnement et le rendu client sont exclus. Le temps de l’événement comprend la mise en tampon du proxy et de la négociation. Les points de départ diffèrent et les durées ne sont pas additives."
     },
     "experimentalModels": {
       "defaultReasoning": "Niveau par défaut",
@@ -10928,7 +10941,8 @@
       "sync": "Synchroniser",
       "warningsTitle": "Avertissements",
       "resetFilters": "Réinitialiser",
-      "noMatchingTitle": "Aucun résultat"
+      "noMatchingTitle": "Aucun résultat",
+      "scope": "Gérer le client Codex officiel et les autres instances"
     },
     "mcp": {
       "addServer": "Ajouter un serveur",
@@ -10957,7 +10971,8 @@
       "syncTargets": "Cibles de synchronisation",
       "serversTab": "Serveurs",
       "configSectionTitle": "Configuration de connexion",
-      "builtinUnavailableHint": "Installez d’abord Cockpit CLI pour activer le MCP intégré."
+      "builtinUnavailableHint": "Installez d’abord Cockpit CLI pour activer le MCP intégré.",
+      "unsupportedSse": "Codex ne prend pas en charge SSE. Utilisez STDIO ou HTTP."
     },
     "skills": {
       "detailFilesLabel": "Fichiers",

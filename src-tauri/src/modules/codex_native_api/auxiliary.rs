@@ -34,7 +34,8 @@ pub(super) async fn http(State(state): State<Arc<AppState>>, request: Request) -
         .unwrap_or_else(IntoResponse::into_response)
 }
 async fn handle(state: Arc<AppState>, request: Request) -> Result<Response, ServiceError> {
-    let mut tracker = Some(state.begin_with_peer(super::server::request_peer(request.extensions()))?);
+    let mut tracker =
+        Some(state.begin_with_peer(super::server::request_peer(request.extensions()))?);
     let result = handle_tracked(state, request, &mut tracker).await;
     if let (Err(error), Some(tracker)) = (&result, tracker.as_mut()) {
         tracker.fail(error).await;
@@ -168,15 +169,24 @@ async fn handle_prepared(
             super::execution::prepare(&state, audio::AudioRequest::parse(&path, &mime, bytes))
                 .await?;
         let (route, response) = match send_portable(
-            &state, &auth, &headers, &audio.model, PortableRequest::Audio(&audio), audio_deadline, tracker,
-        ).await? {
+            &state,
+            &auth,
+            &headers,
+            &audio.model,
+            PortableRequest::Audio(&audio),
+            audio_deadline,
+            tracker,
+        )
+        .await?
+        {
             PortableResponse::Accepted(route, response) => (route, response),
             PortableResponse::Rejected(response) => return Ok(response),
         };
         let status = response.status();
         let response_headers = response.headers().clone();
         if route.chatgpt && !audio.native {
-            let bytes = read_until_limited(&state, response, audio_deadline, 4 * 1024 * 1024).await?;
+            let bytes =
+                read_until_limited(&state, response, audio_deadline, 4 * 1024 * 1024).await?;
             let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             let Some(text) = value.get("text").and_then(Value::as_str) else {
                 let error = ServiceError::new(
@@ -234,10 +244,21 @@ async fn handle_prepared(
         let object = body.as_object_mut().expect("Search body checked above");
         object.remove("prompt_cache_key");
         object.remove("prompt_cache_retention");
-        let search = PortableRequest::Search { body: &body, map_id: search_id.is_some() };
+        let search = PortableRequest::Search {
+            body: &body,
+            map_id: search_id.is_some(),
+        };
         let (route, response) = match send_portable(
-            &state, &auth, &identity_headers, &model, search, None, tracker,
-        ).await? {
+            &state,
+            &auth,
+            &identity_headers,
+            &model,
+            search,
+            None,
+            tracker,
+        )
+        .await?
+        {
             PortableResponse::Accepted(route, response) => (route, response),
             PortableResponse::Rejected(response) => return Ok(response),
         };
@@ -422,7 +443,8 @@ pub(super) async fn websocket(
     State(state): State<Arc<AppState>>,
     request: Request,
 ) -> Result<Response, ServiceError> {
-    let mut tracker = Some(state.begin_with_peer(super::server::request_peer(request.extensions()))?);
+    let mut tracker =
+        Some(state.begin_with_peer(super::server::request_peer(request.extensions()))?);
     let result = websocket_tracked(state, request, &mut tracker).await;
     if let (Err(error), Some(tracker)) = (&result, tracker.as_mut()) {
         tracker.fail(error).await;
@@ -543,7 +565,9 @@ async fn websocket_tracked(
             let mut upstream = match connected {
                 Ok(upstream) => upstream,
                 Err(error) => {
-                    if error.upstream_not_sent { tracker.discard_unsent_attempt(); }
+                    if error.upstream_not_sent {
+                        tracker.discard_unsent_attempt();
+                    }
                     return Err(error);
                 }
             };
@@ -700,7 +724,7 @@ fn auth_headers(incoming: &HeaderMap, route: &Route) -> Result<HeaderMap, Servic
         }
     }
     headers.extend(route.headers.clone());
-    super::server::forward_remote_scope_headers(incoming,route,&mut headers);
+    super::server::forward_remote_scope_headers(incoming, route, &mut headers);
     if !route.chatgpt && route.installation_profile.is_some() {
         // API-key audio is a provider-native endpoint. Its client is still
         // isolated by account, but no Codex installation is sent to it.
@@ -740,15 +764,17 @@ async fn send_portable(
         PortableRequest::Audio(audio) => (format!("audio.{}", audio.operation), &Value::Null),
         PortableRequest::Search { body, .. } => ("search".to_string(), body),
     };
-    let portable = auth.account_id.is_none() && !headers.contains_key("x-cockpit-target-account-id")
+    let portable = auth.account_id.is_none()
+        && !headers.contains_key("x-cockpit-target-account-id")
         && super::mapping::local_quota_references_are_clean(headers, original, false);
     let execution = super::execution::current().expect("auxiliary request execution");
     let mut excluded = Vec::new();
     loop {
         let (route, selection) = super::execution::with_overload_trial(
-            portable && excluded.is_empty(),
+            portable,
             select_excluding(state, auth, headers, model, &operation, None, &excluded),
-        ).await?;
+        )
+        .await?;
         tracker.routed(&auth.caller, &route, model);
         let request = match source {
             PortableRequest::Audio(audio) => {
@@ -758,7 +784,14 @@ async fn send_portable(
                 } else {
                     format!("{base}/audio/{}", audio.operation)
                 };
-                audio.apply(route.client.post(url).headers(auth_headers(headers, &route)?), route.chatgpt, &route.model)?
+                audio.apply(
+                    route
+                        .client
+                        .post(url)
+                        .headers(auth_headers(headers, &route)?),
+                    route.chatgpt,
+                    &route.model,
+                )?
             }
             PortableRequest::Search { body, map_id } => {
                 let mut body = body.clone();
@@ -767,29 +800,61 @@ async fn send_portable(
                     body["model"] = json!(route.model);
                 }
                 if map_id {
-                    body["id"] = json!(mapped.get("session-id").and_then(|v| v.to_str().ok())
+                    body["id"] = json!(mapped
+                        .get("session-id")
+                        .and_then(|v| v.to_str().ok())
                         .ok_or_else(|| invalid("Invalid search identity"))?);
                 }
-                route.client.post(format!("{}/alpha/search", route.base_url.trim_end_matches('/')))
-                    .headers(mapped).json(&body)
+                route
+                    .client
+                    .post(format!(
+                        "{}/alpha/search",
+                        route.base_url.trim_end_matches('/')
+                    ))
+                    .headers(mapped)
+                    .json(&body)
             }
         };
         let response = send_until(state, request, deadline, tracker).await?;
         let status = response.status();
-        if status.is_success() { return Ok(PortableResponse::Accepted(route, response)); }
+        if status.is_success() {
+            return Ok(PortableResponse::Accepted(route, response));
+        }
         let response_headers = response.headers().clone();
         let search = matches!(source, PortableRequest::Search { .. });
-        let bytes = read_until_limited(state, response, deadline,
-            if search { 32 * 1024 * 1024 } else { usize::MAX }).await?;
-        let retry = capture_auxiliary_error(tracker, status.as_u16(), &response_headers, &bytes, search);
-        let code = if route.chatgpt && !search { "audio_upstream_error" } else { "upstream_http_error" };
+        let bytes = read_until_limited(
+            state,
+            response,
+            deadline,
+            if search { 32 * 1024 * 1024 } else { usize::MAX },
+        )
+        .await?;
+        let retry =
+            capture_auxiliary_error(tracker, status.as_u16(), &response_headers, &bytes, search);
+        let code = if route.chatgpt && !search {
+            "audio_upstream_error"
+        } else {
+            "upstream_http_error"
+        };
         let allowed = super::retry::credential_limit_allows(&execution.policy, excluded.len());
         if retry && !allowed {
-            super::retry::check_overload_pool(state, &auth.caller, &selection, execution.total_deadline).await?;
+            super::retry::check_overload_pool(
+                state,
+                &auth.caller,
+                &selection,
+                execution.total_deadline,
+            )
+            .await?;
         }
         if !retry || !portable || !allowed {
-            tracker.complete(status.as_u16(), false, None, Some(code.into())).await;
-            return Ok(PortableResponse::Rejected(downstream_response(status, &response_headers, Body::from(bytes))));
+            tracker
+                .complete(status.as_u16(), false, None, Some(code.into()))
+                .await;
+            return Ok(PortableResponse::Rejected(downstream_response(
+                status,
+                &response_headers,
+                Body::from(bytes),
+            )));
         }
         tracker.attempt_result(status.as_u16(), false, Some(code));
         tracker.release_route();
@@ -805,7 +870,9 @@ async fn select(
     operation: &str,
     preferred: Option<&str>,
 ) -> Result<Route, ServiceError> {
-    select_excluding(state, auth, headers, model, operation, preferred, &[]).await.map(|(route, _)| route)
+    select_excluding(state, auth, headers, model, operation, preferred, &[])
+        .await
+        .map(|(route, _)| route)
 }
 
 async fn select_excluding(
@@ -967,7 +1034,9 @@ async fn send_until(
     let response = match result {
         Ok(response) => response,
         Err(error) => {
-            if error.upstream_not_sent { tracker.discard_unsent_attempt(); }
+            if error.upstream_not_sent {
+                tracker.discard_unsent_attempt();
+            }
             return Err(error);
         }
     };
@@ -1000,7 +1069,9 @@ async fn read_until_limited(
         let next = tokio::select! {_=stop.wait()=>return Err(stopping_error()),v=timed_read(deadline,state.options.idle_timeout,source.next())=>v?};
         match next {
             Some(Ok(chunk)) => {
-                if bytes.len().saturating_add(chunk.len()) > state.options.max_response_bytes.min(limit) {
+                if bytes.len().saturating_add(chunk.len())
+                    > state.options.max_response_bytes.min(limit)
+                {
                     return Err(ServiceError::new(
                         502,
                         "upstream_response_too_large",
@@ -1107,7 +1178,10 @@ async fn rewrite_realtime_message(
         {
             let mut metadata = json!({"client_metadata":{"session_id":id}});
             let headers = rewrite(state, auth, route, &HeaderMap::new(), &mut metadata).await?;
-            if let Some(mapped) = headers.get("session-id").and_then(|value| value.to_str().ok()) {
+            if let Some(mapped) = headers
+                .get("session-id")
+                .and_then(|value| value.to_str().ok())
+            {
                 session["id"] = json!(mapped);
             }
         }
@@ -1122,7 +1196,15 @@ fn stream_response(
     route: Route,
     alpha_search: bool,
 ) -> Result<Response, ServiceError> {
-    stream_response_until(state, response, tracker, route, None, 32 * 1024 * 1024, alpha_search)
+    stream_response_until(
+        state,
+        response,
+        tracker,
+        route,
+        None,
+        32 * 1024 * 1024,
+        alpha_search,
+    )
 }
 fn stream_response_until(
     state: Arc<AppState>,
@@ -1288,12 +1370,16 @@ fn capture_auxiliary_error(
     if alpha_search
         && status == 403
         && value["detail"].as_str().is_some_and(|detail| {
-            detail.trim().eq_ignore_ascii_case("Literature search is unavailable.")
+            detail
+                .trim()
+                .eq_ignore_ascii_case("Literature search is unavailable.")
         })
     {
         tracker.capture_response_error(value["detail"].as_str(), false);
         tracker.capture_request_fault(true);
     }
-    tracker.reject_overload(super::overload::pool_reason(status, "", Some(&value)), wait).is_some()
+    tracker
+        .reject_overload(super::overload::pool_reason(status, "", Some(&value)), wait)
+        .is_some()
         || (status >= 500 && tracker.fail_overload_trial(status, wait))
 }

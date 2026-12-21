@@ -1351,7 +1351,8 @@
       "command": "Polecenie uruchomienia",
       "hint": "Skopiuj polecenie i uruchom je ręcznie albo wykonaj je bezpośrednio w terminalu.",
       "runInTerminal": "Uruchom w terminalu"
-    }
+    },
+    "codexDefaultName": "Instancja domyślna (oficjalny Codex)"
   },
   "settings": {
     "storageOverview": {
@@ -3439,7 +3440,8 @@
       "forceRefreshRunning": "Odświeżanie Token…",
       "forceRefreshSuccess": "Token odświeżony pomyślnie",
       "forceRefreshRetry": "Sprawdź ponownie",
-      "advancedMaintenanceTitle": "Konserwacja i diagnostyka"
+      "advancedMaintenanceTitle": "Konserwacja i diagnostyka",
+      "switchOnly": "Tylko przełącz"
     },
     "switch": "Przełącz",
     "switched": "Przełączono na {{email}}",
@@ -3997,7 +3999,8 @@
         "affinityChanged": "Preferencja sesji uległa zmianie lub wygasła. Odśwież widok.",
         "invalidRequestId": "Nieprawidłowy ID żądania.",
         "settingsChanged": "Inna operacja zmieniła ustawienia. Spróbuj ponownie."
-      }
+      },
+      "selectInstanceLaunch": "Wybierz instancję do uruchomienia"
     },
     "local": {
       "desc": "Importuj bieżące konto z ~/.codex/auth.json",
@@ -5845,7 +5848,12 @@
         "progress": "Przywracanie konfiguracji kont ({{attempt}}/{{total}})",
         "partialUnavailable": "Niektóre konta są niedostępne. Pozostałe mogą nadal obsługiwać żądania. Sprawdź powiązania kont z Key.",
         "unavailable": "Konfiguracja kont wymaga przywrócenia. Sprawdź powiązania kont z Key i spróbuj ponownie."
-      }
+      },
+      "defaultBound": "Powiązano instancję domyślną",
+      "defaultSwitchHint": "Instancja domyślna używa oficjalnego klienta Codex. W trybie pulpitu „Tylko przełącz” zamyka aplikację, a „Przełącz i uruchom” otwiera ją ponownie.",
+      "switchOnlyHint": "Przełącz wybraną instancję na usługę API. Jeśli działa, zostanie zatrzymana i pozostanie zamknięta.",
+      "configLabel": "Konfiguracja usługi",
+      "configHint": "Wybierz zakres usługi do zmiany"
     },
     "apiKey": {
       "renameSuccess": "Zmieniono nazwę",
@@ -7029,7 +7037,12 @@
         "officialPreflight": "Oficjalna kontrola wstępna nie powiodła się; nie wysłano żądania do oficjalnej usługi.",
         "officialSkipped": "W tym żądaniu pominięto oficjalną trasę; poniżej podano pierwotną przyczynę wstrzymania.",
         "localPreflight": "Kontrola lokalna nieudana (nie wysłano)"
-      }
+      },
+      "clientStream": "Protokół klienta",
+      "initialLocalPrepare": "Początkowe przygotowanie",
+      "firstUpstreamResponse": "Wysłanie do pierwszego przekazywalnego zdarzenia",
+      "firstText": "Pierwszy tekst",
+      "firstTextHint": "Pierwszy tekst jest mierzony od przetwarzania tury do pierwszej niepustej zmiany tekstu przekazanej przez bramę. Nie obejmuje wywołań narzędzi, rozumowania ani renderowania klienta. Czas zdarzenia obejmuje buforowanie proxy i uzgadniania. Punkty początkowe są różne, więc czasów nie należy sumować."
     },
     "experimentalModels": {
       "defaultReasoning": "Domyślny poziom",
@@ -10928,7 +10941,8 @@
       "sync": "Synchronizuj",
       "warningsTitle": "Ostrzeżenia",
       "resetFilters": "Resetuj filtry",
-      "noMatchingTitle": "Brak wyników"
+      "noMatchingTitle": "Brak wyników",
+      "scope": "Zarządzaj oficjalnym klientem Codex i dodatkowymi instancjami"
     },
     "mcp": {
       "addServer": "Dodaj serwer",
@@ -10957,7 +10971,8 @@
       "syncTargets": "Cele synchronizacji",
       "serversTab": "Serwery",
       "configSectionTitle": "Konfiguracja połączenia",
-      "builtinUnavailableHint": "Zainstaluj Cockpit CLI, aby włączyć wbudowany serwer MCP."
+      "builtinUnavailableHint": "Zainstaluj Cockpit CLI, aby włączyć wbudowany serwer MCP.",
+      "unsupportedSse": "Codex nie obsługuje SSE. Użyj STDIO lub HTTP."
     },
     "skills": {
       "detailFilesLabel": "Pliki",

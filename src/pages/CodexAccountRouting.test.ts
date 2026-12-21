@@ -29,7 +29,7 @@ test('failure reset respects deliberate pauses, upstream overload, authorization
   const [paused] = overloadPoolSnapshot([local], [], 1000, undefined, { ...snapshot, pausedAccountIds: ['local'] }).cards;
   assert.equal(decide(paused), undefined);
   const [overloaded] = overloadPoolSnapshot([local], [{ accountId: 'local', reason: 'rateLimit', model: 'model',
-    testing: false, enteredAt: 10, retryAt: 2000, retryAfterUntil: 1500 }], 1000, undefined, snapshot).cards;
+    testing: false, trialTimedOut: false, enteredAt: 10, retryAt: 2000, retryAfterUntil: 1500 }], 1000, undefined, snapshot).cards;
   assert.equal(decide(overloaded), undefined);
   const status = { accountId: 'local', accountEmail: health.email, available: false, reasonCode: 'model_excluded', reasonMessage: '' };
   assert.equal(endpointRecoveryAction(failed, [], [{ accountStatuses: [status] }]), undefined);

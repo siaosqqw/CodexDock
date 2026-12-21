@@ -98,7 +98,7 @@ macOS 在线更新会按当前运行架构下载。若要保留通用版，请�
 
 如果官方客户端反复重连，而网关没有收到请求，请检查本机代理是否转发了发往 `127.0.0.1` 或 `localhost` 的流量。使用 HTTP 的客户端可能需要在其启动环境的 `NO_PROXY` 中保留原有条目并加入这两个地址，再重新启动。原窗口接入只写服务商配置，不会改系统代理或正在运行的进程环境。
 
-从第三方服务切回官方后，如果历史会话无法继续，可在「会话管理」选中受影响的会话，点「检查兼容性」按实例预览。检查只读。需要修复时，先退出对应实例，再点「备份并修复」。原始记录会保存在该实例的 `cockpit-history-sanitize-backup` 目录，修复只整理 SQLite 中不兼容的推理字段，原始会话文件保持不变。
+历史会话无法继续时，可在「会话管理」选中受影响的会话，点「检查兼容性」按实例预览。检查只读。需要修复时，先退出对应实例，再点「备份并修复」。原始记录会保存在该实例的 `cockpit-history-sanitize-backup` 目录，修复只整理 SQLite 中不兼容的推理字段，原始会话文件保持不变。
 
 ## 切号与续跑
 
@@ -151,6 +151,6 @@ node scripts/tauri.cjs build --bundles app --ci
 
 开发服务器默认使用 15320 端口。打包脚本同时构建管理 CLI。安装后可运行 `codex-desk-cli doctor --json` 检查与桌面端的连接。前端入口在 `src/App.tsx` 和 `src/desk/`，后端入口在 `src-tauri/src/lib.rs`，迁移逻辑在 `src-tauri/src/modules/desk_migration.rs`。桌面端和 CLI 共用 `crates/cockpit-core/src/modules/data_paths.rs`。
 
-公开版不附带其他平台的客户端密钥。Codex 原生登录和账号管理无需这些密钥。若使用可选的 Antigravity ACP 来源，需在启动进程中配置经授权的 `ANTIGRAVITY_OAUTH_CLIENT_SECRET`，缺少配置会导致该来源无法启动。请勿把密钥放入仓库、Issue 或公开日志。
+公开版不附带其他平台的客户端密钥。Codex 原生登录、账号管理和本机 API 服务无需这些密钥。请勿把密钥放入仓库、Issue 或公开日志。
 
 公开版的持续集成与发布配置在 [GitHub Actions](../.github/workflows) 中。`scripts/release/fixtures/` 中的上游工作流仅用于脚本回归测试。

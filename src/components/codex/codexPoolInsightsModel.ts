@@ -98,7 +98,8 @@ export function poolActivity(policy: Policy, records: ReadonlyMap<string, number
     const observedSince = Math.max(since, row.account.created_at * 1000, last);
     const idle = since > 0 && now - observedSince >= 7 * day && !row.channels.some(channel => channel.health?.performance?.samples);
     const reason = row.status === 'paused' ? row.accountIds.some(id => manual.has(id)) ? '手动暂停' : '授权保护暂停'
-      : row.status === 'cooling' ? '满载冷却中' : row.status === 'pending' ? '等待真实请求验证'
+      : row.status === 'cooling' ? row.entry?.trialTimedOut ? '验证超时，冷却中' : '满载冷却中'
+      : row.status === 'pending' ? row.entry?.testing ? '验证中' : '等待真实请求验证'
       : auth ? '授权异常' : exhausted ? '额度耗尽' : row.channels.some(channel => channel.reserved) ? '额度预留'
       : !row.accountIds.some(id => granted.has(id)) ? row.accountIds.some(id => policy.imageGenerationAccountIds?.includes(id))
         ? '仅图片转发' : '无已启用 Key 授权'

@@ -1102,6 +1102,10 @@ impl<'a> NativeOverloadSelection<'a> {
                     DeskOverloadStatus::Ready { retry_at } if self.can_try && !skip => {
                         self.ready.insert(account.id.clone(), retry_at);
                     }
+                    // A pinned route only dispatches to its owner. Keep due
+                    // alternatives through the quota checks so we can tell
+                    // whether resending full input could actually help.
+                    DeskOverloadStatus::Ready { .. } if !skip && owner.is_some_and(|id| id != account.id) => {}
                     status => {
                         if owner.is_none_or(|id| id == account.id) {
                             blocked = true;
@@ -1121,8 +1125,11 @@ impl<'a> NativeOverloadSelection<'a> {
         Ok(())
     }
 
-    fn prioritize(&self, accounts: &mut [CodexAccount]) {
-        if !self.ready.is_empty() {
+    fn prioritize(&self, accounts: &mut [CodexAccount], prefer_healthy: bool) {
+        if self.ready.is_empty() { return; }
+        if prefer_healthy {
+            accounts.sort_by_key(|account| self.ready.get(&account.id).copied());
+        } else {
             accounts.sort_by_key(|account| self.ready.get(&account.id).copied().unwrap_or(i64::MAX));
         }
     }
@@ -1378,19 +1385,36 @@ async fn native_route_candidates(
     Ok((NativeRouteCandidates { accounts, availability }, local_fallbacks))
 }
 
-// A context rebuild is useful only if another currently healthy member can
-// handle this exact caller and model. No trial, permit, renewal or binding.
-async fn native_quota_backup_available(
+enum NativeBackupCheck {
+    QuotaResend,
+    WebSocketPrewarm,
+}
+
+// Inspect exactly the members a portable real turn could use. This lookup
+// cannot reserve a trial, acquire a permit, renew a credential or bind a thread.
+async fn native_backup_available(
     host: &NativeHostBridge,
     caller: &native_contract::Caller,
     request: &native_contract::RouteRequest,
+    check: NativeBackupCheck,
 ) -> Result<bool, native_contract::ServiceError> {
-    if host.overload_pool(caller).is_none() || request.target_account_id.is_some()
-        || request.preferred_account_id.is_some() || request.excluded_account_ids.is_empty()
+    let Some(pool) = host.overload_pool(caller) else { return Ok(false) };
+    if request.target_account_id.is_some()
+        || request.preferred_account_id.is_some() || request.capability_fallback_from.is_some()
         || request.force_refresh || native_api::execution::has_thread_choice()
         || !matches!(request.auxiliary.as_deref(), None | Some("responses.websocket"))
     {
         return Ok(false);
+    }
+    if matches!(check, NativeBackupCheck::WebSocketPrewarm) {
+        // Avoid a second account lookup on ordinary warmups. A due entry
+        // only enables the read-only key and model checks below.
+        let now = now_ms();
+        if request.auxiliary.is_none()
+            || !pool.state().data.entries.values().any(|entry| !entry.testing && entry.retry_at <= now)
+        {
+            return Ok(false);
+        }
     }
     let collection = host.collection().await?;
     let key = native_caller_key(&collection, caller)?;
@@ -1398,7 +1422,9 @@ async fn native_quota_backup_available(
     let mut plan = native_model_route_plan(&collection, key, &model)?;
     // The caller may have edited its grant since opening the socket. A new
     // singleton grant cannot authorize recovery for an unrelated old owner.
-    if !request.excluded_account_ids.iter().any(|id| plan.account_ids.contains(id)) {
+    if matches!(check, NativeBackupCheck::QuotaResend)
+        && !request.excluded_account_ids.iter().any(|id| plan.account_ids.contains(id))
+    {
         return Ok(false);
     }
     plan.inspect_only = true;
@@ -1406,10 +1432,14 @@ async fn native_quota_backup_available(
         host, caller, &collection, key, &plan, request, plan.account_ids.clone(),
     ).await?;
     let mut overload = NativeOverloadSelection::new(host, caller, true);
+    overload.can_try = true;
     let ranked = native_rank_candidates(
         host, caller, &collection, key, &plan, request, candidates, &mut overload, false,
     )?;
-    Ok(!ranked.soft_fallback && !ranked.accounts.is_empty())
+    Ok(match check {
+        NativeBackupCheck::QuotaResend => !ranked.soft_fallback && !ranked.accounts.is_empty(),
+        NativeBackupCheck::WebSocketPrewarm => ranked.accounts.iter().any(|account| overload.ready.contains_key(&account.id)),
+    })
 }
 
 // At a retry or replay boundary, inspect the original authorized scope only.
@@ -1427,6 +1457,9 @@ async fn native_overload_pool_exhausted(
     let mut request = request.clone();
     request.excluded_account_ids.clear();
     let mut overload = NativeOverloadSelection::new(host, caller, true);
+    // A spent turn budget does not mean the next portable turn has no route.
+    overload.can_try = request.preferred_account_id.is_none() && !request.force_refresh
+        && request.capability_fallback_from.is_none() && !native_api::execution::has_thread_choice();
     if request.auxiliary.as_deref() == Some("images.overload_check") {
         let image = native_contract::ImageRouteRequest {
             model: Some(request.model.clone()),
@@ -1448,7 +1481,8 @@ async fn native_overload_pool_exhausted(
     } else {
         let key = native_caller_key(&collection, caller).ok()?;
         let model = native_model_for_key(&collection, key, &request.model).ok()?;
-        let plan = native_model_route_plan(&collection, key, &model).ok()?;
+        let mut plan = native_model_route_plan(&collection, key, &model).ok()?;
+        plan.inspect_only = true;
         native_resolve_route_owner(host, caller, &collection, &plan, &mut request).await.ok()?;
         let candidates = native_route_candidates(host, caller, &collection, key, &plan, &request, plan.account_ids.clone())
             .await.ok()?.0;
@@ -1495,6 +1529,14 @@ fn native_rank_candidates(
     )?;
     let pinned = request.preferred_account_id.is_some() || request.target_account_id.is_some()
         || request.capability_fallback_from.is_some();
+    // Filter before choosing a card for each identity. A preferred Chat card
+    // must not hide a compatible Responses card or its remaining cooldown.
+    if !pinned && native_api::execution::requires_responses_rebuild() && !accounts.is_empty() {
+        accounts.retain(|account| matches!(native_wire_api(account), Ok(native_contract::WireApi::Responses)));
+        if accounts.is_empty() {
+            return Err(native_contract::ServiceError::rebuild_protocol_unavailable());
+        }
+    }
     if let Some(pool) = overload.pool {
         pool.deduplicate_candidates(&mut accounts, collection, key, request.preferred_account_id.as_deref());
     }
@@ -1890,7 +1932,8 @@ async fn native_select_route_once(
             return Err(native_binding_unavailable_error(closest_cooldown));
         }
     }
-    overload.prioritize(&mut accounts);
+    let prefer_healthy = !request.excluded_account_ids.is_empty();
+    overload.prioritize(&mut accounts, prefer_healthy);
     let soft_affinity_selected = !soft_fallback && !confirmed_quota_failover
         && preferred.as_ref().is_some_and(|id| accounts.first().is_some_and(|account| &account.id == id));
     let has_ready_backups = accounts.len() > 1;
@@ -2068,7 +2111,7 @@ async fn native_select_route_once(
             soft_fallback = true;
             soft_candidates.sort_by_key(|(wait, _)| *wait);
             accounts.extend(soft_candidates.drain(..).map(|(_, account)| account));
-            overload.prioritize(&mut accounts);
+            overload.prioritize(&mut accounts, prefer_healthy);
         }
         if accounts.is_empty() {
             if request.capability_fallback_from.is_some() {

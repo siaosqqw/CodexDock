@@ -1351,7 +1351,8 @@
       "command": "起動コマンド",
       "hint": "コマンドをコピーして手動で実行するか、下のボタンからターミナルで直接実行できます。",
       "runInTerminal": "ターミナルで実行"
-    }
+    },
+    "codexDefaultName": "既定のインスタンス（公式 Codex）"
   },
   "settings": {
     "storageOverview": {
@@ -3439,7 +3440,8 @@
       "forceRefreshRunning": "Tokenを更新中…",
       "forceRefreshSuccess": "Tokenを更新しました",
       "forceRefreshRetry": "再検出",
-      "advancedMaintenanceTitle": "保守・診断ツール"
+      "advancedMaintenanceTitle": "保守・診断ツール",
+      "switchOnly": "切り替えのみ"
     },
     "switch": "切替",
     "switched": "{{email}} に切り替えました",
@@ -3997,7 +3999,8 @@
         "affinityChanged": "セッションの優先設定が変更されたか、期限切れです。更新してください。",
         "invalidRequestId": "リクエスト ID が無効です。",
         "settingsChanged": "別の操作で設定が変更されました。再試行してください。"
-      }
+      },
+      "selectInstanceLaunch": "起動するインスタンスを選択"
     },
     "local": {
       "desc": "~/.codex/auth.json から現在ログイン中のアカウントをインポート",
@@ -5845,7 +5848,12 @@
         "progress": "アカウント設定を自動復旧中（{{attempt}}/{{total}}）",
         "partialUnavailable": "一部のアカウントは利用できません。他のアカウントは引き続き利用できます。アカウントと Key の紐付けを確認してください。",
         "unavailable": "アカウント設定の復旧が必要です。アカウントと Key の紐付けを確認して再試行してください。"
-      }
+      },
+      "defaultBound": "既定のインスタンスを関連付け済み",
+      "defaultSwitchHint": "既定のインスタンスは公式 Codex クライアントです。デスクトップモードでは「切り替えのみ」でアプリを閉じ、「切り替えて起動」で再度開きます。",
+      "switchOnlyHint": "選択したインスタンスを API サービスに切り替えます。実行中の場合は停止したままになります。",
+      "configLabel": "サービス設定",
+      "configHint": "調整するサービス範囲を選択"
     },
     "apiKey": {
       "renameSuccess": "名前を変更しました",
@@ -7029,7 +7037,12 @@
         "officialPreflight": "公式経路の事前確認に失敗しました。公式サービスにはリクエストを送信していません。",
         "officialSkipped": "今回は公式経路を省略しました。以下は経路が停止された元の理由です。",
         "localPreflight": "ローカル事前確認失敗（未送信）"
-      }
+      },
+      "clientStream": "クライアントプロトコル",
+      "initialLocalPrepare": "初期準備",
+      "firstUpstreamResponse": "最初の転送可能なイベントへの送出",
+      "firstText": "最初のテキスト",
+      "firstTextHint": "最初のテキストは、ターン処理からゲートウェイが転送した最初の空でないテキストデルタまでです。ツール呼び出し、推論、クライアント描画は含みません。イベント時間にはプロキシとハンドシェイクのバッファリングが含まれます。開始点が異なるため時間は加算できません。"
     },
     "experimentalModels": {
       "defaultReasoning": "既定の推論強度",
@@ -10928,7 +10941,8 @@
       "sync": "同期",
       "warningsTitle": "警告",
       "resetFilters": "絞り込みを解除",
-      "noMatchingTitle": "一致する項目がありません"
+      "noMatchingTitle": "一致する項目がありません",
+      "scope": "公式 Codex クライアントと追加インスタンスを管理"
     },
     "mcp": {
       "addServer": "サーバーを追加",
@@ -10957,7 +10971,8 @@
       "syncTargets": "同期対象",
       "serversTab": "サーバー",
       "configSectionTitle": "接続設定",
-      "builtinUnavailableHint": "組み込み MCP を有効にするには Cockpit CLI が必要です。"
+      "builtinUnavailableHint": "組み込み MCP を有効にするには Cockpit CLI が必要です。",
+      "unsupportedSse": "Codex は SSE に対応していません。STDIO または HTTP を使用してください。"
     },
     "skills": {
       "detailFilesLabel": "ファイル",

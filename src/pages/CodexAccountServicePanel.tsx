@@ -3,7 +3,6 @@ import { CodexAccountBatches } from '../components/codex/CodexAccountBatches';
 import { Countdown } from '../components/codex/CodexOverloadPool';
 import { CodexSpeedControl } from '../components/codex/CodexSpeedControl';
 import { CodexAccountProxyCard } from '../components/codex/CodexAccountProxyCard';
-import { acpSource } from '../services/acpCodexService';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ChevronRight, X } from 'lucide-react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
@@ -30,6 +29,7 @@ const poolLabels: Record<DefaultPoolFilter, string> = {
 const reasons: Record<CodexOverloadPoolEntry['reason'], string> = {
   manual: '手动移入', overload: '上游满载', rateLimit: '429 限流', modelCapacity: '模型拥堵', trialFailed: '试用失败',
 };
+const pendingHint = '冷却已结束。下一条可切换的请求会试用获准的账号，成功后恢复。';
 const formatTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' }).format;
 
 interface Props {
@@ -49,6 +49,7 @@ interface Props {
 export function CodexAccountServicePanel(props: Props) {
   const { view, active, onFilter, onPoolFilter } = props;
   const { detail, counts, total, filter, poolFilter, poolCounts } = view;
+  const showPending = (poolFilter ?? filter) === 'pending' && (poolCounts?.pending ?? counts.get('pending') ?? 0) > 0;
   const selected = props.selected.size ? view.filteredAccounts.filter(account => props.selected.has(account.id)) : [];
   return <>
     <div className="dock-service-filters" role="group" aria-label="按 API 状态筛选">
@@ -62,18 +63,22 @@ export function CodexAccountServicePanel(props: Props) {
           const count = poolCounts[value];
           if (value !== 'all' && !count && value !== poolFilter) return null;
           return <button type="button" key={value} data-status={value} aria-pressed={value === poolFilter}
-            title={value === 'attention' ? '需人工处理的授权或调度问题，可能同时属于其他状态' : undefined}
+            title={value === 'pending' ? pendingHint : value === 'attention' ? '需人工处理的授权或调度问题，可能同时属于其他状态' : undefined}
             onClick={() => onPoolFilter(value)}>{poolLabels[value]} <span>{count}</span></button>;
         })
         : filters.map(value => {
           const count = value === 'all' ? total : counts.get(value) ?? 0;
           if (value !== 'all' && !count && value !== filter) return null;
           return <button type="button" key={value} data-status={value} aria-pressed={value === filter}
+            title={value === 'pending' ? pendingHint : undefined}
             onClick={() => onFilter(value)}>
             {value === 'all' ? '不限状态' : serviceStatusLabels[value]} <span>{count}</span>
           </button>;
         })}
-      {view.smart && <span className="dock-smart-hint">优先可用账号，再按剩余额度排序</span>}
+      {showPending && view.state ? <span className="dock-smart-hint">
+        {view.state.running ? '可切换的请求会自动验证账号，成功后恢复。没有可用账号时，会在重试上限内依次试用。'
+          : 'API 服务已停止，启动后将用真实请求验证。'}
+      </span> : view.smart && <span className="dock-smart-hint">优先可用账号，再按剩余额度排序</span>}
       {view.fromService && <button type="button" className="dock-service-return" onClick={view.backToService}>
         <ArrowLeft size={14} aria-hidden />返回 API 服务
       </button>}
@@ -144,15 +149,17 @@ function AccountDetails(props: Props & { account: CodexAccount; row?: AccountSer
         {entry && <section>
           <h3>满载池</h3>
           <dl>
-            <dt>移入原因</dt><dd>{reasons[entry.reason]}</dd>
+            <dt>移入原因</dt><dd>{entry.trialTimedOut ? '验证超时' : reasons[entry.reason]}</dd>
             {entry.model && <><dt>触发模型</dt><dd>{entry.model}</dd></>}
             <dt>移入时间</dt><dd>{formatTime(entry.enteredAt)}</dd>
             <dt>最早试用</dt><dd>{formatTime(entry.retryAt)}</dd>
             {row?.status === 'cooling' && <><dt>剩余冷却</dt><dd><Countdown until={entry.retryAt} visible={props.active} /></dd></>}
           </dl>
           {row?.forcedUntil && <p>上游要求等待至 {formatTime(row.forcedUntil)}，暂时无法提前试用。</p>}
-          <p>{entry.testing ? '正在用真实请求验证，其他并发请求继续使用健康账号。'
-            : '冷却结束后，用下一条符合条件的真实请求验证。成功后自动恢复，不额外发送探测请求。'}</p>
+          <p>{row?.status === 'limited' ? '满载冷却已结束。解除当前限制后，账号才能参与真实请求验证。'
+            : row?.status === 'paused' ? '恢复调度后，账号仍需通过真实请求验证。'
+            : entry.testing ? '正在用一条真实请求验证，成功后自动恢复。验证期间该账号不接其他请求。'
+            : '冷却结束后，每个账号只接一条符合条件的真实请求验证，成功后自动恢复，不做后台探测。没有可用账号时，可切换的请求会在重试上限内依次试用待验证账号。生图和改图优先用健康账号。'}</p>
         </section>}
         {view.relatedAccounts.length > 0 && <section className="dock-account-aliases">
           <h3>同一账号的其他记录</h3>
@@ -171,7 +178,7 @@ function AccountDetails(props: Props & { account: CodexAccount; row?: AccountSer
             {item.resetText && <small>{item.resetText} 重置</small>}
           </div>) : <p>暂无额度窗口数据</p>}
         </section>
-        {!serviceOnly && !acpSource(account) && <>
+        {!serviceOnly && <>
           {renderDetails(account)}
           <section className="dock-account-preferences">
             <h3>启动偏好</h3>

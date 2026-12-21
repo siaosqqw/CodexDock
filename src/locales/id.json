@@ -1398,7 +1398,8 @@
       "command": "Perintah peluncuran",
       "hint": "Salin perintah lalu jalankan secara manual, atau eksekusi langsung di terminal.",
       "runInTerminal": "Jalankan di terminal"
-    }
+    },
+    "codexDefaultName": "Instans default (Codex resmi)"
   },
   "settings": {
     "storageOverview": {
@@ -3486,7 +3487,8 @@
       "forceRefreshRunning": "Menyegarkan Token…",
       "forceRefreshSuccess": "Token berhasil disegarkan",
       "forceRefreshRetry": "Periksa lagi",
-      "advancedMaintenanceTitle": "Pemeliharaan & Diagnostik"
+      "advancedMaintenanceTitle": "Pemeliharaan & Diagnostik",
+      "switchOnly": "Hanya beralih"
     },
     "switch": "Ganti",
     "switched": "Beralih ke {{email}}",
@@ -4047,7 +4049,8 @@
         "affinityChanged": "Preferensi sesi berubah atau kedaluwarsa. Muat ulang untuk memeriksanya.",
         "invalidRequestId": "ID permintaan tidak valid.",
         "settingsChanged": "Pengaturan diubah oleh operasi lain. Coba lagi."
-      }
+      },
+      "selectInstanceLaunch": "Pilih instans untuk diluncurkan"
     },
     "api": {
       "baseUrl": "URL Dasar",
@@ -5892,7 +5895,12 @@
         "progress": "Memulihkan konfigurasi akun ({{attempt}}/{{total}})",
         "partialUnavailable": "Beberapa akun tidak tersedia. Akun lain masih dapat melayani permintaan. Periksa akun yang terhubung ke Key.",
         "unavailable": "Konfigurasi akun perlu dipulihkan. Periksa akun yang terhubung ke Key, lalu coba lagi."
-      }
+      },
+      "defaultBound": "Instans default tertaut",
+      "defaultSwitchHint": "Instans default adalah klien Codex resmi. Dalam mode desktop, “Hanya beralih” menutup aplikasi. “Beralih dan mulai” membukanya kembali.",
+      "switchOnlyHint": "Alihkan instans yang dipilih ke layanan API. Jika sedang berjalan, instans akan dihentikan dan tetap tertutup.",
+      "configLabel": "Konfigurasi layanan",
+      "configHint": "Pilih cakupan layanan yang akan disesuaikan"
     },
     "apiKey": {
       "renameSuccess": "Berhasil diganti nama",
@@ -7076,7 +7084,12 @@
         "officialPreflight": "Pemeriksaan awal resmi gagal; tidak ada permintaan yang dikirim ke layanan resmi.",
         "officialSkipped": "Jalur resmi dilewati untuk permintaan ini; alasan awal penjedaan ditampilkan di bawah.",
         "localPreflight": "Pemeriksaan lokal gagal (tidak dikirim)"
-      }
+      },
+      "clientStream": "Protokol klien",
+      "initialLocalPrepare": "Persiapan awal",
+      "firstUpstreamResponse": "Kirim ke peristiwa pertama yang dapat diteruskan",
+      "firstText": "Teks pertama",
+      "firstTextHint": "Teks pertama diukur dari pemrosesan giliran hingga delta teks tidak kosong pertama yang diteruskan gateway. Panggilan alat, penalaran, dan perenderan klien tidak disertakan. Waktu peristiwa mencakup buffering proxy dan jabat tangan. Titik awal berbeda sehingga waktunya tidak dapat dijumlahkan."
     },
     "experimentalModels": {
       "defaultReasoning": "Tingkat bawaan",
@@ -10928,7 +10941,8 @@
       "sync": "Sinkronkan",
       "warningsTitle": "Peringatan",
       "resetFilters": "Atur ulang filter",
-      "noMatchingTitle": "Tidak ada hasil"
+      "noMatchingTitle": "Tidak ada hasil",
+      "scope": "Kelola klien Codex resmi dan instans tambahan"
     },
     "mcp": {
       "addServer": "Tambah server",
@@ -10957,7 +10971,8 @@
       "syncTargets": "Target sinkronisasi",
       "serversTab": "Server",
       "configSectionTitle": "Konfigurasi koneksi",
-      "builtinUnavailableHint": "Pasang Cockpit CLI dahulu untuk mengaktifkan MCP bawaan."
+      "builtinUnavailableHint": "Pasang Cockpit CLI dahulu untuk mengaktifkan MCP bawaan.",
+      "unsupportedSse": "Codex tidak mendukung SSE. Gunakan STDIO atau HTTP."
     },
     "skills": {
       "detailFilesLabel": "Berkas",

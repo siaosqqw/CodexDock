@@ -1351,7 +1351,8 @@
       "command": "Příkaz ke spuštění",
       "hint": "Zkopírujte příkaz a spusťte ho ručně, nebo ho spusťte přímo v terminálu.",
       "runInTerminal": "Spustit v terminálu"
-    }
+    },
+    "codexDefaultName": "Výchozí instance (oficiální Codex)"
   },
   "settings": {
     "storageOverview": {
@@ -3439,7 +3440,8 @@
       "forceRefreshRunning": "Obnovování Token…",
       "forceRefreshSuccess": "Token byl úspěšně obnoven",
       "forceRefreshRetry": "Zkontrolovat znovu",
-      "advancedMaintenanceTitle": "Údržba a diagnostika"
+      "advancedMaintenanceTitle": "Údržba a diagnostika",
+      "switchOnly": "Pouze přepnout"
     },
     "switch": "Přepnout",
     "switched": "Přepnuto na {{email}}",
@@ -3997,7 +3999,8 @@
         "affinityChanged": "Předvolba relace se změnila nebo vypršela. Obnovte údaje.",
         "invalidRequestId": "Neplatné ID požadavku.",
         "settingsChanged": "Jiná operace změnila nastavení. Zkuste to znovu."
-      }
+      },
+      "selectInstanceLaunch": "Vybrat instanci ke spuštění"
     },
     "local": {
       "desc": "Importovat aktuální účet z ~/.codex/auth.json",
@@ -5845,7 +5848,12 @@
         "progress": "Obnovování nastavení účtů ({{attempt}}/{{total}})",
         "partialUnavailable": "Některé účty nejsou dostupné. Ostatní mohou dál zpracovávat požadavky. Zkontrolujte propojení účtů s Key.",
         "unavailable": "Je třeba obnovit nastavení účtů. Zkontrolujte propojení účtů s Key a zkuste to znovu."
-      }
+      },
+      "defaultBound": "Výchozí instance je propojena",
+      "defaultSwitchHint": "Výchozí instance používá oficiálního klienta Codex. V režimu plochy aplikaci „Pouze přepnout“ zavře, zatímco „Přepnout a spustit“ ji znovu otevře.",
+      "switchOnlyHint": "Přepněte vybranou instanci na službu API. Pokud běží, zastaví se a zůstane zavřená.",
+      "configLabel": "Konfigurace služby",
+      "configHint": "Vyberte rozsah služby, který chcete upravit"
     },
     "apiKey": {
       "renameSuccess": "Přejmenováno",
@@ -7029,7 +7037,12 @@
         "officialPreflight": "Oficiální předběžná kontrola selhala; oficiální službě nebyl odeslán žádný požadavek.",
         "officialSkipped": "Oficiální trasa byla pro tento požadavek přeskočena; původní důvod pozastavení je uveden níže.",
         "localPreflight": "Místní kontrola selhala (neodesláno)"
-      }
+      },
+      "clientStream": "Protokol klienta",
+      "initialLocalPrepare": "Počáteční příprava",
+      "firstUpstreamResponse": "Odeslání na první předatelnou událost",
+      "firstText": "První text",
+      "firstTextHint": "První text se měří od zpracování tahu po první neprázdnou textovou změnu předanou bránou. Nezahrnuje volání nástrojů, uvažování ani vykreslení klienta. Čas události obsahuje vyrovnávací paměť proxy a handshake. Počáteční body se liší, takže časy nelze sčítat."
     },
     "experimentalModels": {
       "defaultReasoning": "Výchozí úroveň",
@@ -10928,7 +10941,8 @@
       "sync": "Synchronizovat",
       "warningsTitle": "Upozornění",
       "resetFilters": "Obnovit filtry",
-      "noMatchingTitle": "Žádné shody"
+      "noMatchingTitle": "Žádné shody",
+      "scope": "Spravovat oficiálního klienta Codex a další instance"
     },
     "mcp": {
       "addServer": "Přidat server",
@@ -10957,7 +10971,8 @@
       "syncTargets": "Cíle synchronizace",
       "serversTab": "Servery",
       "configSectionTitle": "Nastavení připojení",
-      "builtinUnavailableHint": "Nejprve nainstalujte Cockpit CLI pro aktivaci vestavěného MCP."
+      "builtinUnavailableHint": "Nejprve nainstalujte Cockpit CLI pro aktivaci vestavěného MCP.",
+      "unsupportedSse": "Codex nepodporuje SSE. Použijte STDIO nebo HTTP."
     },
     "skills": {
       "detailFilesLabel": "Soubory",

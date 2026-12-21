@@ -281,7 +281,8 @@ async fn native_image_route_once(
         )
         .with_retry_after(closest_cooldown), availability, pinned));
     }
-    overload.prioritize(&mut accounts);
+    // Leave trials for text whenever a healthy image source can take the work.
+    overload.prioritize(&mut accounts, true);
     let (account, account_permit, image_permit, overload_guard) = loop {
         let (position, account_permit, image_permit) =
             native_acquire_image_source_permits(host, &collection, &accounts, &overload).await?;
@@ -445,7 +446,7 @@ async fn native_acquire_image_source_permits(
             .collect::<Result<Vec<_>, _>>()?;
         candidates.sort_by_key(|(index, gate)| {
             (
-                overload.ready.get(&accounts[*index].id).copied().unwrap_or(i64::MAX),
+                overload.ready.get(&accounts[*index].id).copied(),
                 usize::from(limit).saturating_sub(gate.available_permits()),
             )
         });

@@ -1,7 +1,7 @@
 use super::*;
 use super::native_owner_quota_tests::{caller, fixture};
 
-fn overload_fixture() -> (
+pub(super) fn overload_fixture() -> (
     tempfile::TempDir,
     NativeHostBridge,
     native_contract::RouteRequest,
@@ -65,6 +65,87 @@ async fn overload_routes_one_real_trial_across_twenty_concurrent_selections() {
 }
 
 #[tokio::test]
+async fn overload_reselection_prefers_healthy_then_uses_an_untried_due_account() {
+    let (_root, host, mut request) = overload_fixture();
+    let pool = host.desk_pool.as_ref().unwrap();
+    let caller = caller();
+    pool.move_members(&["pool-a".into()]).unwrap();
+    pool.try_early(&["pool-a".into()]).unwrap();
+    request.excluded_account_ids.push("failed-before".into());
+    let route = native_api::execution::with_overload_trial(
+        true, native_select_route(&host, &caller, request.clone()),
+    ).await.unwrap();
+    assert_eq!(route.account_id, "pool-b");
+    assert!(matches!(pool.status("pool-a"), DeskOverloadStatus::Ready { .. }));
+    request.excluded_account_ids.push(route.account_id.clone());
+    let trial = native_api::execution::with_overload_trial(
+        true, native_select_route(&host, &caller, request),
+    ).await.unwrap();
+    assert_eq!(trial.account_id, "pool-a");
+    assert!(trial.overload.as_ref().unwrap().is_trial());
+}
+
+#[tokio::test]
+async fn overload_rebuild_uses_due_responses_card_even_when_its_chat_alias_is_preferred() {
+    let (_root, mut host, request) = overload_fixture();
+    let mut chat = host.account_overrides["pool-a"].clone();
+    chat.id = "pool-b".into();
+    chat.api_wire_api = Some("chat_completions".into());
+    host.account_overrides.insert(chat.id.clone(), chat);
+    let pool = host.desk_pool.as_ref().unwrap();
+    pool.sync_members(host.collection_override.as_ref().unwrap());
+    let caller = caller();
+    let preferred = native_select_route(&host, &caller, request.clone()).await.unwrap();
+    assert_eq!(preferred.account_id, "pool-b");
+    drop(preferred);
+    pool.move_members(&["pool-b".into()]).unwrap();
+    pool.try_early(&["pool-b".into()]).unwrap();
+    assert!(matches!(pool.status("pool-a"), DeskOverloadStatus::Ready { .. }));
+    let trial = native_api::execution::with_responses_rebuild(
+        native_api::execution::with_overload_trial(true, native_select_route(&host, &caller, request)),
+    ).await.unwrap();
+    assert_eq!(trial.account_id, "pool-a");
+    assert!(trial.overload.as_ref().unwrap().is_trial());
+    assert_eq!(pool.status("pool-b"), DeskOverloadStatus::Testing);
+}
+
+#[tokio::test]
+async fn overload_rebuild_preserves_responses_cooldown_when_only_chat_is_due() {
+    let (_root, mut host, request) = overload_fixture();
+    host.account_overrides.get_mut("pool-b").unwrap().api_wire_api = Some("chat_completions".into());
+    let pool = host.desk_pool.as_ref().unwrap();
+    pool.move_members(&["pool-a".into(), "pool-b".into()]).unwrap();
+    pool.try_early(&["pool-b".into()]).unwrap();
+    let error = native_api::execution::with_responses_rebuild(
+        native_api::execution::with_overload_trial(true, native_select_route(&host, &caller(), request)),
+    ).await.err().unwrap();
+    assert_eq!(error.code, "overload_pool_full");
+    assert!((290..=300).contains(&error.retry_after.unwrap().as_secs()));
+    assert!(matches!(pool.status("pool-b"), DeskOverloadStatus::Ready { .. }));
+}
+
+#[tokio::test]
+async fn overload_all_due_trials_are_exclusive_across_twenty_selections() {
+    let (_root, host, request) = overload_fixture();
+    let pool = host.desk_pool.as_ref().unwrap();
+    let caller = caller();
+    let ids = ["pool-a".into(), "pool-b".into()];
+    pool.move_members(&ids).unwrap();
+    pool.try_early(&ids).unwrap();
+    let results = futures_util::future::join_all((0..20).map(|_| {
+        native_api::execution::with_overload_trial(
+            true, native_select_route(&host, &caller, request.clone()),
+        )
+    })).await;
+    for id in ids {
+        assert_eq!(results.iter().flatten().filter(|route| route.account_id == id).count(), 1);
+        assert_eq!(pool.status(&id), DeskOverloadStatus::Testing);
+    }
+    assert_eq!(results.iter().filter_map(|result| result.as_ref().err())
+        .filter(|error| error.code == "overload_pool_full").count(), 18);
+}
+
+#[tokio::test]
 async fn overload_routes_keep_key_scope_and_retry_time_after_last_exclusion() {
     let (_root, host, mut request) = overload_fixture();
     let pool = host.desk_pool.as_ref().unwrap();
@@ -105,9 +186,11 @@ async fn overload_routes_images_obey_fixed_key_and_share_trial_with_text() {
     assert_eq!(error.code, "overload_pool_full");
     let selected = native_image_route(&host, &caller, image.clone()).await.unwrap();
     assert_eq!(selected.route.account_id, "pool-b");
+    drop(selected);
     pool.try_early(&["pool-a".into()]).unwrap();
+    // Only this key has no healthy image source. It must not borrow pool-b.
     let trial = native_api::execution::with_overload_trial(
-        true, native_image_route(&host, &caller, image),
+        true, native_image_route(&host, &fixed, image),
     ).await.unwrap();
     assert_eq!(trial.route.account_id, "pool-a");
     assert!(trial.route.overload.as_ref().unwrap().is_trial());
@@ -117,6 +200,42 @@ async fn overload_routes_images_obey_fixed_key_and_share_trial_with_text() {
     assert_eq!(other.account_id, "pool-b");
     drop(trial);
     assert!(matches!(pool.status("pool-a"), DeskOverloadStatus::Ready { .. }));
+}
+
+#[tokio::test]
+async fn overload_routes_images_prefer_healthy_slots_before_ready_trials() {
+    for (image_limit, account_limit) in [(0, 2), (2, 0)] {
+        let (_root, mut host, _) = overload_fixture();
+        let collection = host.collection_override.as_mut().unwrap();
+        collection.max_concurrent_image_requests = image_limit;
+        collection.max_account_concurrency = account_limit;
+        let pool = host.desk_pool.as_ref().unwrap();
+        // Even the key's preferred account is a last resort while awaiting a trial.
+        pool.move_members(&["pool-b".into()]).unwrap();
+        pool.try_early(&["pool-b".into()]).unwrap();
+        let caller = caller();
+        let mut image = native_contract::ImageRouteRequest {
+            model: Some("gpt-image-2".into()),
+            responses_model: None,
+            edit: false,
+            target_account_id: None,
+            force_refresh: false,
+            preferred_account_id: None,
+            excluded_account_ids: vec![],
+        };
+        let generation = image.select_initial_source(&host, &caller, true).await.unwrap();
+        assert_eq!(generation.route.account_id, "pool-a");
+        image.edit = true;
+        let edit = image.select_initial_source(&host, &caller, true).await.unwrap();
+        assert_eq!(edit.route.account_id, "pool-a");
+        assert!(matches!(pool.status("pool-b"), DeskOverloadStatus::Ready { .. }));
+        // Both healthy slots are occupied. The next safe edit may take the trial.
+        let backup = image.select_initial_source(&host, &caller, true).await.unwrap();
+        assert_eq!(backup.route.account_id, "pool-b");
+        assert!(backup.route.overload.as_ref().unwrap().is_trial());
+        assert_eq!(pool.status("pool-b"), DeskOverloadStatus::Testing);
+        drop((generation, edit, backup));
+    }
 }
 
 #[tokio::test]
@@ -136,16 +255,21 @@ async fn overload_routes_exhaustion_is_read_only_and_distinguishes_retry_budget(
     request.preferred_account_id = Some("pool-a".into());
     assert!(native_overload_pool_exhausted(&host, &caller, &request).await.is_some());
     request.preferred_account_id = None;
+    pool.move_members(&["pool-b".into()]).unwrap();
+    pool.try_early(&["pool-b".into()]).unwrap();
+    assert!(native_overload_pool_exhausted(&host, &caller, &request).await.is_none());
+    assert!(matches!(pool.status("pool-b"), DeskOverloadStatus::Ready { .. }));
     request.auxiliary = Some("images.overload_check".into());
     request.model = "gpt-image-2".into();
     assert!(native_overload_pool_exhausted(&host, &caller, &request).await.is_none());
     assert!(native_overload_pool_exhausted(&host, &fixed, &request).await.is_some());
 
     pool.try_early(&["pool-a".into()]).unwrap();
-    let full = native_api::execution::with_overload_trial(
+    assert!(native_api::execution::with_overload_trial(
         true, native_overload_pool_exhausted(&host, &fixed, &request),
-    ).await.unwrap();
-    assert!(full.retry_after.is_none());
+    ).await.is_none());
+    request.preferred_account_id = Some("pool-a".into());
+    assert!(native_overload_pool_exhausted(&host, &fixed, &request).await.is_some());
     assert!(matches!(pool.status("pool-a"), DeskOverloadStatus::Ready { .. }));
     assert!(host.routing_cursors.lock().unwrap().is_empty());
     assert!(host.gates.lock().unwrap().is_empty());

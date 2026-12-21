@@ -1398,7 +1398,8 @@
       "command": "أمر التشغيل",
       "hint": "انسخ الأمر وشغّله يدويًا، أو نفّذه مباشرة في الطرفية.",
       "runInTerminal": "تشغيل في الطرفية"
-    }
+    },
+    "codexDefaultName": "المثيل الافتراضي (Codex الرسمي)"
   },
   "settings": {
     "storageOverview": {
@@ -3486,7 +3487,8 @@
       "forceRefreshRunning": "جارٍ تحديث Token…",
       "forceRefreshSuccess": "تم تحديث Token بنجاح",
       "forceRefreshRetry": "إعادة الفحص",
-      "advancedMaintenanceTitle": "الصيانة والتشخيص"
+      "advancedMaintenanceTitle": "الصيانة والتشخيص",
+      "switchOnly": "تبديل فقط"
     },
     "switch": "تبديل",
     "switched": "تم التبديل إلى {{email}}",
@@ -4044,7 +4046,8 @@
         "affinityChanged": "تغيّر تفضيل الجلسة أو انتهت صلاحيته. حدّث البيانات للتحقق.",
         "invalidRequestId": "معرّف الطلب غير صالح.",
         "settingsChanged": "غيّرت عملية أخرى الإعدادات. حاول مجدداً."
-      }
+      },
+      "selectInstanceLaunch": "اختر المثيل لتشغيله"
     },
     "local": {
       "desc": "استيراد الحساب الحالي من ~/.codex/auth.json",
@@ -5892,7 +5895,12 @@
         "progress": "جارٍ استعادة إعدادات الحساب ({{attempt}}/{{total}})",
         "partialUnavailable": "بعض الحسابات غير متاحة. يمكن للحسابات الأخرى متابعة معالجة الطلبات. تحقق من ربط الحسابات بمفاتيح API.",
         "unavailable": "يلزم استعادة إعدادات الحسابات. تحقق من ربط الحسابات بمفاتيح API ثم أعد المحاولة."
-      }
+      },
+      "defaultBound": "تم ربط المثيل الافتراضي",
+      "defaultSwitchHint": "المثيل الافتراضي هو عميل Codex الرسمي. في وضع سطح المكتب، يغلق «تبديل فقط» التطبيق، بينما يعيد «تبديل وبدء» فتحه.",
+      "switchOnlyHint": "بدّل المثيل المحدد إلى خدمة API. إذا كان قيد التشغيل فسيتم إيقافه وسيظل مغلقًا.",
+      "configLabel": "إعدادات الخدمة",
+      "configHint": "اختر نطاق الخدمة الذي تريد ضبطه"
     },
     "apiKey": {
       "renameSuccess": "تمت إعادة التسمية",
@@ -7076,7 +7084,12 @@
         "officialPreflight": "فشل الفحص المسبق للمسار الرسمي؛ لم يُرسل أي طلب إلى الخدمة الرسمية.",
         "officialSkipped": "تم تجاوز المسار الرسمي لهذا الطلب؛ يظهر أدناه السبب الأصلي لإيقافه مؤقتًا.",
         "localPreflight": "فشل الفحص المحلي المسبق (لم يُرسل)"
-      }
+      },
+      "clientStream": "بروتوكول العميل",
+      "initialLocalPrepare": "التحضير الأولي",
+      "firstUpstreamResponse": "الإرسال إلى أول حدث قابل لإعادة التوجيه",
+      "firstText": "النص الأول",
+      "firstTextHint": "يُقاس النص الأول من معالجة الدور حتى أول دلتا نصية غير فارغة يعيد البوابة توجيهها. لا يشمل استدعاءات الأدوات أو الاستدلال أو عرض العميل. يتضمن زمن الحدث التخزين المؤقت للوكيل والمصافحة. تختلف نقاط البداية لذلك لا يمكن جمع الأزمنة."
     },
     "experimentalModels": {
       "defaultReasoning": "المستوى الافتراضي",
@@ -10928,7 +10941,8 @@
       "sync": "مزامنة",
       "warningsTitle": "تحذيرات",
       "resetFilters": "إعادة تعيين التصفية",
-      "noMatchingTitle": "لا توجد عناصر مطابقة"
+      "noMatchingTitle": "لا توجد عناصر مطابقة",
+      "scope": "إدارة عميل Codex الرسمي والمثيلات الإضافية"
     },
     "mcp": {
       "addServer": "إضافة خادم",
@@ -10957,7 +10971,8 @@
       "syncTargets": "أهداف المزامنة",
       "serversTab": "الخوادم",
       "configSectionTitle": "إعدادات الاتصال",
-      "builtinUnavailableHint": "ثبّت Cockpit CLI أولاً لتفعيل خادم MCP المدمج."
+      "builtinUnavailableHint": "ثبّت Cockpit CLI أولاً لتفعيل خادم MCP المدمج.",
+      "unsupportedSse": "لا يدعم Codex ‏SSE. استخدم STDIO أو HTTP."
     },
     "skills": {
       "detailFilesLabel": "الملفات",

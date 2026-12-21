@@ -157,7 +157,7 @@ async fn desk_availability_quota_backup_obeys_key_and_never_consumes_an_overload
     assert!(!host.quota_backup_available(&primary, &request).await);
     pool.try_early(&["pool-b".into()]).unwrap();
     assert!(
-        !native_api::execution::with_overload_trial(
+        native_api::execution::with_overload_trial(
             true,
             host.quota_backup_available(&primary, &request)
         )
@@ -167,6 +167,19 @@ async fn desk_availability_quota_backup_obeys_key_and_never_consumes_an_overload
         pool.status("pool-b"),
         DeskOverloadStatus::Ready { .. }
     ));
+    assert!(!host.quota_backup_available(&fixed, &request).await);
+    assert!(host.pending_trial_available(&primary, &request).await);
+    assert!(!host.pending_trial_available(&fixed, &request).await);
+    host.collection_override.as_mut().unwrap().disable_cooling = false;
+    native_upsert_cooldown(
+        &mut host.cooldowns.lock().unwrap(), "pool-b", &request.model, 503,
+        Some(Duration::from_secs(60)), false, Instant::now(),
+    );
+    assert!(host.pending_trial_available(&primary, &request).await);
+    assert!(!host.quota_backup_available(&primary, &request).await);
+    let _trial = pool.admit("pool-b", true).unwrap().unwrap();
+    assert!(!host.pending_trial_available(&primary, &request).await);
+    assert!(!host.quota_backup_available(&primary, &request).await);
     assert!(host.routing_cursors.lock().unwrap().is_empty());
     assert!(host.gates.lock().unwrap().is_empty());
 }

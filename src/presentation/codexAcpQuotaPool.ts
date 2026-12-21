@@ -23,8 +23,8 @@ export interface AcpQuotaPool {
 export function serviceQuotaPools(
   collection: Pick<CodexLocalAccessCollection, 'accountIds' | 'pausedAccountIds' | 'officialAccountBindings'> | null,
   context: NonNullable<Parameters<typeof summarizeCodexQuotaPool>[1]>,
-  antigravity: readonly Account[],
-  workbuddy: readonly WorkbuddyAccount[],
+  _antigravity: readonly Account[],
+  _workbuddy: readonly WorkbuddyAccount[],
   identityIds?: Record<string, string>,
 ) {
   // ACP picker rows use the API-key shape, but their balances live on the platform accounts.
@@ -41,7 +41,8 @@ export function serviceQuotaPools(
   return {
     ...summarizeCodexQuotaPool(codexMembers, context),
     codexMembers,
-    platforms: acpQuotaPools(collection, antigravity, workbuddy),
+    // CodexDock does not expose third-party ACP providers in the Codex API service.
+    platforms: [] as AcpQuotaPool[],
   };
 }
 

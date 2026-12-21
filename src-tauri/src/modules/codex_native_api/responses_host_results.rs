@@ -8,6 +8,10 @@ pub(super) fn is_host_result(item: &Value) -> bool {
             (Some("codex_app" | "codex_tui"), Some("create_thread" | "send_message_to_thread")) => {
                 true
             }
+            (Some("agent"), Some("automation_run")) => item["output"].as_str().is_some_and(|s| {
+                let s = s.trim();
+                s.starts_with("<heartbeat>") && s.ends_with("</heartbeat>")
+            }),
             (Some("agent"), Some(name)) => {
                 // Goal objective snapshots are client host results without a model call.
                 matches!(
@@ -24,6 +28,54 @@ pub(super) fn is_host_result(item: &Value) -> bool {
             }
             _ => false,
         }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn heartbeat() -> Value {
+        json!({
+            "type": "function_call_output",
+            "namespace": "agent",
+            "name": "automation_run",
+            "output": "<heartbeat><instructions>probe</instructions></heartbeat>"
+        })
+    }
+
+    #[test]
+    fn automation_heartbeat_without_call_id_is_standalone() {
+        assert!(is_host_result(&heartbeat()));
+        assert!(is_standalone(&heartbeat()));
+
+        let mut empty = heartbeat();
+        empty["call_id"] = json!("");
+        assert!(is_standalone(&empty));
+        for id in [Value::Null, json!(0), json!(" "), json!("call_1")] {
+            let mut invalid = heartbeat();
+            invalid["call_id"] = id;
+            assert!(!is_standalone(&invalid));
+        }
+    }
+
+    #[test]
+    fn automation_heartbeat_requires_exact_host_envelope() {
+        for (field, value) in [
+            ("namespace", json!("other")),
+            ("name", json!("other_tool")),
+            ("type", json!("function_call")),
+            ("output", json!("ordinary automation result")),
+            ("output", json!("<heartbeat>incomplete")),
+            ("output", json!("<heartbeat>ok</heartbeat>extra")),
+            ("output", json!([])),
+        ] {
+            let mut malformed = heartbeat();
+            malformed[field] = value;
+            assert!(!is_host_result(&malformed));
+            assert!(!is_standalone(&malformed));
+        }
+    }
 }
 
 fn selected_page_part(name: &str) -> bool {

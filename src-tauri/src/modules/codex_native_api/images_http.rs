@@ -41,7 +41,8 @@ async fn handle(
     incoming: Request,
     operation: ImageOperation,
 ) -> Result<Response, ServiceError> {
-    let mut tracker = state.begin_with_peer(super::super::server::request_peer(incoming.extensions()))?;
+    let mut tracker =
+        state.begin_with_peer(super::super::server::request_peer(incoming.extensions()))?;
     let capture = tokio::time::timeout(
         state.options.request_timeout,
         state.host.payload_logging_enabled(),
@@ -55,7 +56,11 @@ async fn handle(
         capture,
     );
     let caller = state.authorize(incoming.headers()).await?;
-    tracker.set_operation(if operation == ImageOperation::Edit { "image_edit" } else { "image_generation" });
+    tracker.set_operation(if operation == ImageOperation::Edit {
+        "image_edit"
+    } else {
+        "image_generation"
+    });
     tracker.authorized(&caller, "");
     let headers = incoming.headers().clone();
     let request = match parse_request(&state, incoming, operation).await {
@@ -100,21 +105,43 @@ async fn handle(
 
 // A delegated image stays inside the authorized request. Never forward
 // client headers, account credentials or the transcript to the image model.
-pub(crate) async fn generate_acp(state: Arc<AppState>, caller: Caller, args:Value)->Result<Vec<Value>,ServiceError>{
-    let request=ImageRequest::from_json(ImageOperation::Generation,json!({"prompt":args["prompt"],"response_format":"b64_json"}))?;
-    let mut tracker=state.begin()?;
+pub(crate) async fn generate_acp(
+    state: Arc<AppState>,
+    caller: Caller,
+    args: Value,
+) -> Result<Vec<Value>, ServiceError> {
+    let request = ImageRequest::from_json(
+        ImageOperation::Generation,
+        json!({"prompt":args["prompt"],"response_format":"b64_json"}),
+    )?;
+    let mut tracker = state.begin()?;
     tracker.set_operation("image_generation");
-    tracker.authorized(&caller,"");
-    let policy=super::super::retry::execution_policy(&state).await?.for_images();
-    let budget=super::super::execution::Execution::new(&tracker,&policy);
-    let response=budget.run(handle_prepared(state,caller,HeaderMap::new(),request,tracker)).await?;
-    let data=to_bytes(response.into_body(),32*1024*1024).await.map_err(|_|super::result::missing_image_output())?;
-    let images:Value=serde_json::from_slice(&data).map_err(|_|super::result::missing_image_output())?;
+    tracker.authorized(&caller, "");
+    let policy = super::super::retry::execution_policy(&state)
+        .await?
+        .for_images();
+    let budget = super::super::execution::Execution::new(&tracker, &policy);
+    let response = budget
+        .run(handle_prepared(
+            state,
+            caller,
+            HeaderMap::new(),
+            request,
+            tracker,
+        ))
+        .await?;
+    let data = to_bytes(response.into_body(), 32 * 1024 * 1024)
+        .await
+        .map_err(|_| super::result::missing_image_output())?;
+    let images: Value =
+        serde_json::from_slice(&data).map_err(|_| super::result::missing_image_output())?;
     let items:Vec<Value>=images["data"].as_array().into_iter().flatten()
         .filter_map(|image|image["b64_json"].as_str().filter(|s|!s.is_empty()).map(|data|
             json!({"type":"image_generation_call","id":format!("ig_{}",uuid::Uuid::new_v4().simple()),"status":"completed","result":data})
         )).collect();
-    if items.is_empty(){return Err(super::result::missing_image_output());}
+    if items.is_empty() {
+        return Err(super::result::missing_image_output());
+    }
     Ok(items)
 }
 
@@ -127,15 +154,22 @@ impl ImageRouteRequest {
         caller: &Caller,
         portable: bool,
     ) -> Result<ImageRoute, ServiceError> {
-        let automatic = portable && !self.force_refresh
-            && self.target_account_id.is_none() && self.preferred_account_id.is_none()
+        let automatic = portable
+            && !self.force_refresh
+            && self.target_account_id.is_none()
+            && self.preferred_account_id.is_none()
             && !super::super::execution::has_thread_choice();
         let mut first = None;
         loop {
             match super::super::execution::with_overload_trial(
-                automatic, host.image_route(caller, self.clone()),
-            ).await {
-                Err(error) if automatic && error.upstream_not_sent && error.oauth_preparation_failed() => {
+                automatic,
+                host.image_route(caller, self.clone()),
+            )
+            .await
+            {
+                Err(error)
+                    if automatic && error.upstream_not_sent && error.oauth_preparation_failed() =>
+                {
                     let Some(id) = error.local_rejected_account_id.as_ref() else {
                         return Err(error);
                     };
@@ -177,9 +211,14 @@ async fn handle_prepared(
         let selected = super::super::execution::within(
             &state,
             route_request.select_initial_source(
-                state.host.as_ref(), &caller,
+                state.host.as_ref(),
+                &caller,
                 !super::bridge::external_history_is_opaque(&request.original, &headers)
-                    && super::super::mapping::local_quota_references_are_clean(&headers, &request.original, false),
+                    && super::super::mapping::local_quota_references_are_clean(
+                        &headers,
+                        &request.original,
+                        false,
+                    ),
             ),
         )
         .await?;
@@ -423,7 +462,11 @@ impl Execution {
             && self.route_request.preferred_account_id.is_none()
             && self.route_request.target_account_id.is_none()
             && !super::bridge::external_history_is_opaque(&self.request.original, &self.headers)
-            && super::super::mapping::local_quota_references_are_clean(&self.headers, &self.request.original, false)
+            && super::super::mapping::local_quota_references_are_clean(
+                &self.headers,
+                &self.request.original,
+                false,
+            )
     }
     pub(super) fn asset_budget(&self) -> super::assets::AssetBudget {
         super::assets::AssetBudget::output(
@@ -460,7 +503,9 @@ impl Execution {
             // Go's independent API-key Images API waits for generation with one
             // five-minute context; the OAuth stream-open/idle knobs do not apply.
             let image_timeout = std::time::Duration::from_secs(300);
-            self.budget.total_deadline = self.budget.total_deadline
+            self.budget.total_deadline = self
+                .budget
+                .total_deadline
                 .min(Deadline::after(image_timeout));
             self.budget.policy.open_timeout = image_timeout;
             self.budget.policy.idle_timeout = image_timeout;
@@ -493,13 +538,19 @@ impl Execution {
             previous_open_deadline = Some(self.budget.open_deadline);
             let mut headers = outbound_headers(&self.headers);
             headers.extend(self.selected.route.headers.clone());
-            super::super::server::forward_remote_scope_headers(&self.headers,&self.selected.route,&mut headers);
+            super::super::server::forward_remote_scope_headers(
+                &self.headers,
+                &self.selected.route,
+                &mut headers,
+            );
             headers.remove(header::CONTENT_LENGTH);
             headers.remove(header::CONTENT_ENCODING);
             headers.remove(header::CONTENT_TYPE);
             if self.selected.route.chatgpt && !oauth {
                 headers.remove(header::USER_AGENT);
-                if let Some(ua) = self.selected.route.headers.get(header::USER_AGENT) { headers.insert(header::USER_AGENT, ua.clone()); }
+                if let Some(ua) = self.selected.route.headers.get(header::USER_AGENT) {
+                    headers.insert(header::USER_AGENT, ua.clone());
+                }
             }
             headers.insert(
                 header::ACCEPT,
@@ -580,8 +631,11 @@ impl Execution {
             }
             let mut outgoing = self.selected.route.client.post(url).headers(headers);
             if !oauth {
-                let parts = if self.selected.route.chatgpt { None }
-                    else { self.request.native_parts(&self.selected.image_model) };
+                let parts = if self.selected.route.chatgpt {
+                    None
+                } else {
+                    self.request.native_parts(&self.selected.image_model)
+                };
                 if let Some(parts) = parts {
                     let mut form = reqwest::multipart::Form::new();
                     for part in parts {
@@ -609,9 +663,15 @@ impl Execution {
             }
             let mut stop = self.state.stop.clone();
             let (client, built) = outgoing.build_split();
-            let built = built.map_err(|error| super::super::diagnostics::transport_failure(
-                502, "upstream_request_invalid", "Unable to prepare the image upstream request", &error,
-            ).with_upstream_not_sent(true));
+            let built = built.map_err(|error| {
+                super::super::diagnostics::transport_failure(
+                    502,
+                    "upstream_request_invalid",
+                    "Unable to prepare the image upstream request",
+                    &error,
+                )
+                .with_upstream_not_sent(true)
+            });
             let open_deadline = deadline.cap(self.budget.prepare_deadline());
             let outgoing = async {
                 let built = built?;
@@ -624,7 +684,10 @@ impl Execution {
                     .with_upstream_not_sent(true));
                 }
                 self.tracker.begin_attempt("http");
-                self.tracker.payload_with("upstream_request", "http", built.headers(), || payload.to_string());
+                self.tracker
+                    .payload_with("upstream_request", "http", built.headers(), || {
+                        payload.to_string()
+                    });
                 self.tracker.upstream_headers(built.headers());
                 self.tracker.check_quota_before_send()?;
                 self.tracker.image_request_models(
@@ -641,8 +704,13 @@ impl Execution {
                 );
                 self.tracker.quota_request_started();
                 client.execute(built).await.map_err(|error| {
-                    super::super::diagnostics::transport_failure(502,"upstream_unavailable","Unable to connect to the image upstream",&error)
-                        .with_upstream_not_sent(error.is_connect() || error.is_builder())
+                    super::super::diagnostics::transport_failure(
+                        502,
+                        "upstream_unavailable",
+                        "Unable to connect to the image upstream",
+                        &error,
+                    )
+                    .with_upstream_not_sent(error.is_connect() || error.is_builder())
                 })
             };
             let result = tokio::select! {
@@ -680,13 +748,20 @@ impl Execution {
                             continue;
                         }
                     }
-                    if error.upstream_not_sent || stream_open_timeout || send_attempts >= policy.send_retries {
-                        if (error.upstream_not_sent || super::super::retry::credential_limit_allows(
-                            &policy,
-                            credential_attempts,
-                        )) && self.alternate_source(None, deadline).await?
+                    if error.upstream_not_sent
+                        || stream_open_timeout
+                        || send_attempts >= policy.send_retries
+                    {
+                        if (error.upstream_not_sent
+                            || super::super::retry::credential_limit_allows(
+                                &policy,
+                                credential_attempts,
+                            ))
+                            && self.alternate_source(None, deadline).await?
                         {
-                            if !error.upstream_not_sent { credential_attempts += 1; }
+                            if !error.upstream_not_sent {
+                                credential_attempts += 1;
+                            }
                             send_attempts = 0;
                             status_attempts = 0;
                             open_attempts = 1;
@@ -694,7 +769,14 @@ impl Execution {
                             continue;
                         }
                         if !round_attempted
-                            && self.cooldown_round(error.status, &policy, deadline, &admission_rejected_accounts).await?
+                            && self
+                                .cooldown_round(
+                                    error.status,
+                                    &policy,
+                                    deadline,
+                                    &admission_rejected_accounts,
+                                )
+                                .await?
                         {
                             round_attempted = true;
                             credential_attempts = 0;
@@ -706,7 +788,9 @@ impl Execution {
                         }
                         return Err(if error.upstream_not_sent {
                             last_upstream_failure.clone().unwrap_or(error)
-                        } else { error });
+                        } else {
+                            error
+                        });
                     }
                     send_attempts += 1;
                     super::super::retry::delay(
@@ -723,7 +807,8 @@ impl Execution {
                 }
             };
             self.tracker.upstream_http_version(response.version());
-            self.tracker.image_upstream_status(response.status().as_u16());
+            self.tracker
+                .image_upstream_status(response.status().as_u16());
             self.tracker.upstream_response_headers(response.headers());
             response = super::super::http_compression::decode_response(response)?;
             self.tracker.quota_headers(response.headers());
@@ -802,10 +887,20 @@ impl Execution {
                 )
                 .await?;
                 exhausted = inspected.10.as_ref().and_then(|value| {
-                    super::super::quota_exhaustion::with_status(inspected.0.status().as_u16(), value)
+                    super::super::quota_exhaustion::with_status(
+                        inspected.0.status().as_u16(),
+                        value,
+                    )
                 });
-                if !inspected.4 && !inspected.5 && inspected.2.as_deref() != Some("cloudflare challenge") {
-                    pool_reason = super::super::overload::pool_reason(inspected.0.status().as_u16(), "", inspected.10.as_ref());
+                if !inspected.4
+                    && !inspected.5
+                    && inspected.2.as_deref() != Some("cloudflare challenge")
+                {
+                    pool_reason = super::super::overload::pool_reason(
+                        inspected.0.status().as_u16(),
+                        "",
+                        inspected.10.as_ref(),
+                    );
                 }
                 response = inspected.0;
                 credential_scope = inspected.1;
@@ -840,16 +935,28 @@ impl Execution {
                 let version = response.version();
                 let headers = response.headers().clone();
                 let bytes = response.bytes().await.map_err(|error| {
-                    super::super::diagnostics::transport_failure(status.as_u16(),
-                        "upstream_http_error", "Unable to read the image upstream error", &error)
+                    super::super::diagnostics::transport_failure(
+                        status.as_u16(),
+                        "upstream_http_error",
+                        "Unable to read the image upstream error",
+                        &error,
+                    )
                 })?;
-                let detail = serde_json::from_slice::<Value>(&bytes).ok()
+                let detail = serde_json::from_slice::<Value>(&bytes)
+                    .ok()
                     .map(|value| super::super::diagnostics::error_object(&value).clone());
-                let mut saved = ServiceError::new(status.as_u16(), "image_upstream_error",
-                    failure_message.clone().unwrap_or_else(|| "Image upstream rejected the request".into()))
-                    .with_credential_scope(credential_scope)
-                    .with_retry_after(retry_after_headers(&headers).max(body_retry_after));
-                if let Some(detail) = detail { saved = saved.with_error_details(detail); }
+                let mut saved = ServiceError::new(
+                    status.as_u16(),
+                    "image_upstream_error",
+                    failure_message
+                        .clone()
+                        .unwrap_or_else(|| "Image upstream rejected the request".into()),
+                )
+                .with_credential_scope(credential_scope)
+                .with_retry_after(retry_after_headers(&headers).max(body_retry_after));
+                if let Some(detail) = detail {
+                    saved = saved.with_error_details(detail);
+                }
                 last_upstream_failure = Some(saved);
                 let mut rebuilt = axum::http::Response::new(bytes);
                 *rebuilt.status_mut() = status;
@@ -864,11 +971,21 @@ impl Execution {
             self.tracker.set_retry_after(retry_after);
             if let Some(code) = exhausted {
                 super::super::quota_exhaustion::record(
-                    &self.state, &mut self.tracker, &self.selected.route, code, response.status().as_u16(), retry_after, deadline,
-                ).await?;
+                    &self.state,
+                    &mut self.tracker,
+                    &self.selected.route,
+                    code,
+                    response.status().as_u16(),
+                    retry_after,
+                    deadline,
+                )
+                .await?;
             }
-            if self.selected.route.chatgpt && failure_message.as_deref()
-                .is_some_and(crate::modules::codex_device_restrictions::explicit_message) {
+            if self.selected.route.chatgpt
+                && failure_message
+                    .as_deref()
+                    .is_some_and(crate::modules::codex_device_restrictions::explicit_message)
+            {
                 return Ok((response, binding));
             }
             let pause = self.tracker.reject_overload(pool_reason, retry_after);
@@ -876,14 +993,23 @@ impl Execution {
                 self.tracker.set_retry_after(retry_after);
                 return Ok((response, binding));
             }
-            let trial_failed = pause.is_none() && exhausted.is_none()
+            let trial_failed = pause.is_none()
+                && exhausted.is_none()
                 && matches!(response.status().as_u16(), 408 | 500..=599)
-                && self.tracker.fail_overload_trial(response.status().as_u16(), retry_after);
+                && self
+                    .tracker
+                    .fail_overload_trial(response.status().as_u16(), retry_after);
             if pause.is_some() || trial_failed {
                 if !super::super::retry::credential_limit_allows(&policy, credential_attempts) {
                     let mut request = self.availability_request(&admission_rejected_accounts);
                     request.auxiliary = Some("images.overload_check".into());
-                    super::super::retry::check_overload_pool(&self.state, &self.caller, &request, deadline).await?;
+                    super::super::retry::check_overload_pool(
+                        &self.state,
+                        &self.caller,
+                        &request,
+                        deadline,
+                    )
+                    .await?;
                     return Ok((response, binding));
                 }
                 if !self.can_switch_source() {
@@ -917,8 +1043,13 @@ impl Execution {
                 && exhausted.is_none()
                 && !admission_rejected
                 && !model_unavailable
-                && !failure_message.as_deref().is_some_and(super::super::diagnostics::is_cloudflare_challenge)
-                && self.selected.route.authorization_rejected(refreshed, upstream_error_code.as_deref());
+                && !failure_message
+                    .as_deref()
+                    .is_some_and(super::super::diagnostics::is_cloudflare_challenge)
+                && self
+                    .selected
+                    .route
+                    .authorization_rejected(refreshed, upstream_error_code.as_deref());
             if auth_rejected {
                 self.state.host.route_auth_rejected(&self.selected.route);
             }
@@ -933,7 +1064,8 @@ impl Execution {
                 self.selected.route.permit = None;
                 let mut route_request = self.route_request.clone();
                 route_request.force_refresh = true;
-                route_request.preferred_account_id = Some(self.selected.route.continuity_id().to_owned());
+                route_request.preferred_account_id =
+                    Some(self.selected.route.continuity_id().to_owned());
                 self.budget = self.budget.renew_open();
                 let refreshed_route = self
                     .budget
@@ -996,14 +1128,17 @@ impl Execution {
             }
             let known_rejection = exhausted.is_some() || admission_rejected;
             let mut failure_recorded = known_rejection;
-            let retryable_source = known_rejection || model_unavailable || auth_rejected
+            let retryable_source = known_rejection
+                || model_unavailable
+                || auth_rejected
                 || self.selected.route.chatgpt && matches!(response.status().as_u16(), 401 | 402)
                 || matches!(
                     response.status().as_u16(),
                     403 | 408 | 429 | 500 | 502 | 503 | 504
                 );
             if retryable_source
-                && (known_rejection || super::super::retry::credential_limit_allows(&policy, credential_attempts))
+                && (known_rejection
+                    || super::super::retry::credential_limit_allows(&policy, credential_attempts))
                 && self.can_switch_source()
                 && {
                     failure_recorded = true;
@@ -1038,10 +1173,16 @@ impl Execution {
                         _=stop.wait()=>return Err(stopping_error()),
                         result=deadline::timeout_at(deadline,self.state.host.route_failed_attempt(&self.selected.route,&self.selected.image_model,if model_unavailable { 404 } else { response.status().as_u16() },retry_after,credential_scope,failure_message.as_deref()))=>result.map_err(|_|super::super::retry::total_timeout())?,
                     }
-                    self.tracker.mark_failure_cooldown_recorded(&self.selected.route.account_id);
+                    self.tracker
+                        .mark_failure_cooldown_recorded(&self.selected.route.account_id);
                 }
                 if self
-                    .cooldown_round(response.status().as_u16(), &policy, deadline, &admission_rejected_accounts)
+                    .cooldown_round(
+                        response.status().as_u16(),
+                        &policy,
+                        deadline,
+                        &admission_rejected_accounts,
+                    )
                     .await?
                 {
                     round_attempted = true;
@@ -1067,7 +1208,10 @@ impl Execution {
         }
     }
 
-    async fn renew_transport_after_failure(&mut self, error: &ServiceError) -> Result<(), ServiceError> {
+    async fn renew_transport_after_failure(
+        &mut self,
+        error: &ServiceError,
+    ) -> Result<(), ServiceError> {
         if error.transport_failure_kind().is_none() {
             return Ok(());
         }
@@ -1077,9 +1221,13 @@ impl Execution {
         request.force_refresh = false;
         request.preferred_account_id = Some(self.selected.route.continuity_id().to_owned());
         self.budget = self.budget.renew_open();
-        let selected = self.budget.run(super::super::execution::within(
-            &self.state, self.state.host.image_route(&self.caller, request),
-        )).await?;
+        let selected = self
+            .budget
+            .run(super::super::execution::within(
+                &self.state,
+                self.state.host.image_route(&self.caller, request),
+            ))
+            .await?;
         if selected.route.account_id != self.selected.route.account_id
             || selected.route.owner_id != self.selected.route.owner_id
             || selected.image_model != self.selected.image_model
@@ -1090,7 +1238,11 @@ impl Execution {
             || selected.route.chatgpt != self.selected.route.chatgpt
             || selected.route.chatgpt_plan != self.selected.route.chatgpt_plan
         {
-            return Err(ServiceError::new(409, "refresh_owner_changed", "Transport recovery cannot change the image source or model"));
+            return Err(ServiceError::new(
+                409,
+                "refresh_owner_changed",
+                "Transport recovery cannot change the image source or model",
+            ));
         }
         self.selected = selected;
         self.record_route();
@@ -1115,7 +1267,8 @@ impl Execution {
                 _=stop.wait()=>return Err(stopping_error()),
                 result=deadline::timeout_at(deadline,self.state.host.route_failed_attempt(&self.selected.route,&self.selected.image_model,status,retry_after,credential_scope,message))=>{result.map_err(|_|super::super::retry::total_timeout())?;}
             }
-            self.tracker.mark_failure_cooldown_recorded(&self.selected.route.account_id);
+            self.tracker
+                .mark_failure_cooldown_recorded(&self.selected.route.account_id);
         }
         self.tracker.release_route();
         self.selected.route.permit = None;
@@ -1130,16 +1283,22 @@ impl Execution {
         loop {
             let result = self
                 .budget
-                .run(super::super::execution::within(
-                    &self.state,
-                    self.state.host.image_route(&self.caller, request.clone()),
+                .run(super::super::execution::with_overload_trial(
+                    self.budget.selected_account().is_none(),
+                    super::super::execution::within(
+                        &self.state,
+                        self.state.host.image_route(&self.caller, request.clone()),
+                    ),
                 ))
                 .await;
             let selected = match result {
                 Ok(selected) => selected,
                 Err(error) => {
                     self.tracker.route_rejected(&error);
-                    if matches!(error.code, "overload_pool_full" | "account_pool_blocked" | "usage_limit_reached") {
+                    if matches!(
+                        error.code,
+                        "overload_pool_full" | "account_pool_blocked" | "usage_limit_reached"
+                    ) {
                         return Err(error);
                     }
                     return Ok(false);
@@ -1151,7 +1310,9 @@ impl Execution {
             {
                 return Ok(false);
             }
-            if selected.route.chatgpt == was_oauth && selected.main_model.is_some() == used_responses {
+            if selected.route.chatgpt == was_oauth
+                && selected.main_model.is_some() == used_responses
+            {
                 self.route_request = request;
                 self.selected = selected;
                 self.record_route();
@@ -1181,7 +1342,10 @@ impl Execution {
             .await
     }
 
-    fn availability_request(&self, admission_rejected_accounts: &[String]) -> super::super::contract::RouteRequest {
+    fn availability_request(
+        &self,
+        admission_rejected_accounts: &[String],
+    ) -> super::super::contract::RouteRequest {
         super::super::contract::RouteRequest {
             model: self
                 .request
@@ -1197,9 +1361,14 @@ impl Execution {
             force_refresh: false,
             image_generation_requested: true,
             image_input: false,
-            excluded_account_ids: self.tracker.quota_exhausted_accounts.iter()
+            excluded_account_ids: self
+                .tracker
+                .quota_exhausted_accounts
+                .iter()
                 .chain(&self.tracker.overloaded_accounts)
-                .chain(admission_rejected_accounts).cloned().collect(),
+                .chain(admission_rejected_accounts)
+                .cloned()
+                .collect(),
             requires_permit: true,
             required_capabilities: Vec::new(),
             capability_fallback_from: None,
@@ -1244,7 +1413,8 @@ impl Execution {
         super::super::retry::delay(&self.state, wait, policy.retry_max_delay, deadline).await?;
         let mut request = self.route_request.clone();
         request.excluded_account_ids.retain(|id| {
-            self.tracker.quota_exhausted_accounts.contains(id) || self.tracker.overloaded_accounts.contains(id)
+            self.tracker.quota_exhausted_accounts.contains(id)
+                || self.tracker.overloaded_accounts.contains(id)
                 || admission_rejected_accounts.contains(id)
         });
         let mut stop = self.state.stop.clone();
@@ -1280,9 +1450,12 @@ impl Execution {
                 self.state.options.idle_timeout,
             )
         });
-        deadline::timeout_at(deadline, read_bounded(&self.state, response, idle_timeout, self.response_limit()))
-            .await
-            .map_err(|_| super::super::retry::total_timeout())?
+        deadline::timeout_at(
+            deadline,
+            read_bounded(&self.state, response, idle_timeout, self.response_limit()),
+        )
+        .await
+        .map_err(|_| super::super::retry::total_timeout())?
     }
 
     pub(super) async fn read_next(
@@ -1350,14 +1523,16 @@ async fn collect_missing_native_images(
             execution.collect_native_events(&events).await?
         } else {
             let value = serde_json::from_slice::<Value>(&bytes).map_err(|_| {
-                ServiceError::new(502, "invalid_image_response", "Native Images response was not valid JSON")
+                ServiceError::new(
+                    502,
+                    "invalid_image_response",
+                    "Native Images response was not valid JSON",
+                )
             })?;
             execution.record_image_quota(&value).await?;
             value
         };
-        let count = value["data"]
-            .as_array()
-            .map_or(0, Vec::len);
+        let count = value["data"].as_array().map_or(0, Vec::len);
         if count == 0 {
             return Err(super::result::missing_image_output());
         }
@@ -1416,7 +1591,13 @@ async fn forward_native(mut execution: Execution) -> Result<Response, ServiceErr
                         Some(bytes) => {
                             current.progress.chunk(bytes.len());
                             if current.progress.bytes > current.execution.response_limit() {
-                                return current.error(ServiceError::new(502, "upstream_response_too_large", "Image response exceeds its size limit")).await;
+                                return current
+                                    .error(ServiceError::new(
+                                        502,
+                                        "upstream_response_too_large",
+                                        "Image response exceeds its size limit",
+                                    ))
+                                    .await;
                             }
                             current.execution.tracker.first_response();
                             current.decoder.push(&bytes)
@@ -1489,8 +1670,12 @@ async fn forward_native(mut execution: Execution) -> Result<Response, ServiceErr
                         if current.execution.native_batch_remaining(completed) > 0 {
                             let initial = json!({"data":[], "usage":current.usage.take()});
                             let result = collect_missing_native_images(
-                                &mut current.execution, initial, completed, current.progress.bytes,
-                            ).await;
+                                &mut current.execution,
+                                initial,
+                                completed,
+                                current.progress.bytes,
+                            )
+                            .await;
                             let mut result = match result {
                                 Ok(result) => result,
                                 Err(error) => return current.error_after(error, output).await,
@@ -1501,10 +1686,15 @@ async fn forward_native(mut execution: Execution) -> Result<Response, ServiceErr
                                 current.execution.request.response_format,
                                 current.execution.response_limit(),
                                 current.execution.asset_budget(),
-                            ).await {
+                            )
+                            .await
+                            {
                                 return current.error_after(error, output).await;
                             }
-                            let events = match native_to_events(&result, current.execution.request.operation) {
+                            let events = match native_to_events(
+                                &result,
+                                current.execution.request.operation,
+                            ) {
                                 Ok(events) => events,
                                 Err(error) => return current.error_after(error, output).await,
                             };
@@ -1565,7 +1755,9 @@ async fn forward_native(mut execution: Execution) -> Result<Response, ServiceErr
                 return Err(error);
             }
         };
-        if let Err(error) = complete_buffered_native_images(&mut execution, &mut value, bytes.len()).await {
+        if let Err(error) =
+            complete_buffered_native_images(&mut execution, &mut value, bytes.len()).await
+        {
             execution.tracker.fail(&error).await;
             return Err(error);
         }
@@ -1610,7 +1802,9 @@ async fn forward_native(mut execution: Execution) -> Result<Response, ServiceErr
                 "Native Images response was not valid JSON",
             )
         })?;
-        if let Err(error) = complete_buffered_native_images(&mut execution, value, bytes.len()).await {
+        if let Err(error) =
+            complete_buffered_native_images(&mut execution, value, bytes.len()).await
+        {
             execution.tracker.fail(&error).await;
             return Err(error);
         }
@@ -1813,7 +2007,10 @@ impl ImageStreamProgress {
         self.image_events = self.image_events.saturating_add(usize::from(image));
         self.completion_seen |= matches!(
             kind,
-            "response.completed" | "response.done" | "image_generation.completed" | "image_edit.completed"
+            "response.completed"
+                | "response.done"
+                | "image_generation.completed"
+                | "image_edit.completed"
         );
         self.last_event = if kind.ends_with(".partial_image") && image {
             "image_partial"

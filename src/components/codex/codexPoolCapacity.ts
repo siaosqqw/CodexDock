@@ -5,6 +5,7 @@ import type { CodexLocalAccessAccountHealth, CodexLocalAccessCollection, CodexLo
 import { getCodexServiceEndpoint, getCodexServiceSourceId } from '../../utils/chatgptPlanOverview';
 import { getPathValue, isRecord } from '../../utils/dataExtract';
 import { isBlockingCodexAccountQuotaError } from '../../utils/codexQuotaError';
+import { isCodexApiServiceAuthRejected, isCodexApiUsableReauthNotice } from '../../utils/codexSwitchAuthFailure';
 
 type Policy = Pick<CodexLocalAccessCollection, 'pausedAccountIds' | 'officialAccountBindings' | 'officialAccountSourceIds' | 'accountQuotaFloors'>;
 export interface PoolHealth extends Policy {
@@ -130,8 +131,10 @@ export function poolHealthIndex(accounts: readonly CodexAccount[], entries: read
     const paused = member?.paused ?? pausedIds.has(id);
     const entry = overloads.get(identity);
     const blocked = health?.schedulerAvailable === false && health.schedulerReason === 'reauthorization_required';
+    const credentials = getCodexServiceEndpoint(endpoint);
     const auth = blocked || endpoint.service_source_issue === 'auth'
-      || (!bound && (endpoint.requires_reauth === true || isCodexPendingOAuthAccount(endpoint)));
+      || (!bound && (isCodexPendingOAuthAccount(credentials) || isCodexApiServiceAuthRejected(credentials)
+        || (credentials.requires_reauth === true && !isCodexApiUsableReauthNotice(credentials, Math.floor(now / 1000)))));
     const quotas = health?.cooldowns.filter(item => item.reason === 'quota_exhausted'
       && (item.nextRetryAt === 0 || item.nextRetryAt > now)) ?? [];
     const floor = !bound ? floors.get(identity) : undefined;
@@ -156,10 +159,15 @@ export function poolHealthIndex(accounts: readonly CodexAccount[], entries: read
       if (atFloor) reserved = true;
       if (reset) nextReset = Math.min(nextReset, reset);
     }
+    // A model-specific cooldown or a missing health snapshot does not rule out a real trial.
+    const quotaBlocked = reserved || exhausted || quotas.some(item => item.modelId === '*');
+    const trialBlocked = Boolean(entry && !entry.testing && entry.retryAt <= now
+      && (auth || quotaBlocked || endpoint.service_source_issue === 'unavailable'));
     const ready = !paused && !entry && !auth && !exhausted && !reserved && !endpoint.service_source_issue
-      && (bound || !isBlockingCodexAccountQuotaError(getCodexServiceEndpoint(endpoint)))
+      && (bound || !isBlockingCodexAccountQuotaError(credentials))
       && health?.available === true && health.schedulerAvailable !== false && !health.cooldowns.length;
-    return { identity, endpoint, entry, health, bound, blocked, paused, auth, quotas, quota, floor, reserved, exhausted, ready, nextReset, quotaResets,
+    return { identity, endpoint, entry, health, bound, blocked, paused, auth, quotas, quota, floor, reserved, exhausted,
+      quotaBlocked, trialBlocked, ready, nextReset, quotaResets,
       duplicate: !bound && (sizes.get(identity) ?? 0) > 1 };
   };
   return { read, identityOf };
@@ -180,7 +188,7 @@ export function defaultPoolCapacity(state: CapacityState, accounts: readonly Cod
     const card = account && index.read(account);
     const identity = index.identityOf(id);
     const status = card?.paused ? 'paused'
-      : card?.entry ? card.entry.testing || card.entry.retryAt <= now ? 'pending' : 'cooling'
+      : card?.entry && !card.trialBlocked ? card.entry.testing || card.entry.retryAt <= now ? 'pending' : 'cooling'
       : card?.ready ? 'ready' : 'unavailable';
     const previous = groups.get(identity);
     if (!previous || priority[status] > priority[previous]) groups.set(identity, status);

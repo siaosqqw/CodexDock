@@ -274,7 +274,7 @@ impl ResponsesStreamAdapter {
                     self.add_tool(call, &mut events)?;
                 }
             }
-            if let Some(call) = delta.get("function_call") {
+            if let Some(call) = delta.get("function_call").filter(|value| !value.is_null()) {
                 let generated = self
                     .tools
                     .get(&0)
@@ -418,5 +418,56 @@ impl ResponsesStreamAdapter {
     }
     pub fn finish_done(&mut self) -> Result<Vec<Value>, ServiceError> {
         self.complete(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::codex_native_api::events::SseDecoder;
+
+    fn completed_response(frames: &[Value]) -> Value {
+        let mut adapter = ResponsesStreamAdapter::new("test".into());
+        for frame in frames {
+            adapter.push(frame).unwrap();
+        }
+        let event = adapter.finish_done().unwrap().pop().unwrap();
+        assert_eq!(event["type"], "response.completed");
+        event["response"].clone()
+    }
+
+    #[test]
+    fn null_function_call_does_not_claim_a_later_tool_calls_id() {
+        let response = completed_response(&[
+            json!({"choices":[{"delta":{"role":"assistant","function_call":null}}]}),
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function",
+                "function":{"name":"lookup","arguments":"{\"x\":"}}]}}]}),
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]},
+                "finish_reason":"tool_calls"}]}),
+        ]);
+        assert_eq!(response["output"].as_array().unwrap().len(), 1);
+        let call = &response["output"][0];
+        assert_eq!(call["call_id"], "call_1");
+        assert_eq!(call["name"], "lookup");
+        assert_eq!(call["arguments"], r#"{"x":1}"#);
+    }
+
+    #[test]
+    fn null_function_call_preserves_plain_text() {
+        let sse = br#"data: {"choices":[{"index":0,"delta":{"role":"assistant","content":null,"function_call":null,"tool_calls":null},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"OK","function_call":null,"tool_calls":null},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+"#;
+        let mut decoder = SseDecoder::without_output_repair(4096);
+        let frames = decoder.push(sse).unwrap();
+        assert!(decoder.done);
+        let response = completed_response(&frames);
+        let output = response["output"].as_array().unwrap();
+        assert_eq!(output.len(), 1);
+        assert_eq!(output[0]["type"], "message");
+        assert_eq!(output[0]["content"][0]["text"], "OK");
     }
 }

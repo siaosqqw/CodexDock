@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.12.7] - 2026-12-21
+
+### Codex-only workspace
+
+- Hid legacy third-party platform entries and removed third-party ACP account sources from CodexDock account management and API Service.
+- Kept official Codex login, tools, MCP, Skills, instances, sessions, API Service and overload-pool behavior while retaining compatibility modules needed for migration.
+
 ## [0.12.6] - 2026-12-21
 
 ### Account management and API Service UI

@@ -509,7 +509,7 @@ async fn desk_preview_candidates(
         &mut overload,
         false,
     )?;
-    overload.prioritize(&mut ranked.accounts);
+    overload.prioritize(&mut ranked.accounts, false);
     let now = Instant::now();
     let wall = now_ms();
     let speed_dispatch = desk_speed_enabled(host, &collection) && !ranked.soft_fallback;

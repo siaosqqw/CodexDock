@@ -77,10 +77,17 @@ export function isTrayPlatform(platformId: PlatformId): boolean {
 
 export const MENU_HIDDEN_PLATFORM_IDS: PlatformId[] = ['antigravity_ide'];
 
+// CodexDock exposes only the Codex workspace. The upstream project supports
+// several unrelated clients, but those clients are intentionally kept out of
+// the product navigation while their legacy storage remains readable.
+const CODEX_DOCK_PLATFORM_IDS = new Set<PlatformId>(['codex', 'codex_api_service']);
+
 export const MENU_VISIBLE_PLATFORM_IDS = ALL_PLATFORM_IDS.filter(isMenuVisiblePlatform);
 
 export function isMenuVisiblePlatform(platformId: PlatformId): boolean {
-  return isPlatformAvailable(platformId) && !MENU_HIDDEN_PLATFORM_IDS.includes(platformId);
+  return isPlatformAvailable(platformId)
+    && CODEX_DOCK_PLATFORM_IDS.has(platformId)
+    && !MENU_HIDDEN_PLATFORM_IDS.includes(platformId);
 }
 
 export const PLATFORM_PAGE_MAP: Record<PlatformId, Page> = {

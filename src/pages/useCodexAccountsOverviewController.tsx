@@ -28,6 +28,7 @@ import { CODEX_API_SERVICE_BIND_ID } from "../types/instance";
 import { createCodexOverviewAccountComparator, filterAndSortCodexOverviewAccounts, writeCodexCustomSortActive, writeCodexCustomSortOrder } from "../utils/codexAccountOverview";
 import { buildPaginatedGroups, buildPaginationPageSizeStorageKey, isEveryIdSelected, usePagination } from "../hooks/usePagination";
 import { formatCockpitApiInteger, formatCockpitApiTokenCount, getCodexAccountNoteTitle, isPendingOAuthCodexAccount, resolveApiKeyUsageMode, shouldAutoHideBatchDeleteJob } from "./codexAccountsControllerModel";
+import { isOfficialCodexAccount } from "../utils/codexApiServiceAccountView";
 import type { useCodexAccountsBaseController } from "./useCodexAccountsBaseController";
 import type { useCodexAccountsOAuthController } from "./useCodexAccountsOAuthController";
 import type { useCodexAccountsAccessController } from "./useCodexAccountsAccessController";
@@ -254,9 +255,14 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
       ? null
       : (currentAccount?.id ?? null);
 
+    const officialAccounts = useMemo(
+      () => accounts.filter(isOfficialCodexAccount),
+      [accounts],
+    );
+
   
     const sessionWindowStats = useCodexAccountWindowStats(
-      active && activeTab === "overview", accounts, localAccessCollection?.accountIds ?? [],
+      active && activeTab === "overview", officialAccounts, localAccessCollection?.accountIds ?? [],
     );
   
     const applyWindowStatsToQuotaItems = useCallback(
@@ -912,8 +918,8 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
     );
   
     const sortedAccountsForInstances = useMemo(
-      () => accounts.filter((account) => account.api_provider_id !== "cockpit_chatgpt_plan").sort(compareAccountsBySort),
-      [accounts, compareAccountsBySort],
+      () => officialAccounts.filter((account) => account.api_provider_id !== "cockpit_chatgpt_plan").sort(compareAccountsBySort),
+      [officialAccounts, compareAccountsBySort],
     );
   
     const serviceDisplay = useMemo(() => includeServiceOnlyAccounts(

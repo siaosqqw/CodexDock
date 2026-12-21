@@ -12,7 +12,7 @@ function account(id: string): CodexAccount {
 
 const entry: CodexOverloadPoolEntry = {
   accountId: 'a', reason: 'rateLimit', enteredAt: 100, model: 'example-model', retryAt: 30_000,
-  retryAfterUntil: 20_000, testing: false,
+  retryAfterUntil: 20_000, trialTimedOut: false, testing: false,
 };
 
 test('account filters respect upstream waiting, expiry, real trial and membership changes', () => {
@@ -89,6 +89,52 @@ function health(accountId: string, changes: Partial<CodexLocalAccessAccountHealt
   };
 }
 
+test('到期后只统计可验证账号，额度重置会重新进入待验证', () => {
+  const accounts: CodexAccount[] = [
+    { ...account('empty'), quota: { hourly_percentage: 0, weekly_percentage: 70, hourly_reset_time: 40 } },
+    { ...account('floor'), quota: { hourly_percentage: 10, weekly_percentage: 70 } },
+    { ...account('rejected'), quota_error: { message: 'API 返回错误 401', timestamp: 1 } },
+    { ...account('apiOnly'), requires_reauth: true, reauth_reason: 'refresh_token_expired',
+      tokens: { id_token: 'fixture', access_token: 'at-fixture' } },
+    account('allModels'), account('oneModel'), account('unknown'), account('paused'),
+    { ...account('testing'), requires_reauth: true },
+  ];
+  const accountIds = accounts.map(item => item.id);
+  const entries = accountIds.map(accountId => ({ ...entry, accountId, testing: accountId === 'testing' }));
+  const accountHealth = ['allModels', 'oneModel'].map(id => health(id, { available: false, cooldowns: [
+    { modelId: id === 'allModels' ? '*' : 'gpt-test', reason: 'quota_exhausted', nextRetryAt: 50_000, remainingMs: 20_000 },
+  ] }));
+  const collection = { accountIds, pausedAccountIds: ['paused'], accountQuotaFloors: { floor: { hourlyPercent: 10, weeklyPercent: null } } };
+  const state = { collection, accountHealth, quotaReserveStatus: null,
+    overloadPool: { entries, autoEnabled: true, speedDispatch: true, cooldownMinutes: 5, persistenceError: null } };
+  const read = (now: number) => {
+    const snapshot = overloadPoolSnapshot(accounts, entries, now, undefined, {
+      ...collection, healthByAccountId: new Map(accountHealth.map(item => [item.accountId, item])),
+    });
+    const capacity = defaultPoolCapacity(state, accounts, now);
+    assert.equal(capacity.pending, snapshot.counts.pending);
+    assert.equal(capacity.unavailable, snapshot.counts.quota + snapshot.counts.auth);
+    return snapshot;
+  };
+  assert.equal(read(29_000).counts.cooling, 7);
+  const due = read(30_000);
+  assert.deepEqual(due.cards.map(card => card.status),
+    ['quota', 'quota', 'auth', 'pending', 'quota', 'pending', 'pending', 'paused', 'pending']);
+  assert.equal(due.nextChange, 40_000);
+  assert.equal(read(40_000).counts.pending, 5);
+  assert.equal(read(50_000).counts.pending, 6);
+});
+
+test('同源账号有一个可试用的接入端即可待验证，暂停该端后显示另一端的授权限制', () => {
+  const accounts = [{ ...account('a'), requires_reauth: true },
+    { ...account('official'), api_provider_id: 'cockpit_chatgpt_plan', api_service_source_account_id: 'a' }];
+  const read = (pausedAccountIds: string[]) => overloadPoolSnapshot(accounts, [entry], entry.retryAt, undefined,
+    { healthByAccountId: new Map(), pausedAccountIds });
+  assert.equal(read([]).rows[0].status, 'pending');
+  assert.deepEqual(read([]).cards.map(card => card.status), ['auth', 'pending']);
+  assert.equal(read(['official']).rows[0].status, 'auth');
+});
+
 test('card filters distinguish current quota, confirmed auth failures and pauses without replaying old failures', () => {
   const accounts = ['ok', 'overloaded', 'due', 'quota', 'auth', 'paused'].map(account);
   const records = [{ ...entry, accountId: 'overloaded' }, { ...entry, accountId: 'due', retryAt: 900, retryAfterUntil: null },
@@ -129,16 +175,16 @@ test('shared credentials keep one row, a healthy transport and its own targeted 
   assert.equal(bound.rows[0].channels[0].auth, false);
 });
 
-test('no guessed quota reset date or OAuth login for third-party credentials', () => {
+test('no guessed quota reset date or OAuth login for unsupported ACP credentials', () => {
   const accounts = [account('quota'), { ...account('key'), auth_mode: 'apikey' as const }, account('workbuddy-oauth:abc')];
   const healthByAccountId = new Map(accounts.map(({ id }) => [id, health(id, id === 'quota'
     ? { cooldowns: [{ modelId: '*', reason: 'quota_exhausted', nextRetryAt: 0, remainingMs: 0 }] }
     : { schedulerAvailable: false, schedulerReason: 'reauthorization_required' })]));
   const snapshot = overloadPoolSnapshot(accounts, [], 3_000, undefined, { healthByAccountId });
   assert.equal(snapshot.nextChange, Infinity);
-  assert.deepEqual(snapshot.rows.map(row => row.status), ['quota', 'auth', 'auth']);
+  assert.deepEqual(snapshot.rows.map(row => row.status), ['quota', 'auth']);
   assert.match(snapshot.rows[1].channels[0].authHint!, /编辑.*API Key/);
-  assert.match(snapshot.rows[2].channels[0].authHint!, /所属的平台/);
+  assert.equal(snapshot.rows.some(row => row.account.id === 'workbuddy-oauth:abc'), false);
 });
 
 test('batch actions respect forced waits, trials in progress, pauses and exact selected endpoint IDs', () => {

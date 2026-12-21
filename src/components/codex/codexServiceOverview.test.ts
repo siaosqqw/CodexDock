@@ -24,7 +24,7 @@ function health(accountId: string, changes: Partial<CodexLocalAccessAccountHealt
 }
 function isolation(accountId: string, hours: number): CodexOverloadPoolEntry {
   return { accountId, reason: 'rateLimit', enteredAt: now - 1000, model: 'example-model',
-    retryAt: now + hours * hour, retryAfterUntil: null, testing: false };
+    retryAt: now + hours * hour, retryAfterUntil: null, trialTimedOut: false, testing: false };
 }
 function key(id: string, changes: Partial<CodexLocalAccessApiKey> = {}): CodexLocalAccessApiKey {
   return { id, label: id, key: 'private-placeholder', enabled: true, tokenUsed: 0, createdAt: 1, updatedAt: 1,
@@ -50,6 +50,33 @@ test('forecast separates quota from trials and uses the last exhausted window wi
   assert.deepEqual(plan.refreshIds, ['near']);
   assert.deepEqual(plan.checkIds, ['near', 'both', 'weekly', 'unknown', 'expired']);
   assert.deepEqual(plan.issues.map(item => item.endpoint.id), ['auth']);
+});
+
+test('满载与额度同时受限时按较晚的期限预测，已到期的额度受限账号可手动核验', () => {
+  const accounts = [
+    account('due', { quota: exhausted }),
+    account('later', { quota: { ...exhausted, hourly_reset_time: reset(6) } }),
+    account('unknown', { quota: { hourly_percentage: 0, weekly_percentage: 60 } }),
+    account('trial'), account('testing', { quota: exhausted }),
+    account('auth', { requires_reauth: true }), account('unavailable', { service_source_issue: 'unavailable' }),
+  ];
+  const entries = accounts.map(({ id }) => ({ ...isolation(id, id === 'later' || id === 'unavailable' ? 1 : 0), testing: id === 'testing' }));
+  const { rows } = overloadPoolSnapshot(accounts, entries, now, undefined, { healthByAccountId: new Map() });
+  const plan = poolMaintenance(rows, now);
+  assert.deepEqual(plan.windows, [{ hours: 1, quota: 1, trial: 0 }, { hours: 6, quota: 2, trial: 0 }, { hours: 24, quota: 2, trial: 0 }]);
+  assert.equal(plan.unknown, 1);
+  assert.deepEqual(plan.refreshIds, ['due']);
+  assert.deepEqual(plan.checkIds, ['due', 'unknown']);
+  assert.deepEqual(plan.issues.map(item => item.endpoint.id), ['auth']);
+});
+
+test('同源授权有可试用接入端时，不重复预测另一个接入端的额度重置', () => {
+  const accounts = [account('a', { quota: exhausted }),
+    account('chatgpt_plan_a', { api_provider_id: 'cockpit_chatgpt_plan', api_service_source_account_id: 'a' })];
+  const { rows } = overloadPoolSnapshot(accounts, [isolation('a', 0)], now, undefined, { healthByAccountId: new Map() });
+  const plan = poolMaintenance(rows, now);
+  assert.ok(plan.windows.every(window => window.quota === 0 && window.trial === 0));
+  assert.equal(plan.unknown, 0);
 });
 
 test('quota cooldowns distinguish model limits, unknown dates, and account-wide deadlines', () => {

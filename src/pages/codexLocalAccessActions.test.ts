@@ -796,7 +796,7 @@ test('removing a shared tag reloads once, continues on failure, then retries onl
   }
 });
 
-test('partial ACP saves show masked account errors in the open member picker and allow retry', async () => {
+test('partial member saves show masked account errors in the open member picker and allow retry', async () => {
   const failing = 'workbuddy-oauth:bad';
   const members = [failing, 'antigravity-oauth:ok'].map(id => ({ id, auth_mode: 'apikey', email: 'test@example.invalid' }));
   let saved = false;
@@ -822,7 +822,7 @@ test('partial ACP saves show masked account errors in the open member picker and
     }),
   });
   await submit();
-  assert.equal(error, 'codex.localAccess.saveSuccess\nmasked: expired');
+  assert.equal(error, 'codex.localAccess.saveSuccess\nmasked: reauth');
   assert.equal(closed, false);
   saved = true;
   await submit();

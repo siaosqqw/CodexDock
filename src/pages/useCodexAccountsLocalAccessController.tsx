@@ -9,14 +9,12 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { DiagnosticDialog, DiagnosticStatus, DiagnosticText } from "../components/DiagnosticDialog";
 import { CircleAlert, Info } from "lucide-react";
 import * as codexLocalAccessService from "../services/codexLocalAccessService";
-import { formatAcpCodexError } from "../services/acpCodexService";
 import { presentWindowsOperationError } from "../utils/windowsOperationDialog";
 import { setCodexGroupAccounts, deleteCodexGroup, removeAccountsFromCodexGroup } from "../services/codexAccountGroupService";
 import { formatCodexLoginProvider, getCodexAuthMetadata, getCodexPlanFilterKey, getCodexSubscriptionPresentationForAccount, isCodexApiKeyAccount, isCodexTeamLikePlan, type CodexQuotaErrorInfo } from "../types/codex";
 import { canAddCodexAccountToLocalAccess } from "../utils/codexLocalAccessAccounts";
-import { antigravityMemberError } from "../utils/antigravityApiServiceAccounts";
-import { acpRuntimeIssue, configureAcpRuntime } from "../utils/acpRuntime";
 import { useCodexApiServiceAccounts } from "../hooks/useCodexApiServiceAccounts";
+import { isOfficialCodexAccount } from "../utils/codexApiServiceAccountView";
 import { poolImpact } from "../components/codex/codexPoolInsightsModel";
 import { notifyApiLaunchResult } from "../components/codex/apiLaunchPreviewRequest";
 import { extractCodexQuotaErrorCode, extractCodexQuotaErrorStatusCode, isVerboseCodexQuotaErrorMessage, summarizeCodexQuotaErrorMessage } from "../utils/codexQuotaError";
@@ -591,7 +589,7 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
       [accounts, localAccessState, planOverview.accounts],
     );
     const overviewAccounts = useMemo(
-      () => accounts.filter((account) => !isCodexChatgptPlanAccount(account) && !account.upstream_grok_account_id?.trim()),
+      () => accounts.filter((account) => isOfficialCodexAccount(account) && !isCodexChatgptPlanAccount(account) && !account.upstream_grok_account_id?.trim()),
       [accounts],
     );
     const selectedLocalAccessAddressKind: CodexLocalAccessAddressKind =
@@ -735,21 +733,14 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
           }
         }
         if (failures.length) {
-          const { accountId, error } = failures[0];
-          const runtime = acpRuntimeIssue(error);
-          if (runtime) configureAcpRuntime(runtime);
+          const { error } = failures[0];
           const message = String(error).replace(/^Error:\s*/, "");
-          const detail = message.startsWith("CHATGPT_PLAN_") ? t(chatGptPlanErrorKey(error))
-            : accountId.startsWith("antigravity-oauth:") ? antigravityMemberError(t, error)
-            : accountId.startsWith("workbuddy-oauth:") ? formatAcpCodexError(t, error)
-            : message;
+          const detail = message.startsWith("CHATGPT_PLAN_") ? t(chatGptPlanErrorKey(error)) : message;
           setMessage({ text: "加入默认池成功 " + joined + " 个，失败 " + failures.length + " 个。" + detail, tone: "error" });
         } else {
           setMessage({ text: "已将 " + joined + " 个账号加入默认池" });
         }
       } catch (error) {
-        const runtime = acpRuntimeIssue(error);
-        if (runtime) configureAcpRuntime(runtime);
         setMessage({ text: "加入默认池未完成。" + String(error).replace(/^Error:\s*/, ""), tone: "error" });
       } finally {
         window.dispatchEvent(new Event("codex-local-access-state-updated"));

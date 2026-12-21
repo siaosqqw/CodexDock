@@ -1860,6 +1860,47 @@ fn sanitize_collection(
     sanitize_collection_with_accounts(collection, &accounts)
 }
 
+fn third_party_acp_member_ids(collection: &CodexLocalAccessCollection) -> HashSet<String> {
+    let is_acp = |id: &str| {
+        id.starts_with(ANTIGRAVITY_ACP_SOURCE_PREFIX)
+            || id.starts_with(WORKBUDDY_ACP_SOURCE_PREFIX)
+    };
+    let mut ids = HashSet::new();
+    let mut add = |id: &str| {
+        if is_acp(id) {
+            ids.insert(id.to_owned());
+        }
+    };
+    for id in &collection.account_ids {
+        add(id);
+    }
+    for id in &collection.image_generation_account_ids {
+        add(id);
+    }
+    for pool in &collection.account_pools {
+        for id in &pool.account_ids {
+            add(id);
+        }
+    }
+    for key in &collection.api_keys {
+        for id in &key.account_ids {
+            add(id);
+        }
+        if let Some(routing) = key.model_routing.as_ref() {
+            for route in &routing.routes {
+                add(&route.provider_account_id);
+            }
+        }
+    }
+    for rule in &collection.custom_routing_rules {
+        add(&rule.account_id);
+    }
+    for rule in &collection.account_model_rules {
+        add(&rule.account_id);
+    }
+    ids
+}
+
 /// Structure-only sanitize for cold start: ports, keys, pricing, timeouts.
 /// Does **not** load account details or prune membership lists.
 fn sanitize_collection_structure(
@@ -2053,6 +2094,15 @@ fn sanitize_collection_with_accounts(
     accounts: &[CodexAccount],
 ) -> Result<(bool, HashSet<String>), String> {
     let mut changed = sanitize_collection_structure(collection)?;
+    let third_party_ids = third_party_acp_member_ids(collection);
+    for api_key in &mut collection.api_keys {
+        if let Some(routing) = api_key.model_routing.as_mut() {
+            let before = routing.routes.len();
+            routing.routes.retain(|route| !third_party_ids.contains(&route.provider_account_id));
+            changed |= routing.routes.len() != before;
+        }
+    }
+    changed |= remove_account_refs_from_collection(collection, &third_party_ids);
     changed |= enforce_chatgpt_plan_image_policy(collection, accounts);
 
     let valid_bound_oauth_account_ids: HashSet<String> = accounts

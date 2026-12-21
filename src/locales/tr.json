@@ -1351,7 +1351,8 @@
       "command": "Başlatma komutu",
       "hint": "Komutu kopyalayıp elle çalıştırın veya doğrudan terminalde yürütün.",
       "runInTerminal": "Terminalde çalıştır"
-    }
+    },
+    "codexDefaultName": "Varsayılan örnek (resmî Codex)"
   },
   "settings": {
     "storageOverview": {
@@ -3439,7 +3440,8 @@
       "forceRefreshRunning": "Token yenileniyor…",
       "forceRefreshSuccess": "Token başarıyla yenilendi",
       "forceRefreshRetry": "Yeniden denetle",
-      "advancedMaintenanceTitle": "Bakım ve Tanılama"
+      "advancedMaintenanceTitle": "Bakım ve Tanılama",
+      "switchOnly": "Yalnızca geçiş yap"
     },
     "switch": "Değiştir",
     "switched": "{{email}} hesabına geçildi",
@@ -3997,7 +3999,8 @@
         "affinityChanged": "Oturum tercihi değişti veya süresi doldu. Kontrol etmek için yenileyin.",
         "invalidRequestId": "Geçersiz istek ID’si.",
         "settingsChanged": "Ayarlar başka bir işlemde değiştirildi. Yeniden deneyin."
-      }
+      },
+      "selectInstanceLaunch": "Başlatılacak örneği seç"
     },
     "local": {
       "desc": "~/.codex/auth.json'dan mevcut hesabı içe aktar",
@@ -5845,7 +5848,12 @@
         "progress": "Hesap yapılandırması geri yükleniyor ({{attempt}}/{{total}})",
         "partialUnavailable": "Bazı hesaplar kullanılamıyor. Diğer hesaplar istekleri işlemeye devam edebilir. Hesapların Key bağlantılarını kontrol edin.",
         "unavailable": "Hesap yapılandırması kurtarılmalı. Hesapların Key bağlantılarını kontrol edip yeniden deneyin."
-      }
+      },
+      "defaultBound": "Varsayılan örnek bağlandı",
+      "defaultSwitchHint": "Varsayılan örnek resmî Codex istemcisidir. Masaüstü modunda “Yalnızca geçiş yap” uygulamayı kapatır, “Geçiş yap ve başlat” yeniden açar.",
+      "switchOnlyHint": "Seçili örneği API hizmetine geçirir. Çalışıyorsa durdurulur ve kapalı kalır.",
+      "configLabel": "Hizmet yapılandırması",
+      "configHint": "Ayarlanacak hizmet kapsamını seçin"
     },
     "apiKey": {
       "renameSuccess": "Yeniden adlandırıldı",
@@ -7029,7 +7037,12 @@
         "officialPreflight": "Resmî ön kontrol başarısız oldu; resmî hizmete istek gönderilmedi.",
         "officialSkipped": "Bu istekte resmî yol atlandı; duraklatmanın ilk nedeni aşağıda gösterilmektedir.",
         "localPreflight": "Yerel ön kontrol başarısız (gönderilmedi)"
-      }
+      },
+      "clientStream": "İstemci protokolü",
+      "initialLocalPrepare": "İlk hazırlık",
+      "firstUpstreamResponse": "İletilebilen ilk olaya gönderim",
+      "firstText": "İlk metin",
+      "firstTextHint": "İlk metin, tur işlemesinden ağ geçidinin ilettiği ilk boş olmayan metin değişikliğine kadar ölçülür. Araç çağrıları, akıl yürütme ve istemci oluşturması dahil değildir. Olay süresi proxy ve el sıkışma arabelleğini içerir. Başlangıç noktaları farklı olduğundan süreler toplanamaz."
     },
     "experimentalModels": {
       "defaultReasoning": "Varsayılan düzey",
@@ -10928,7 +10941,8 @@
       "sync": "Eşitle",
       "warningsTitle": "Uyarılar",
       "resetFilters": "Filtreleri sıfırla",
-      "noMatchingTitle": "Eşleşme yok"
+      "noMatchingTitle": "Eşleşme yok",
+      "scope": "Resmî Codex istemcisini ve ek örnekleri yönet"
     },
     "mcp": {
       "addServer": "Sunucu ekle",
@@ -10957,7 +10971,8 @@
       "syncTargets": "Eşitleme hedefleri",
       "serversTab": "Sunucular",
       "configSectionTitle": "Bağlantı yapılandırması",
-      "builtinUnavailableHint": "Yerleşik MCP için önce Cockpit CLI kurun."
+      "builtinUnavailableHint": "Yerleşik MCP için önce Cockpit CLI kurun.",
+      "unsupportedSse": "Codex SSE desteklemiyor. STDIO veya HTTP kullanın."
     },
     "skills": {
       "detailFilesLabel": "Dosyalar",

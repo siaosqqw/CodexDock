@@ -1596,7 +1596,8 @@
     "delete": {
       "title": "Delete Instance",
       "message": "Delete instance {{name}}? Its registration will be removed and managed instance folders moved to the trash. Custom and protected folders will be kept."
-    }
+    },
+    "codexDefaultName": "Default (official Codex)"
   },
   "settings": {
     "storageOverview": {
@@ -3684,7 +3685,8 @@
       "forceRefreshRunning": "Refreshing Token…",
       "forceRefreshSuccess": "Token refreshed successfully",
       "forceRefreshRetry": "Retry check",
-      "advancedMaintenanceTitle": "Maintenance & Diagnostics"
+      "advancedMaintenanceTitle": "Maintenance & Diagnostics",
+      "switchOnly": "Switch Only"
     },
     "switch": "Switch",
     "switched": "Switched to {{email}}",
@@ -4375,7 +4377,8 @@
         "affinityChanged": "The session preference changed or expired. Refresh to check it.",
         "invalidRequestId": "Invalid request ID.",
         "settingsChanged": "Settings changed in another operation. Please retry."
-      }
+      },
+      "selectInstanceLaunch": "Select instance to launch"
     },
     "api": {
       "baseUrl": "Base URL",
@@ -6102,7 +6105,12 @@
         "progress": "Recovering account configuration ({{attempt}}/{{total}})",
         "partialUnavailable": "Some accounts are unavailable. Other accounts can still serve requests. Check account and Key bindings.",
         "unavailable": "Account configuration needs recovery. Check account and Key bindings, then retry."
-      }
+      },
+      "defaultBound": "Default instance linked",
+      "defaultSwitchHint": "The default is the official Codex client. In desktop mode, Switch Only closes the app. Switch and Start reopens it.",
+      "switchOnlyHint": "Switch the selected instance to the API service. If it is running, it will stop and stay closed.",
+      "configLabel": "Service configuration",
+      "configHint": "Choose the service scope to adjust"
     },
     "apiKey": {
       "renameSuccess": "Renamed",
@@ -7274,7 +7282,12 @@
         "officialPreflight": "Official preflight failed; no request was sent to the official upstream.",
         "officialSkipped": "Official route skipped for this request; the original pause reason is shown below.",
         "localPreflight": "Local preflight failed (not sent)"
-      }
+      },
+      "clientStream": "Client protocol",
+      "initialLocalPrepare": "Initial preparation",
+      "firstUpstreamResponse": "Dispatch to first forwardable event",
+      "firstText": "First text",
+      "firstTextHint": "First text runs from turn processing to the first nonempty text delta forwarded by the gateway. It excludes tool calls, reasoning and client rendering. Event timing includes proxy and handshake buffering. Timings have different starting points and are not additive."
     },
     "experimentalModels": {
       "defaultReasoning": "Default effort",
@@ -10928,7 +10941,8 @@
       "sync": "Sync",
       "warningsTitle": "Warnings",
       "resetFilters": "Reset filters",
-      "noMatchingTitle": "No matching items"
+      "noMatchingTitle": "No matching items",
+      "scope": "Manage the official Codex client and additional instances"
     },
     "mcp": {
       "addServer": "Add server",
@@ -10957,7 +10971,8 @@
       "syncTargets": "Sync targets",
       "serversTab": "Servers",
       "configSectionTitle": "Connection config",
-      "builtinUnavailableHint": "Install Cockpit CLI first to enable the built-in MCP server."
+      "builtinUnavailableHint": "Install Cockpit CLI first to enable the built-in MCP server.",
+      "unsupportedSse": "Codex does not support SSE. Use STDIO or HTTP."
     },
     "skills": {
       "detailFilesLabel": "Files",

@@ -4377,7 +4377,8 @@
         "affinityChanged": "会话偏好已变更或失效，请刷新查看。",
         "invalidRequestId": "请求 ID 无效。",
         "settingsChanged": "设置已被其他操作修改，请重试。"
-      }
+      },
+      "selectInstanceLaunch": "选择实例启动"
     },
     "api": {
       "baseUrl": "基础地址",
@@ -6107,7 +6108,9 @@
         "progress": "正在自动恢复账号配置（{{attempt}}/{{total}}）",
         "partialUnavailable": "部分账号暂不可用，其他账号可继续使用。请检查账号与 Key 绑定。",
         "unavailable": "账号配置需要恢复。请检查账号与 Key 绑定后重试。"
-      }
+      },
+      "configLabel": "服务配置",
+      "configHint": "选择要调整的服务范围"
     },
     "apiKey": {
       "renameSuccess": "已重命名",

@@ -30,8 +30,36 @@ function snapshot(ids: string[], entries: CodexOverloadPoolEntry[] = []): Parame
 }
 
 const entry: CodexOverloadPoolEntry = {
-  accountId: 'a', reason: 'modelCapacity', model: 'demo', enteredAt: 10, retryAfterUntil: 50, retryAt: 100, testing: false,
+  accountId: 'a', reason: 'modelCapacity', model: 'demo', enteredAt: 10, retryAfterUntil: 50, retryAt: 100, trialTimedOut: false, testing: false,
 };
+
+test('账号管理和默认池区分到期待验证与仍受限的账号，保留原满载记录', () => {
+  const accounts = [account('a', 0), { ...account('auth'), requires_reauth: true }, account('trial')];
+  const ids = accounts.map(item => item.id);
+  const state = snapshot(ids, ids.map(accountId => ({ ...entry, accountId })));
+  state.accountHealth = [];
+  const { cards } = overloadPoolSnapshot(accounts, state.overloadPool.entries, entry.retryAt, undefined,
+    { healthByAccountId: new Map() });
+  const members = new Map(cards.map(item => [item.account.id, item]));
+  const { rows } = buildAccountServiceRows(accounts, state, entry.retryAt, undefined, members);
+  assert.deepEqual([...rows.values()].map(row => [row.status, row.reason]),
+    [['limited', '额度耗尽'], ['limited', '授权异常'], ['pending', undefined]]);
+  assert.ok([...rows.values()].every(row => row.entry && !accountPoolAction(row)));
+  const pending = projectDefaultAccounts(accounts, rows, cards, new Set(ids), 'pending');
+  assert.equal(pending.counts.unavailable, 2);
+  assert.deepEqual([...pending.allowed], ['trial']);
+});
+
+test('网络验证超时只在冷却期间标记，仍遵守上游等待期限和单次验证规则', () => {
+  const state = snapshot(['a'], [{ ...entry, reason: 'trialFailed', trialTimedOut: true }]);
+  const read = (at: number) => buildAccountServiceRows([account('a')], state, at).rows.get('a')!;
+  assert.equal(read(20).reason, '验证超时');
+  assert.equal(accountPoolAction(read(20)), undefined);
+  assert.equal(accountPoolAction(read(50)), 'tryEarly');
+  assert.equal(read(100).status, 'pending');
+  assert.equal(read(100).reason, undefined);
+  assert.equal(accountPoolAction(read(100)), undefined);
+});
 
 test('source and official transports show one status and only their selected active endpoints can be managed', () => {
   const accounts = [account('a'), account('b'), account('c')];

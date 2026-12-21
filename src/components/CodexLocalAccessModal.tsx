@@ -8,10 +8,6 @@ import { SwitchNoticeSelect } from "./codex/SwitchNoticeSelect";
 import { CodexSessionIdentityMappingControl } from "./codex/CodexSessionIdentityMappingControl";
 import { canChooseCodexServiceAuthorization } from '../utils/codexAccountServiceNavigation';
 import { chatGptPlanErrorKey } from "../services/chatgptPlanService";
-import { formatAcpCodexError } from "../services/acpCodexService";
-import { AcpRuntimeHelp } from "./codex/AcpRuntimeHelp";
-import { acpRuntimeIssue, acpRuntimeMembers } from "../utils/acpRuntime";
-import { antigravityMemberError } from "../utils/antigravityApiServiceAccounts";
 import { useChatGptPlanOverview } from "../hooks/useChatGptPlanOverview";
 import { useCodexMemberAuthorizationSync } from "../hooks/useCodexMemberAuthorizationSync";
 import { useCodexTestModels } from "../hooks/useCodexTestModels";
@@ -98,7 +94,6 @@ import {
 import { CODEX_LOCAL_ACCESS_STATUS_KEYS, resolveCodexLocalAccessRuntimeStatus } from "../utils/codexLocalAccessStatus";
 import { AccountTagFilterDropdown } from "./AccountTagFilterDropdown";
 import { CodexAccountPoolHealthModal } from "./CodexAccountPoolHealthModal";
-import { CodexAcpPoolQuota } from "./codex/CodexAcpPoolQuota";
 import type { serviceQuotaPools } from "../presentation/codexAcpQuotaPool";
 import {
   MultiSelectFilterDropdown,
@@ -257,11 +252,6 @@ interface CodexLocalAccessModalProps {
 
 type CopyableField = "apiPortUrl" | "baseUrl" | "apiKey" | "modelId";
 
-function isManagedWorkbuddyRotationTarget(collection: CodexLocalAccessState["collection"]) {
-  const target = collection?.apiKeys.find((key) => key.enabled) ?? collection?.apiKeys[0];
-  return Boolean(target?.workbuddyDelegate);
-}
-
 export function CodexLocalAccessModal({
   isOpen,
   pageActive,
@@ -310,16 +300,9 @@ export function CodexLocalAccessModal({
   const { t } = useTranslation();
   const saving = externalSaving;
   const collection = state?.collection ?? null;
-  const latestRotationCollectionRef = useRef(collection);
-  latestRotationCollectionRef.current = collection;
-  const managedRotationNotice = isManagedWorkbuddyRotationTarget(collection) ? t(
-    "codex.acpLaunch.managedKeyRotation",
-    "Codex manages this connection key. It cannot be rotated separately.",
-  ) : undefined;
   const localAccessStatus = resolveCodexLocalAccessRuntimeStatus(state?.collection, state);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [failedRuntimes, setFailedRuntimes] = useState<string[]>([]);
   const [filterTypes, setFilterTypes] = useState<string[]>([]);
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [groupFilter, setGroupFilter] = useState<string[]>([]);
@@ -565,7 +548,6 @@ export function CodexLocalAccessModal({
     setTagFilter([]);
     setGroupFilter([]);
     setSessionAffinityTtlError("");
-    setFailedRuntimes([]);
     setError("");
     setNotice("");
     setTestDialogOpen(false);
@@ -1145,10 +1127,7 @@ export function CodexLocalAccessModal({
       if (completed !== false) setNotice(successText);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setError(message.replace(/^Error:\s*/, "") === "WORKBUDDY_DELEGATE_KEY_ROTATION_UNSUPPORTED" ? t(
-        "codex.acpLaunch.managedKeyRotation",
-        "Codex manages this connection key. It cannot be rotated separately.",
-      ) : message);
+      setError(message);
     }
   };
 
@@ -1294,13 +1273,10 @@ export function CodexLocalAccessModal({
       });
       if (memberSaveEpoch.current !== saveEpoch) return;
       if (saved.skippedAccounts?.length) {
-        setFailedRuntimes(saved.skippedAccounts.flatMap(({reason}) => acpRuntimeIssue(reason) ?? []));
         const failures = saved.skippedAccounts.map(({ accountId, reason }) => {
           const account = localAccessAccountById.get(accountId);
           const label = account ? getCodexServiceMemberName(account, t("common.unknown")) : accountId;
-          const detail = accountId.startsWith("workbuddy-oauth:")
-            ? formatAcpCodexError(t, reason) : antigravityMemberError(t, reason);
-          return `${maskAccountText(label)}: ${detail}`;
+          return `${maskAccountText(label)}: ${reason}`;
         });
         const committed = new Set(saved.collection?.accountIds);
         const added = filtered.some((id) => !persisted.has(id) && committed.has(id));
@@ -1468,16 +1444,6 @@ export function CodexLocalAccessModal({
   };
 
   const handleResetKey = async () => {
-    const rejectManagedRotation = () => {
-      if (!isManagedWorkbuddyRotationTarget(latestRotationCollectionRef.current)) return false;
-      setNotice("");
-      setError(t(
-        "codex.acpLaunch.managedKeyRotation",
-        "Codex manages this connection key. It cannot be rotated separately.",
-      ));
-      return true;
-    };
-    if (rejectManagedRotation()) return;
     const confirmed = await confirmDialog(
       t(
         "codex.localAccess.rotateConfirmMessage",
@@ -1491,7 +1457,7 @@ export function CodexLocalAccessModal({
       },
     );
 
-    if (!confirmed || rejectManagedRotation()) {
+    if (!confirmed) {
       return;
     }
 
@@ -1984,11 +1950,6 @@ export function CodexLocalAccessModal({
           )}
 
           <div className="modal-body codex-local-access-modal-body">
-            {isOpen && pageActive && acpRuntimeMembers(
-              isMembersMode ? selected : collection?.accountIds ?? [], collection?.pausedAccountIds,
-            ).map(platform => <AcpRuntimeHelp key={platform} platform={platform}
-              reported={isMembersMode && failedRuntimes.includes(platform)}
-              onReady={() => setFailedRuntimes(current => current.filter(id => id !== platform))} />)}
             {!isMembersMode && state?.statsSnapshotPending && (
               <p className="codex-local-access-config-hint" role="status">{t("codex.apiService.statsPending")}</p>
             )}
@@ -2119,9 +2080,6 @@ export function CodexLocalAccessModal({
                           </span>
                         )}
                       </button>
-                    {currentQuotaPoolSummary.platforms.map(pool => (
-                      <CodexAcpPoolQuota key={pool.platform} pool={pool} compact="panel" />
-                    ))}
                     {currentQuotaPoolSummary.visiblePlans.map((item) => (
                       <div
                         key={item.key}
@@ -2242,9 +2200,7 @@ export function CodexLocalAccessModal({
                               type="button"
                               className="btn btn-secondary btn-sm"
                               onClick={() => void handleResetKey()}
-                              disabled={saving || testing || starting || Boolean(managedRotationNotice)}
-                              title={managedRotationNotice}
-                              aria-describedby={managedRotationNotice ? "codex-local-access-managed-key-rotation" : undefined}
+                              disabled={saving || testing || starting}
                             >
                               {saving ? (
                                 <RefreshCw
@@ -2258,11 +2214,6 @@ export function CodexLocalAccessModal({
                             </button>
                           </div>
                         </div>
-                        {managedRotationNotice && (
-                          <p id="codex-local-access-managed-key-rotation" className="codex-local-access-config-hint">
-                            {managedRotationNotice}
-                          </p>
-                        )}
                         <code
                           className="codex-local-access-code"
                           title={keyField.title}

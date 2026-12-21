@@ -1351,7 +1351,8 @@
       "command": "Lệnh khởi chạy",
       "hint": "Sao chép lệnh để chạy thủ công hoặc chạy trực tiếp trong terminal.",
       "runInTerminal": "Chạy trong terminal"
-    }
+    },
+    "codexDefaultName": "Mục bản sao mặc định (Codex chính thức)"
   },
   "settings": {
     "storageOverview": {
@@ -3439,7 +3440,8 @@
       "forceRefreshRunning": "Đang làm mới Token…",
       "forceRefreshSuccess": "Đã làm mới Token thành công",
       "forceRefreshRetry": "Kiểm tra lại",
-      "advancedMaintenanceTitle": "Bảo trì & Chẩn đoán"
+      "advancedMaintenanceTitle": "Bảo trì & Chẩn đoán",
+      "switchOnly": "Chỉ chuyển đổi"
     },
     "switch": "Chuyển",
     "switched": "Đã chuyển sang {{email}}",
@@ -3997,7 +3999,8 @@
         "affinityChanged": "Ưu tiên của phiên đã thay đổi hoặc hết hạn. Hãy làm mới để kiểm tra.",
         "invalidRequestId": "ID yêu cầu không hợp lệ.",
         "settingsChanged": "Cài đặt đã được thay đổi bởi thao tác khác. Hãy thử lại."
-      }
+      },
+      "selectInstanceLaunch": "Chọn bản sao để khởi chạy"
     },
     "local": {
       "desc": "Nhập tài khoản hiện tại từ ~/.codex/auth.json",
@@ -5845,7 +5848,12 @@
         "progress": "Đang khôi phục cấu hình tài khoản ({{attempt}}/{{total}})",
         "partialUnavailable": "Một số tài khoản không khả dụng. Các tài khoản khác vẫn có thể xử lý yêu cầu. Kiểm tra liên kết tài khoản với Key.",
         "unavailable": "Cần khôi phục cấu hình tài khoản. Kiểm tra liên kết tài khoản với Key rồi thử lại."
-      }
+      },
+      "defaultBound": "Đã liên kết bản sao mặc định",
+      "defaultSwitchHint": "Bản sao mặc định là ứng dụng Codex chính thức. Ở chế độ máy tính, “Chỉ chuyển đổi” sẽ đóng ứng dụng, còn “Chuyển đổi và khởi chạy” sẽ mở lại.",
+      "switchOnlyHint": "Chuyển bản sao đã chọn sang dịch vụ API. Nếu đang chạy, bản sao sẽ dừng và giữ trạng thái đóng.",
+      "configLabel": "Cấu hình dịch vụ",
+      "configHint": "Chọn phạm vi dịch vụ cần điều chỉnh"
     },
     "apiKey": {
       "renameSuccess": "Đã đổi tên",
@@ -7029,7 +7037,12 @@
         "officialPreflight": "Kiểm tra trước của tuyến chính thức thất bại; không có yêu cầu nào được gửi đến dịch vụ chính thức.",
         "officialSkipped": "Yêu cầu này bỏ qua tuyến chính thức; lý do tạm dừng ban đầu được hiển thị bên dưới.",
         "localPreflight": "Kiểm tra cục bộ thất bại (chưa gửi)"
-      }
+      },
+      "clientStream": "Giao thức máy khách",
+      "initialLocalPrepare": "Chuẩn bị ban đầu",
+      "firstUpstreamResponse": "Gửi đến sự kiện có thể chuyển tiếp đầu tiên",
+      "firstText": "Văn bản đầu tiên",
+      "firstTextHint": "Văn bản đầu tiên được đo từ lúc xử lý lượt đến delta văn bản không rỗng đầu tiên được cổng chuyển tiếp. Không bao gồm lệnh gọi công cụ, suy luận hoặc hiển thị của máy khách. Thời gian sự kiện bao gồm bộ đệm proxy và bắt tay. Các mốc bắt đầu khác nhau nên không thể cộng thời gian."
     },
     "experimentalModels": {
       "defaultReasoning": "Mức mặc định",
@@ -10928,7 +10941,8 @@
       "sync": "Đồng bộ",
       "warningsTitle": "Cảnh báo",
       "resetFilters": "Đặt lại bộ lọc",
-      "noMatchingTitle": "Không có kết quả"
+      "noMatchingTitle": "Không có kết quả",
+      "scope": "Quản lý ứng dụng Codex chính thức và các bản sao bổ sung"
     },
     "mcp": {
       "addServer": "Thêm máy chủ",
@@ -10957,7 +10971,8 @@
       "syncTargets": "Mục tiêu đồng bộ",
       "serversTab": "Máy chủ",
       "configSectionTitle": "Cấu hình kết nối",
-      "builtinUnavailableHint": "Cài Cockpit CLI trước để bật máy chủ MCP tích hợp."
+      "builtinUnavailableHint": "Cài Cockpit CLI trước để bật máy chủ MCP tích hợp.",
+      "unsupportedSse": "Codex không hỗ trợ SSE. Hãy dùng STDIO hoặc HTTP."
     },
     "skills": {
       "detailFilesLabel": "Tệp",

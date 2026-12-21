@@ -15,8 +15,6 @@ import { countCodexServiceSourceAccounts } from "../utils/codexServiceMemberView
 import { aggregateCodexServiceAccountStats, codexServiceAccountSources } from "../utils/codexServiceAccountStats";
 import { defaultPoolCapacity } from "../components/codex/codexPoolCapacity";
 import { CodexLongContextRateInputs } from "../components/codex/CodexLongContextRateInputs";
-import { AcpRuntimeHelp } from "../components/codex/AcpRuntimeHelp";
-import { acpRuntimeMembers } from "../utils/acpRuntime";
 import { CodexApiRequestLogs } from "./CodexApiRequestLogs";
 import { SwitchNoticeSelect } from "../components/codex/SwitchNoticeSelect";
 import { CodexKeyReasoningLimitEditor } from "../components/codex/CodexKeyReasoningLimitEditor";
@@ -38,7 +36,6 @@ import * as codexLocalAccessService from "../services/codexLocalAccessService";
 import { buildCodexAccountPresentation } from "../presentation/platformAccountPresentation";
 import { formatCodexQuotaPoolPlanLabel, formatCodexQuotaPoolPercent, formatCodexQuotaPoolWindowLabel } from "../utils/codexQuotaPool";
 import { CodexServiceProviderQuotaRows } from "../components/codex/CodexServiceProviderQuotaRows";
-import { CodexAcpPoolQuota } from "../components/codex/CodexAcpPoolQuota";
 import { CODEX_LOCAL_ACCESS_STATUS_KEYS, resolveCodexLocalAccessRuntimeStatus } from "../utils/codexLocalAccessStatus";
 import { SingleSelectDropdown } from "../components/SingleSelectDropdown";
 import { CodexApiServiceTestDialog } from "../components/codex/CodexApiServiceTestDialog";
@@ -288,7 +285,8 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
     updatePricingDraft,
     updateTimeoutDraft,
   } = props;
-  const selectedClientKey = collection?.apiKeys.find(item => item.key === collection.apiKey && item.enabled);
+  const visibleApiKeys = collection?.apiKeys.filter(key => !key.workbuddyDelegate) ?? [];
+  const selectedClientKey = visibleApiKeys.find(item => item.key === collection?.apiKey && item.enabled);
   const configuring = configTabs.some(tab => tab.key === activeTab);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [editingWeights, setEditingWeights] = useState(false);
@@ -472,9 +470,6 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
             <span>统计刷新失败，{statsRangeError}</span>
           </div>
         )}
-        {props.active && collection && acpRuntimeMembers(
-          collection.accountIds, collection.pausedAccountIds,
-        ).map(platform => <AcpRuntimeHelp key={platform} platform={platform} />)}
         {(error || notice || inspectionNoticeKey || state?.lastError || state?.statsSnapshotPending || state?.recovering || pricingRepriceActive) && (
           <div className="codex-api-service-message-stack">
             {state?.statsSnapshotPending && (
@@ -723,9 +718,6 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                         : ""}
                     </span>
                   ))}
-                {quotaPoolSummary.platforms.map(pool => (
-                  <CodexAcpPoolQuota key={pool.platform} pool={pool} compact="service" />
-                ))}
                 <CodexServiceProviderQuotaRows accounts={quotaPoolSummary.codexMembers} t={t} maskAccountText={maskAccountText} />
               </div>
               </details>
@@ -1037,7 +1029,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
           <section className="codex-api-service-panel">
             <div className="codex-api-service-panel-head">
               <h2><KeyRound size={16} />{t("codex.localAccess.apiKeysTitle", "客户端 Key")}
-                {collection && <small>{collection.apiKeys.filter(key => key.enabled).length} / {collection.apiKeys.length} 已启用</small>}
+                {collection && <small>{visibleApiKeys.filter(key => key.enabled).length} / {visibleApiKeys.length} 已启用</small>}
               </h2>
             </div>
             <CodexNamedAccountPools
@@ -1051,12 +1043,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
               onRemove={handleDeleteAccountPool}
             />
             <div className="codex-api-service-table">
-              {(collection?.apiKeys ?? []).map((apiKey) => {
-                const managedRotationNotice = apiKey.workbuddyDelegate ? t(
-                  "codex.acpLaunch.managedKeyRotation",
-                  "Codex manages this connection key. It cannot be rotated separately.",
-                ) : undefined;
-                const rotationNoticeId = `${codexApiKeyInspectionCardId(apiKey.id)}-rotation-policy`;
+              {visibleApiKeys.map((apiKey) => {
                 const labelDraft = apiKeyDrafts[apiKey.id] ?? apiKey.label;
                 const unsavedPolicy =
                   apiKeyPolicyDrafts[apiKey.id] ??
@@ -1173,10 +1160,9 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                           type="button"
                           className="folder-icon-btn"
                           onClick={() => void handleRotateApiKey(apiKey.id)}
-                          disabled={busy || Boolean(apiKey.workbuddyDelegate)}
-                          title={managedRotationNotice ?? t("codex.localAccess.rotateKey")}
-                          aria-label={managedRotationNotice ?? t("codex.localAccess.rotateKey")}
-                          aria-describedby={managedRotationNotice ? rotationNoticeId : undefined}
+                          disabled={busy}
+                          title={t("codex.localAccess.rotateKey")}
+                          aria-label={t("codex.localAccess.rotateKey")}
                         >
                           <RefreshCw size={14} />
                         </button>
@@ -1193,11 +1179,6 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                         </button>
                       </div>
                     </div>
-                    {managedRotationNotice && (
-                      <p id={rotationNoticeId} className="codex-api-service-field-hint">
-                        {managedRotationNotice}
-                      </p>
-                    )}
                     <div className="api-key-details-row">
                       <div
                         className={`api-key-routing-summary ${
