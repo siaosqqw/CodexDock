@@ -8,6 +8,19 @@ import { isMainWindowContentVisible, subscribeMainWindowContentVisibility } from
 const PAGE_SIZE = 50;
 const POLL_INTERVAL_MS = 5_000;
 
+export function formatOverloadSwitchReason(reason: string) {
+  switch (reason) {
+    case 'overload': return '上游满载';
+    case 'limited': return '临时限流';
+    case 'quota': return '额度耗尽';
+    case 'timeout': return '上游超时';
+    case 'network': return '网络失败';
+    case 'authorization': return '鉴权失败';
+    case 'upstream': return '上游错误';
+    default: return reason;
+  }
+}
+
 function startVisibleOverloadPolling(
   load: () => Promise<void>,
   inFlight: { current: Promise<void> | null },
@@ -139,6 +152,8 @@ export function CodexOverloadHistory({ accountId, accountName, accountDisplayNam
           {attempt.nextAccountId && <span className="dock-overload-route">
             {label(attempt.accountId)} → {label(attempt.nextAccountId)}
             {attempt.switchMs != null && <> · 切换 {attempt.switchMs} ms</>}
+            {attempt.switchReason && <> · 原因 {formatOverloadSwitchReason(attempt.switchReason)}</>}
+            {attempt.switchStatus != null && <> · HTTP {attempt.switchStatus}</>}
           </span>}
           <span className="dock-overload-route">{t(`codex.overload.${outcome}`)}
             {attempt.finalAccountId && attempt.finalAccountId !== attempt.nextAccountId &&

@@ -11,6 +11,8 @@ pub struct LocalAccessOverloadAttempt {
     final_account_id: Option<String>,
     next_account_id: Option<String>,
     switch_ms: Option<u64>,
+    switch_reason: Option<String>,
+    switch_status: Option<u16>,
 }
 
 fn create_overload_attempt_table(conn: &Connection) -> rusqlite::Result<()> {
@@ -45,6 +47,8 @@ fn queue_overload_attempt(request_id: &str, attempt: &native_api::diagnostics::D
             final_account_id: None,
             next_account_id: None,
             switch_ms: None,
+            switch_reason: None,
+            switch_status: None,
         }),
         epoch,
     ));
@@ -153,14 +157,16 @@ pub async fn query_local_access_overload_attempts(
         let rows = stmt.query_map(params![account_id, start_at, end_at, before_timestamp.unwrap_or(i64::MAX), before_id.unwrap_or(i64::MAX)], |row| {
             let sequence = row.get(4)?;
             let switch = row.get::<_, Option<String>>(8)?
-                .map(|raw| desk_overload_switch(&raw, sequence)).transpose()
+                .map(|raw| desk_overload_switch_details(&raw, sequence)).transpose()
                 .map_err(|e| SqliteError::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(e)))?
                 .flatten();
             Ok(LocalAccessOverloadAttempt {
                 id: row.get(0)?, request_id: row.get(1)?, account_id: row.get(2)?, model: row.get(3)?,
                 sequence, timestamp: row.get(5)?, outcome: row.get(6)?, final_account_id: row.get(7)?,
-                next_account_id: switch.as_ref().map(|(id, _)| id.clone()),
-                switch_ms: switch.and_then(|(_, ms)| ms),
+                next_account_id: switch.as_ref().map(|detail| detail.next_account_id.clone()),
+                switch_ms: switch.as_ref().and_then(|detail| detail.switch_ms),
+                switch_reason: switch.as_ref().map(|detail| detail.reason.to_owned()),
+                switch_status: switch.and_then(|detail| detail.status),
             })
         }).map_err(|error| error.to_string())?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|error| error.to_string())
@@ -169,7 +175,17 @@ pub async fn query_local_access_overload_attempts(
 
 // Derive timings only from adjacent recorded dispatches. A final account alone
 // cannot tell us whether the request switched A → C or A → B → C.
-fn desk_overload_switch(raw: &str, sequence: u32) -> serde_json::Result<Option<(String, Option<u64>)>> {
+struct DeskOverloadSwitchDetail {
+    next_account_id: String,
+    switch_ms: Option<u64>,
+    reason: &'static str,
+    status: Option<u16>,
+}
+
+fn desk_overload_switch_details(
+    raw: &str,
+    sequence: u32,
+) -> serde_json::Result<Option<DeskOverloadSwitchDetail>> {
     let attempts: Vec<crate::models::codex_local_access::CodexLocalAccessRequestAttempt> =
         serde_json::from_str(raw)?;
     if recorded_upstream_retry_count(&attempts).is_none() {
@@ -177,8 +193,18 @@ fn desk_overload_switch(raw: &str, sequence: u32) -> serde_json::Result<Option<(
     }
     let handoff = desk_account_switches(&attempts)
         .find(|(from, _, _)| from.sequence == sequence)
-        .map(|(_, to, delay)| (to.account_id.clone(), delay));
+        .map(|(from, to, delay)| DeskOverloadSwitchDetail {
+            next_account_id: to.account_id.clone(),
+            switch_ms: delay,
+            reason: desk_switch_reason(from),
+            status: from.status,
+        });
     Ok(handoff)
+}
+
+fn desk_overload_switch(raw: &str, sequence: u32) -> serde_json::Result<Option<(String, Option<u64>)>> {
+    Ok(desk_overload_switch_details(raw, sequence)?
+        .map(|detail| (detail.next_account_id, detail.switch_ms)))
 }
 
 // Callers verify sequence continuity before skipping local preparation records.
@@ -197,4 +223,73 @@ fn desk_account_switches(
             .and_then(|elapsed| elapsed.checked_sub(a.latency_ms));
         Some((a, b, delay))
     })
+}
+
+#[cfg(test)]
+mod overload_switch_detail_tests {
+    use super::*;
+
+    #[test]
+    fn switch_details_include_source_reason_status_target_and_elapsed_time() {
+        let raw = serde_json::json!([
+            {
+                "sequence": 1,
+                "accountId": "account-a",
+                "modelId": "gpt-5-codex",
+                "transport": "http",
+                "startedAtMs": 1_000,
+                "latencyMs": 100,
+                "status": 503,
+                "errorCategory": "model_at_capacity"
+            },
+            {
+                "sequence": 2,
+                "accountId": "account-b",
+                "modelId": "gpt-5-codex",
+                "transport": "http",
+                "startedAtMs": 1_300,
+                "latencyMs": 50,
+                "status": 200,
+                "success": true
+            }
+        ])
+        .to_string();
+
+        let detail = desk_overload_switch_details(&raw, 1).unwrap().unwrap();
+        assert_eq!(detail.next_account_id, "account-b");
+        assert_eq!(detail.switch_ms, Some(200));
+        assert_eq!(detail.reason, "overload");
+        assert_eq!(detail.status, Some(503));
+
+        let legacy = desk_overload_switch(&raw, 1).unwrap().unwrap();
+        assert_eq!(legacy, ("account-b".into(), Some(200)));
+    }
+
+    #[test]
+    fn switch_details_require_a_complete_dispatch_history() {
+        let raw = serde_json::json!([
+            {
+                "sequence": 1,
+                "accountId": "account-a",
+                "modelId": "gpt-5-codex",
+                "transport": "http",
+                "startedAtMs": 1_000,
+                "latencyMs": 100,
+                "status": 429
+            },
+            {
+                "sequence": 3,
+                "accountId": "account-b",
+                "modelId": "gpt-5-codex",
+                "transport": "http",
+                "startedAtMs": 1_300,
+                "latencyMs": 50,
+                "status": 200,
+                "success": true
+            }
+        ])
+        .to_string();
+
+        assert!(desk_overload_switch_details(&raw, 1).unwrap().is_none());
+    }
 }

@@ -649,6 +649,8 @@ export interface CodexOverloadAttempt {
   finalAccountId?: string | null;
   nextAccountId?: string | null;
   switchMs?: number | null;
+  switchReason?: string | null;
+  switchStatus?: number | null;
 }
 
 export function queryCodexOverloadCounts(startAt: number, endAt: number): Promise<Record<string, number>> {

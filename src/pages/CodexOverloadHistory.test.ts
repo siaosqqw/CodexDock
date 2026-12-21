@@ -135,3 +135,12 @@ test('overload history pauses when the native window hides with a visible docume
   assert.equal(harness.timers.size, 0);
   assert.equal(calls.length, 2);
 });
+
+
+test('overload switch logs expose a readable reason mapping', () => {
+  const harness = createOverloadHarness();
+  assert.equal(harness.exports.formatOverloadSwitchReason('overload'), '上游满载');
+  assert.equal(harness.exports.formatOverloadSwitchReason('limited'), '临时限流');
+  assert.equal(harness.exports.formatOverloadSwitchReason('unknown'), 'unknown');
+  harness.unmount();
+});
