@@ -882,7 +882,7 @@ export function useCodexAccountsRenderers(context: Pick<ReturnType<typeof useCod
             {renderResetCreditControls(account, 'availableExpiry')}
             {!compactNotice && issue}
             {isApiKeyAccount && renderApiConnection(account, apiProviderName,
-              isCockpitAccount || isSub2ApiUsageAccount || isTokenPlanUsageAccount || isOpenAIOfficialUsageAccount(account))}
+              isSub2ApiUsageAccount || isTokenPlanUsageAccount || isOpenAIOfficialUsageAccount(account))}
             {shouldRenderQuotaSection && (
               <div className="codex-quota-section">
                 {showApiKeyUsagePanel ? (
@@ -1140,7 +1140,7 @@ export function useCodexAccountsRenderers(context: Pick<ReturnType<typeof useCod
                 </div>
                 {renderResetCreditControls(account, 'availableExpiry')}
                 {isApiKeyAccount && renderApiConnection(account, apiProviderName,
-                  isCockpitAccount || isSub2ApiUsageAccount || isTokenPlanUsageAccount || isOpenAIOfficialUsageAccount(account))}
+                  isSub2ApiUsageAccount || isTokenPlanUsageAccount || isOpenAIOfficialUsageAccount(account))}
               </div>
             </td>
             {columns.map(column => {
