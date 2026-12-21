@@ -4,7 +4,7 @@ import type { VersionActivity } from './diagnostics';
 
 type CheckResult =
   | { status: 'current' }
-  | { status: 'manual'; reason: string }
+  | { status: 'manual'; reason: string; kind?: 'portable' | 'unsupported' | 'unavailable' }
   | { status: 'available'; version: string; notes: string | null; rid: number };
 type CheckState = CheckResult | { status: 'idle' | 'checking' } | { status: 'failed'; message: string };
 
@@ -16,7 +16,11 @@ export async function checkForUpdate(automatic: boolean) {
   if (previous.status === 'checking' || (automatic && previous.status !== 'idle')) return;
   useUpdateCheck.setState({ status: 'checking' }, true);
   try {
-    if (previous.status === 'available') await new Resource(previous.rid).close();
+    if (previous.status === 'available') {
+      // The Rust command may already have consumed the resource after a successful install.
+      // Closing it is still the correct cleanup for a discarded check result.
+      await new Resource(previous.rid).close().catch(() => undefined);
+    }
     const result = await invoke<CheckResult | null>('desk_check_update', { automatic });
     useUpdateCheck.setState(result ?? { status: 'idle' }, true);
   } catch (error) {

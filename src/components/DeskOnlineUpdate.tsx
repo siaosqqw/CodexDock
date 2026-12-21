@@ -78,7 +78,12 @@ export function DeskOnlineUpdate({ networkEnabled }: { networkEnabled?: boolean 
         ? '已暂停，可在「网络与命令行」允许后台联网。' : '每小时最多自动检查一次。'}</span>}
     </div>}
     {check.status === 'current' && <p className="ds-version-impact" role="status">已是最新版本</p>}
-    {check.status === 'manual' && <p className="ds-version-impact" role="status">{check.reason}</p>}
+    {check.status === 'manual' && <>
+      <p className="ds-version-impact" role="status">{check.reason}</p>
+      {check.kind === 'portable' && <p className="ds-update-notes">
+        便携版不会直接覆盖正在运行的目录。请下载最新 ZIP，退出 CodexDock 后解压并替换原目录中的文件。
+      </p>}
+    </>}
     {check.status === 'failed' && <div className="ds-error" role="alert">{check.message}</div>}
     {check.status === 'available' && <>
       <p className="ds-version-impact" role="status">发现新版本 CodexDock {check.version}</p>

@@ -25,6 +25,19 @@ test('启动检查可被联网策略跳过，手动检查仍可用，缺少清�
   assert.deepEqual(useUpdateCheck.getState(), manual);
 });
 
+test('便携版检查结果保留手动更新类型', async () => {
+  mockIPC(command => {
+    assert.equal(command, 'desk_check_update');
+    return { status: 'manual', kind: 'portable', reason: '当前是 Windows 便携版，请下载新版 ZIP 并替换原目录' };
+  });
+  await checkForUpdate(false);
+  assert.deepEqual(useUpdateCheck.getState(), {
+    status: 'manual',
+    kind: 'portable',
+    reason: '当前是 Windows 便携版，请下载新版 ZIP 并替换原目录',
+  });
+});
+
 test('启动时仅检查一次，不下载更新，重新检查时释放旧记录', async () => {
   const calls: string[] = [];
   mockIPC((command, args) => {
