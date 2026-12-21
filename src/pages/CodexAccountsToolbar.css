@@ -1,3 +1,14 @@
+.codex-account-controls {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg-card) 78%, var(--bg-secondary));
+  box-shadow: 0 8px 22px -24px rgb(32 24 10 / 48%);
+}
+
 .toolbar.account-overview-toolbar.codex-account-searchbar {
   container: codex-searchbar / inline-size;
   --account-control-size: 38px;
@@ -89,6 +100,20 @@
   border: 0;
   background: transparent;
   gap: 8px 14px;
+}
+
+.codex-account-controls .codex-account-searchbar {
+  border-radius: 10px;
+}
+
+.codex-account-controls .codex-account-organizer {
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  padding-top: 6px;
+}
+
+.codex-account-controls:focus-within {
+  border-color: color-mix(in srgb, var(--primary) 28%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 8%, transparent);
 }
 
 .codex-account-organizer.account-selection-toolbar .account-selection-toolbar-middle {
@@ -223,5 +248,16 @@
 @container codex-searchbar (max-width: 735px) {
   .codex-account-filters > .tag-filter:not(.multi-filter) > .tag-filter-btn > span {
     display: none;
+  }
+}
+
+@media (max-width: 620px) {
+  .codex-account-controls {
+    padding: 6px;
+    border-radius: 12px;
+  }
+
+  .codex-account-controls .codex-account-organizer {
+    gap: 6px;
   }
 }

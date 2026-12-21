@@ -5433,8 +5433,8 @@
       "saveFailed": "儲存帳號備註失敗：{{error}}"
     },
     "cockpitApi": {
-      "panelTitle": "Cockpit Api 服務面板",
-      "servicePanel": "服務面板",
+      "panelTitle": "API 用量",
+      "servicePanel": "API 用量",
       "balance": "額度",
       "requests": "請求",
       "total": "總計",

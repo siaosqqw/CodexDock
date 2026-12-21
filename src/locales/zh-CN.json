@@ -4512,8 +4512,8 @@
       }
     },
     "cockpitApi": {
-      "panelTitle": "Cockpit Api 服务面板",
-      "servicePanel": "服务面板",
+      "panelTitle": "API 用量",
+      "servicePanel": "API 用量",
       "balance": "额度",
       "requests": "请求",
       "total": "总计",

@@ -420,6 +420,7 @@ export function CodexAccountsOverviewPanel(
             </div>
           )}
 
+          <div className="codex-account-controls" role="region" aria-label="账号筛选与批量操作">
           <AccountOverviewToolbar className="codex-account-searchbar">
             <div className="toolbar-left">
               <div className="search-box">
@@ -819,6 +820,7 @@ export function CodexAccountsOverviewPanel(
                 </div>
               </div>
             </div>
+          </div>
 
           <CodexRefreshReport batch={props.quotaBatch}
             eligible={accountRefreshScope(props.quotaBatch.result?.task, refreshTargets, codexGroups, localAccessCollection)}

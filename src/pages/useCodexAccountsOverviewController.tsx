@@ -572,7 +572,7 @@ export function useCodexAccountsOverviewController(context: Pick<ReturnType<type
         if (isNewApi) {
           actions.push({
             id: "service-panel",
-            label: t("codex.cockpitApi.servicePanel", "服务面板"),
+            label: t("codex.cockpitApi.servicePanel", "API 用量"),
             description: providerName,
             actionLabel: t("common.open", "打开"),
             onAction: () => {

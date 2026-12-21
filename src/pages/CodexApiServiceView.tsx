@@ -449,14 +449,22 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
         </section>
 
         {configuring && (
-          <nav className="codex-api-service-subtabs dock-api-config-tabs" aria-label="服务配置">
-            {configTabs.map(tab => (
-              <button key={tab.key} type="button" aria-pressed={activeTab === tab.key}
-                className={activeTab === tab.key ? "active" : ""} onClick={() => setActiveTab(tab.key)}>
-                {tab.label}
-              </button>
-            ))}
-          </nav>
+          <div className="codex-api-config-navigation">
+            <div className="codex-api-config-context">
+              <SlidersHorizontal size={15} aria-hidden="true" />
+              <span>{t("codex.apiService.configLabel", "服务配置")}</span>
+              <small>{t("codex.apiService.configHint", "选择要调整的服务范围")}</small>
+            </div>
+            <nav className="codex-api-service-subtabs dock-api-config-tabs" aria-label={t("codex.apiService.configLabel", "服务配置")}>
+              {configTabs.map(tab => (
+                <button key={tab.key} type="button" aria-pressed={activeTab === tab.key}
+                  aria-current={activeTab === tab.key ? "page" : undefined}
+                  className={activeTab === tab.key ? "active" : ""} onClick={() => setActiveTab(tab.key)}>
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
+          </div>
         )}
         {activeTab !== "logs" && props.needsRangeStats && statsRangeError && (
           <div className="codex-api-service-message error" role="alert">
@@ -634,18 +642,18 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                 </button>
               </div>
               <div className="codex-api-service-health-grid">
-                <button type="button" title="查看默认池的可用账号" onClick={() => openServiceAccounts("ready")}>
+                <button type="button" className="codex-api-service-health-action" data-health="ready" title="查看默认池的可用账号" onClick={() => openServiceAccounts("ready")}>
                   <Users size={18} /><span>可用账号</span>
                   <strong>{capacity ? <>{capacity.ready}<small>/{capacity.total}</small></> : "—"}</strong>
                   <ChevronRight size={15} />
                 </button>
-                <button type="button" title="查看默认池的满载账号" onClick={() => openServiceAccounts("cooling")}>
+                <button type="button" className="codex-api-service-health-action" data-health="cooling" title="查看默认池的满载账号" onClick={() => openServiceAccounts("cooling")}>
                   <Clock3 size={18} /><span>满载</span><strong>{capacity?.cooling ?? "—"}</strong><ChevronRight size={15} />
                 </button>
-                <button type="button" title="查看默认池的待验证账号" onClick={() => openServiceAccounts("pending")}>
+                <button type="button" className="codex-api-service-health-action" data-health="pending" title="冷却已结束，真实请求验证成功后自动恢复。系统不会在后台探测。" onClick={() => openServiceAccounts("pending")}>
                   <ShieldCheck size={18} /><span>待验证</span><strong>{capacity?.pending ?? "—"}</strong><ChevronRight size={15} />
                 </button>
-                <button type="button" title="查看需要人工处理的授权、来源或额度查询异常" onClick={() => openServiceAccounts("attention")}
+                <button type="button" className="codex-api-service-health-action" data-health="attention" title="查看需要人工处理的授权、来源或额度查询异常" onClick={() => openServiceAccounts("attention")}
                   data-attention={Boolean(attention)}>
                   <CircleAlert size={18} /><span>需处理</span><strong>{defaultPool?.counts.attention ?? "—"}</strong><ChevronRight size={15} />
                 </button>

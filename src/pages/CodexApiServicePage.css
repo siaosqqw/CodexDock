@@ -991,6 +991,30 @@
   background: color-mix(in srgb, var(--bg-surface) 70%, transparent);
 }
 
+.codex-api-service-health-grid > button {
+  appearance: none;
+  color: var(--text-secondary);
+  font: inherit;
+}
+
+.codex-api-service-health-grid > button[data-health="ready"] {
+  --health-color: var(--text-positive);
+}
+
+.codex-api-service-health-grid > button[data-health="cooling"],
+.codex-api-service-health-grid > button[data-health="pending"] {
+  --health-color: var(--primary);
+}
+
+.codex-api-service-health-grid > button[data-health="attention"] {
+  --health-color: var(--danger);
+}
+
+.codex-api-service-health-grid > button[data-health] > svg,
+.codex-api-service-health-grid > button[data-health] strong {
+  color: var(--health-color, var(--text-primary));
+}
+
 .codex-api-service-health-action {
   width: 100%;
   font-family: inherit;
@@ -1002,6 +1026,11 @@
 .codex-api-service-health-action:focus-visible {
   border-color: color-mix(in srgb, var(--primary) 38%, var(--codex-api-border-soft));
   background: color-mix(in srgb, var(--primary) 7%, var(--bg-surface));
+}
+
+.codex-api-service-health-action:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent);
 }
 
 .codex-api-service-health-grid span {
@@ -1944,6 +1973,43 @@
   color: var(--primary);
 }
 
+.codex-api-config-navigation {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--codex-api-border-soft);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--codex-api-surface) 78%, transparent);
+}
+
+.codex-api-config-context {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 6px;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 720;
+  white-space: nowrap;
+}
+
+.codex-api-config-context svg {
+  color: var(--primary);
+}
+
+.codex-api-config-context small {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.codex-api-config-navigation .codex-api-service-subtabs {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .codex-api-service-log-list {
   display: grid;
   gap: 7px;
@@ -2806,6 +2872,16 @@
 
   .codex-api-service-subtabs {
     width: 100%;
+  }
+
+  .codex-api-config-navigation {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .codex-api-config-context {
+    flex-wrap: wrap;
   }
 }
 
