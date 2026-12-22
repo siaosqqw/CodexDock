@@ -329,7 +329,9 @@ jobs:
           git fetch origin main
           test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
           if git ls-remote --exit-code origin "refs/tags/$tag"; then
-            git fetch --no-tags origin "refs/tags/$tag:refs/tags/$tag"
+            if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+              git fetch --no-tags origin "refs/tags/$tag:refs/tags/$tag"
+            fi
             test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
           else
             test "$GITHUB_REF" = refs/heads/main
