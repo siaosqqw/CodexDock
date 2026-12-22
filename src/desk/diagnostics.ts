@@ -37,6 +37,14 @@ export function versionImpact({ running, busy, activeTurns }: VersionActivity): 
 
 export const deskReleases = [
   {
+    version: '0.12.9',
+    title: '内置出图超时修复',
+    changes: [
+      '修复 short_wait 配置下图片首包等待时间过短导致的连续超时。',
+      '图片请求使用独立的长等待配置，并自动迁移旧的图片超时配置。',
+    ],
+  },
+  {
     version: '0.12.8',
     title: '满载池切号稳定性修复',
     changes: [

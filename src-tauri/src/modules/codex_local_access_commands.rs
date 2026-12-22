@@ -58,6 +58,7 @@ fn new_local_access_collection() -> Result<CodexLocalAccessCollection, String> {
         max_retry_credentials: 0,
         max_retry_interval_ms: DEFAULT_MAX_RETRY_INTERVAL_MS,
         availability_defaults_v1_migrated: true,
+        image_timeout_defaults_v1_migrated: true,
         timeouts: CodexLocalAccessTimeouts::default(),
         active_timeout_preset_id: BUILTIN_TIMEOUT_PRESET_LONG_WAIT_ID.to_string(),
         timeout_presets: Vec::new(),

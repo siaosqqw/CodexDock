@@ -403,6 +403,10 @@ pub(super) struct Execution {
     pub(super) owner_committed: bool,
 }
 
+fn should_retry_stream_open(open_attempts: u8, max_attempts: u8) -> bool {
+    open_attempts < max_attempts.max(1)
+}
+
 impl Execution {
     fn native_batch_remaining(&self, completed: usize) -> usize {
         if self.selected.route.chatgpt && self.selected.main_model.is_none() {
@@ -499,18 +503,6 @@ impl Execution {
         &mut self,
         oauth: bool,
     ) -> Result<(reqwest::Response, Option<Binding>), ServiceError> {
-        if !oauth && !self.selected.route.chatgpt {
-            // Go's independent API-key Images API waits for generation with one
-            // five-minute context; the OAuth stream-open/idle knobs do not apply.
-            let image_timeout = std::time::Duration::from_secs(300);
-            self.budget.total_deadline = self
-                .budget
-                .total_deadline
-                .min(Deadline::after(image_timeout));
-            self.budget.policy.open_timeout = image_timeout;
-            self.budget.policy.idle_timeout = image_timeout;
-            self.budget = self.budget.renew_open();
-        }
         let mut refreshed = false;
         let mut send_attempts = 0u8;
         let mut status_attempts = 0u8;
@@ -743,7 +735,7 @@ impl Execution {
                     }
                     let stream_open_timeout = streaming && error.code == "upstream_connect_timeout";
                     if stream_open_timeout {
-                        if open_attempts < policy.stream_open_max_attempts.max(1) {
+                        if should_retry_stream_open(open_attempts, policy.stream_open_max_attempts) {
                             open_attempts += 1;
                             continue;
                         }
@@ -1545,6 +1537,38 @@ async fn collect_missing_native_images(
         responses.push(value);
     }
     merge_responses(&responses)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_retry_stream_open;
+    use super::super::super::contract::ExecutionPolicy;
+    use std::time::Duration;
+
+    #[test]
+    fn images_use_configured_open_and_idle_timeouts() {
+        let policy = ExecutionPolicy {
+            open_timeout: Duration::from_secs(30),
+            idle_timeout: Duration::from_secs(90),
+            image_open_timeout: Duration::from_secs(17 * 60),
+            image_idle_timeout: Duration::from_secs(7 * 60),
+            ..Default::default()
+        }
+        .for_images();
+
+        assert_eq!(policy.open_timeout, Duration::from_secs(17 * 60));
+        assert_eq!(policy.idle_timeout, Duration::from_secs(7 * 60));
+        assert_eq!(policy.network_recovery_timeout, Duration::from_secs(17 * 60));
+    }
+
+    #[test]
+    fn stream_open_retries_until_configured_attempt_limit() {
+        assert!(should_retry_stream_open(1, 2));
+        assert!(!should_retry_stream_open(2, 2));
+        assert!(should_retry_stream_open(2, 3));
+        assert!(!should_retry_stream_open(1, 1));
+        assert!(!should_retry_stream_open(1, 0));
+    }
 }
 
 async fn complete_buffered_native_images(

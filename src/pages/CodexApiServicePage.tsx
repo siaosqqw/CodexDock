@@ -472,8 +472,11 @@ function builtinTimeoutPresetValue(id: BuiltinTimeoutPresetId = "long_wait"): Co
     legacyUpstreamConnectTimeoutMs: 60000,
     sidecarStreamOpenTimeoutMs: shortWait ? 10000 : 120000,
     sidecarStreamIdleTimeoutMs: shortWait ? 60000 : 300000,
-    sidecarImageStreamOpenTimeoutMs: shortWait ? 10000 : 600000,
-    sidecarImageStreamIdleTimeoutMs: shortWait ? 60000 : 180000,
+    // Image generation can legitimately spend several minutes before the
+    // first upstream headers. Keep the short-wait preset short for text
+    // streams while retaining the image-specific budget.
+    sidecarImageStreamOpenTimeoutMs: 600000,
+    sidecarImageStreamIdleTimeoutMs: 180000,
     sidecarStreamOpenMaxAttempts: shortWait ? 2 : 1,
     sidecarStreamKeepaliveSeconds: 15,
     websocketConnectTimeoutMs: 30000,
@@ -3116,9 +3119,9 @@ export function useCodexApiServicePageController(active: boolean) {
       sidecarStreamIdleTimeoutMs:
         (parsedSeconds.get("sidecarStreamIdleTimeoutMs") ?? 60) * 1000,
       sidecarImageStreamOpenTimeoutMs:
-        (parsedSeconds.get("sidecarImageStreamOpenTimeoutMs") ?? 10) * 1000,
+        (parsedSeconds.get("sidecarImageStreamOpenTimeoutMs") ?? 600) * 1000,
       sidecarImageStreamIdleTimeoutMs:
-        (parsedSeconds.get("sidecarImageStreamIdleTimeoutMs") ?? 60) * 1000,
+        (parsedSeconds.get("sidecarImageStreamIdleTimeoutMs") ?? 180) * 1000,
       sidecarStreamOpenMaxAttempts: attempts,
       sidecarStreamKeepaliveSeconds: keepalive,
       websocketConnectTimeoutMs:

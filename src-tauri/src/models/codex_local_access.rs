@@ -1099,6 +1099,9 @@ pub struct CodexLocalAccessCollection {
     /// Applies availability defaults once, before subsequent user edits.
     #[serde(default)]
     pub availability_defaults_v1_migrated: bool,
+    /// Migrates the pre-0.5.0 short-wait image timeout values once.
+    #[serde(default)]
+    pub image_timeout_defaults_v1_migrated: bool,
     #[serde(default)]
     pub timeouts: CodexLocalAccessTimeouts,
     #[serde(default = "default_timeout_preset_long_wait")]

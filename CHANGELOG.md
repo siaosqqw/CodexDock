@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.12.9] - 2026-12-22
+
+### Fixed
+
+- Fixed repeated image-generation timeouts caused by the short image response-header budget in `short_wait`.
+- Image requests now use an independent long timeout budget and migrate old 10-second / 60-second image timeout settings.
+
 ## [0.12.8] - 2026-12-21
 
 ### Release stability

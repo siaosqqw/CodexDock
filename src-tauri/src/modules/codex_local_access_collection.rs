@@ -1853,6 +1853,73 @@ fn migrate_availability_defaults(collection: &mut CodexLocalAccessCollection) ->
     true
 }
 
+fn migrate_image_timeout_defaults(collection: &mut CodexLocalAccessCollection) -> bool {
+    if collection.image_timeout_defaults_v1_migrated {
+        return false;
+    }
+
+    if collection.active_timeout_preset_id == BUILTIN_TIMEOUT_PRESET_SHORT_WAIT_ID {
+        let timeouts = &mut collection.timeouts;
+        if timeouts.sidecar_image_stream_open_timeout_ms == 10_000
+            && timeouts.sidecar_image_stream_idle_timeout_ms == 60_000
+        {
+            timeouts.sidecar_image_stream_open_timeout_ms = 600_000;
+            timeouts.sidecar_image_stream_idle_timeout_ms = 180_000;
+        }
+    }
+
+    collection.image_timeout_defaults_v1_migrated = true;
+    true
+}
+
+#[cfg(test)]
+#[test]
+fn migrate_old_short_wait_image_timeouts_once() {
+    let mut collection: CodexLocalAccessCollection = serde_json::from_value(json!({
+        "enabled": false,
+        "port": 1455,
+        "apiKey": "fixture",
+        "accountIds": [],
+        "createdAt": 1,
+        "updatedAt": 1,
+        "activeTimeoutPresetId": "short_wait",
+        "timeouts": {
+            "sidecarImageStreamOpenTimeoutMs": 10_000,
+            "sidecarImageStreamIdleTimeoutMs": 60_000
+        }
+    }))
+    .unwrap();
+
+    assert!(migrate_image_timeout_defaults(&mut collection));
+    assert_eq!(collection.timeouts.sidecar_image_stream_open_timeout_ms, 600_000);
+    assert_eq!(collection.timeouts.sidecar_image_stream_idle_timeout_ms, 180_000);
+    assert!(collection.image_timeout_defaults_v1_migrated);
+    assert!(!migrate_image_timeout_defaults(&mut collection));
+}
+
+#[cfg(test)]
+#[test]
+fn migrate_old_short_wait_image_timeouts_preserves_custom_values() {
+    let mut collection: CodexLocalAccessCollection = serde_json::from_value(json!({
+        "enabled": false,
+        "port": 1455,
+        "apiKey": "fixture",
+        "accountIds": [],
+        "createdAt": 1,
+        "updatedAt": 1,
+        "activeTimeoutPresetId": "short_wait",
+        "timeouts": {
+            "sidecarImageStreamOpenTimeoutMs": 42_000,
+            "sidecarImageStreamIdleTimeoutMs": 60_000
+        }
+    }))
+    .unwrap();
+
+    assert!(migrate_image_timeout_defaults(&mut collection));
+    assert_eq!(collection.timeouts.sidecar_image_stream_open_timeout_ms, 42_000);
+    assert_eq!(collection.timeouts.sidecar_image_stream_idle_timeout_ms, 60_000);
+}
+
 fn sanitize_collection(
     collection: &mut CodexLocalAccessCollection,
 ) -> Result<(bool, HashSet<String>), String> {
@@ -2054,6 +2121,7 @@ fn sanitize_collection_structure(
         changed = true;
     }
     changed |= migrate_availability_defaults(collection);
+    changed |= migrate_image_timeout_defaults(collection);
     let normalized_max_retry_interval_ms = collection
         .max_retry_interval_ms
         .clamp(MAX_RETRY_INTERVAL_MIN_MS, MAX_RETRY_INTERVAL_MAX_MS);
@@ -2375,6 +2443,7 @@ async fn ensure_runtime_loaded_without_start_with_profile_restore(
                 max_retry_credentials: 0,
                 max_retry_interval_ms: DEFAULT_MAX_RETRY_INTERVAL_MS,
                 availability_defaults_v1_migrated: true,
+                image_timeout_defaults_v1_migrated: true,
                 timeouts: CodexLocalAccessTimeouts::default(),
                 active_timeout_preset_id: "long_wait".to_string(),
                 timeout_presets: Vec::new(),
