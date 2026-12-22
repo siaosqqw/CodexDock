@@ -54,12 +54,15 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [[ -n "$REUSE" ]]; then
             [[ "$REUSE" =~ ^[0-9]+$ ]]
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REUSE" |
-              jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" --arg tag "v$version" '
-                .path == ".github/workflows/release.yml" and
-                .head_repository.full_name == $repo and .conclusion == "success" and
-                ((.event == "workflow_dispatch" and .head_branch == "main" and .head_sha == $sha) or
-                 (.event == "push" and .ref == ("refs/tags/" + $tag)))'
+            run_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REUSE")
+            jobs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REUSE/jobs?per_page=100")
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg tag "v$version" --arg sha "$GITHUB_SHA" '
+              .path == ".github/workflows/release.yml" and
+              .head_repository.full_name == $repo and
+              ((.event == "workflow_dispatch" and .head_branch == "main" and .head_sha == $sha) or
+               (.event == "push" and .head_branch == $tag))' <<<"$run_json"
+            jq -e '
+              any(.jobs[]; .name == "assemble" and .conclusion == "success")' <<<"$jobs_json"
           fi
       - if: inputs.source_run == ''
         run: |
