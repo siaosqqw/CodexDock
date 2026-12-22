@@ -1,6 +1,6 @@
 cask "codexdock" do
-  version "0.12.8"
-  sha256 "5f369b44f00f237dbb2f2ca43379b274aaac8a930b6250f44b7f81a768902d54"
+  version "0.12.9"
+  sha256 "ba62c899a342ae237076495ebd1dabe989b3d1989df79a541e76d0040e21a943"
 
   url "https://github.com/siaosqqw/CodexDock/releases/download/v#{version}/CodexDock_#{version}_universal.dmg"
   name "CodexDock"
