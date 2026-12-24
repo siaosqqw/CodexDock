@@ -2037,7 +2037,7 @@ export function CodexLaunchPreviewModal({
                               })
                             : t(
                                 "codex.deepSeek.start.imageGenEmpty",
-                                "尚未选择账号",
+                                "尚未选择生图来源",
                               )}
                         </span>
                       )}
@@ -2075,7 +2075,7 @@ export function CodexLaunchPreviewModal({
                     <button
                       type="button"
                       className="btn btn-outline btn-sm codex-launch-preview-tool-action"
-                      disabled={busy || providerAccessModeReadOnly || !imageGenEnabled}
+                      disabled={busy || providerAccessModeReadOnly}
                       onClick={(event) => { rememberChildTrigger(event); setImageGenPickerOpen(true); }}
                     >
                       {t("codex.deepSeek.start.imageGenPick", "选择生图来源")}

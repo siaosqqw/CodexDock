@@ -287,7 +287,7 @@ export function CodexApiKeyLaunchSection({
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              disabled={disabled || !options.imageGenEnabled}
+              disabled={disabled}
               onClick={() => setPickerOpen(true)}
             >
               {t("codex.deepSeek.start.imageGenPick", "选择生图来源")}

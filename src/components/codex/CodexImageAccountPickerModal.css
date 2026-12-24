@@ -246,10 +246,24 @@
 
 .codex-image-account-picker .codex-oauth-binding-row-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 4px 8px;
   min-width: 0;
+}
+
+.codex-image-account-picker .codex-image-account-row-source {
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, transparent);
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .codex-image-account-picker .codex-oauth-binding-row-name {

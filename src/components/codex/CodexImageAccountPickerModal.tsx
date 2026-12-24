@@ -235,7 +235,7 @@ export function CodexImageAccountPickerModal({
       >
         <div className="modal-header">
           <h2 id="codex-image-account-picker-title">
-            {t("codex.deepSeek.start.pickerTitle", "选择生图账号")}
+            {t("codex.deepSeek.start.imageGenPick", "选择生图来源")}
           </h2>
           <button
             type="button"
@@ -303,7 +303,7 @@ export function CodexImageAccountPickerModal({
             )}
             {!followPool && <div className="codex-oauth-binding-picker">
               <div className="codex-oauth-binding-picker-header">
-                <label>{t("codex.deepSeek.start.pickerTitle", "选择生图账号")}</label>
+                <label>{t("codex.deepSeek.start.imageGenPick", "选择生图来源")}</label>
                 <div className="codex-oauth-binding-picker-controls">
                   <button
                     type="button"
@@ -443,6 +443,9 @@ export function CodexImageAccountPickerModal({
                           presentation.displayName || account.id,
                           isPrivacyModeEnabledByDefault(),
                         );
+                        const sourceLabel = isCodexApiKeyAccount(account)
+                          ? (account.api_provider_name?.trim() || account.api_provider_id?.trim() || t("common.apiKeyAccount", "API Key"))
+                          : "OAuth";
                         return (
                           <div
                             key={account.id}
@@ -474,6 +477,12 @@ export function CodexImageAccountPickerModal({
                                   title={presentation.planLabel}
                                 >
                                   {presentation.planLabel}
+                                </span>
+                                <span
+                                  className="codex-image-account-row-source"
+                                  title={sourceLabel}
+                                >
+                                  {sourceLabel}
                                 </span>
                                 {allowPoolInheritance && !isCodexApiKeyAccount(account) && account.quota && (
                                   <span className="codex-image-source-quota">

@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { CodexImageAccountPickerModal } from "./codex/CodexImageAccountPickerModal";
 import { useCodexImageModelCatalog } from "./codex/useCodexImageModelCatalog";
 import { configuredImageAccountIds } from "../utils/codexImageAccounts";
-import type { CodexAccount } from "../types/codex";
+import { isCodexApiKeyAccount, type CodexAccount } from "../types/codex";
 import "./CodexLocalAccessModal.css";
 
 interface CodexImageForwardConfigParams {
@@ -242,9 +242,16 @@ export function CodexImageForwardConfig({
               key={account.id}
               className="codex-local-access-image-forward-tag"
             >
-              {maskAccountText(
-                resolveCodexAccountDisplayName(account, t("common.apiKeyAccount")),
-              )}
+              <span className="codex-local-access-image-forward-tag-name">
+                {maskAccountText(
+                  resolveCodexAccountDisplayName(account, t("common.apiKeyAccount")),
+                )}
+              </span>
+              <span className="codex-local-access-image-forward-tag-source">
+                {isCodexApiKeyAccount(account)
+                  ? (account.api_provider_name || t("common.apiKeyAccount", "API Key"))
+                  : "OAuth"}
+              </span>
             </span>
           ))}
         </div>

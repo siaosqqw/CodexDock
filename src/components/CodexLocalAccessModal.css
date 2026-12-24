@@ -2022,6 +2022,9 @@
 }
 
 .codex-local-access-image-forward-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   max-width: 100%;
   padding: 2px 8px;
   border-radius: 999px;
@@ -2032,6 +2035,22 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.codex-local-access-image-forward-tag-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.codex-local-access-image-forward-tag-source {
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 700;
 }
 
 /* 启动预览里的独立行：状态标签在上，勾选与「选择 GPT 账号」在下。 */
