@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.12.10] - 2026-12-25
+
+### Improved
+
+- Made the image-source picker available before images are enabled, so the source pool can be configured directly.
+- Added OAuth, API Key and provider labels to the picker and selected-source tags.
+
 ## [0.12.9] - 2026-12-22
 
 ### Fixed

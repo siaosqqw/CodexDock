@@ -37,6 +37,14 @@ export function versionImpact({ running, busy, activeTurns }: VersionActivity): 
 
 export const deskReleases = [
   {
+    version: '0.12.10',
+    title: '生图来源选择优化',
+    changes: [
+      '未启用生图时也可以直接打开来源选择弹窗。',
+      '来源列表和已选标签显示 OAuth、API Key 及供应商名称。',
+    ],
+  },
+  {
     version: '0.12.9',
     title: '内置出图超时修复',
     changes: [
